@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(openbinkw32_tests LANGUAGES C)
+project(openbinkw32_tests LANGUAGES CXX)
 
 include(FetchContent)
 FetchContent_Declare(
@@ -19,7 +19,6 @@ add_executable(openbinkw32_tests
 )
 
 target_include_directories(openbinkw32_tests PRIVATE ${CMAKE_SOURCE_DIR}/include)
-target_link_libraries(openbinkw32_tests PRIVATE GTest::gtest_main ${CMAKE_SOURCE_DIR}/build/bin/openbinkw32.lib kernel32 user32)
+target_link_libraries(openbinkw32_tests PRIVATE GTest::gtest_main openbinkw32 kernel32 user32)
 
-include(GoogleTest)
-gtest_discover_tests(openbinkw32_tests)
+add_test(NAME openbinkw32_tests COMMAND openbinkw32_tests)

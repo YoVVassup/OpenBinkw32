@@ -13,6 +13,7 @@
 // ============================================================================
 
 #include "binkw32.h"
+#include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -80,35 +81,44 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
 
     (void)flags;
 
+    fprintf(stderr, "DEBUG open: %s\n", filename);
+
     // Open file
     if (flags & BINKFILEHANDLE) {
-        hFile = (HANDLE)(intptr_t)(void*)filename; // filename is actually HANDLE
+        hFile = (HANDLE)(intptr_t)(void*)filename;
     } else {
         hFile = CreateFileA(filename, GENERIC_READ, FILE_SHARE_READ,
                             NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     }
 
     if (hFile == INVALID_HANDLE_VALUE) {
+        fprintf(stderr, "DEBUG: CreateFileA failed (error %lu)\n", GetLastError());
         BinkSetError("Error opening file.");
         return 0;
     }
+    fprintf(stderr, "DEBUG: File size check...\n");
+    DWORD fileSize = GetFileSize(hFile, NULL);
+    fprintf(stderr, "DEBUG: fileSize=%lu\n", fileSize);
 
     bink->FileHandle = hFile;
 
     // Read 44-byte header (signature + BINKHDR)
     if (!read_bytes(hFile, &hdr, sizeof(BINKHDR))) {
+        fprintf(stderr, "DEBUG: Failed to read BINKHDR (%zu bytes)\n", sizeof(BINKHDR));
         BinkSetError("Error reading Bink header.");
         CloseHandle(hFile);
         return 0;
     }
 
-    // Validate Bink signature (marker bytes before header)
+    // Validate Bink signature: 'BIKf'/'BIKg'/'BIKh'/'BIKi' stored as LE uint32
     u32 marker = 0;
     seek_set(hFile, 0);
     read_bytes(hFile, &marker, 4);
 
-    if (marker != 0x66424942 && marker != 0x67424942 &&
-        marker != 0x68424942 && marker != 0x69424942) {
+    fprintf(stderr, "DEBUG marker: 0x%08X (expected: 0x664B4942-0x694B4942)\n", marker);
+
+    if (marker != 0x664B4942 && marker != 0x674B4942 &&
+        marker != 0x684B4942 && marker != 0x694B4942) {
         BinkSetError("Not a Bink file.");
         CloseHandle(hFile);
         return 0;
@@ -154,19 +164,31 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
 
     // Read frame index table
     u32 indexSize = (bink->NumFrames + 1) * 4;
+    u32 dataStart = 4 + (u32)sizeof(BINKHDR) + bink->NumTracks * 12 + indexSize;
+    fprintf(stderr, "DEBUG: NumFrames=%u, indexSize=%u, dataStart=%u, pos=%lu\n",
+            bink->NumFrames, indexSize, dataStart,
+            SetFilePointer(hFile, 0, NULL, FILE_CURRENT));
+
     bink->FrameOffsets = (u32*)malloc(indexSize);
     if (!bink->FrameOffsets) {
+        fprintf(stderr, "DEBUG: malloc failed for frame index\n");
         BinkSetError("Out of memory for frame index.");
         CloseHandle(hFile);
         return 0;
     }
 
-    if (!read_bytes(hFile, bink->FrameOffsets, indexSize)) {
-        BinkSetError("Error reading frame index.");
+    DWORD bytesToRead = indexSize;
+    DWORD bytesRead = 0;
+    BOOL readOk = ReadFile(hFile, bink->FrameOffsets, bytesToRead, &bytesRead, NULL);
+    fprintf(stderr, "DEBUG: ReadFile result=%d, bytesRead=%lu, expected=%lu, error=%lu\n",
+            readOk, bytesRead, bytesToRead, GetLastError());
+    if (!readOk || bytesRead != bytesToRead) {
+        fprintf(stderr, "DEBUG: Frame index read FAILED\n");
         free(bink->FrameOffsets);
         CloseHandle(hFile);
         return 0;
     }
+    fprintf(stderr, "DEBUG: Frame index read OK\n");
 
     // Calculate frame data start
     u32 frameDataStart = headerSize + indexSize;
@@ -204,3 +226,4 @@ void bink_container_close(BINKSTRUCT* bink) {
     if (bink->VPlane) free(bink->VPlane);
     if (bink->APlane) free(bink->APlane);
 }
+static int debug_open = 1;

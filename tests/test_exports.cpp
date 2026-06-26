@@ -4,46 +4,39 @@
 
 #include <gtest/gtest.h>
 #include <windows.h>
-#include <string.h>
 
-static const char* REQUIRED_EXPORTS[] = {
-    "BinkOpen", "BinkClose", "BinkDoFrame", "BinkNextFrame",
-    "BinkWait", "BinkCopyToBuffer", "BinkGoto", "BinkGetSummary",
-    "BinkSetSoundSystem", "BinkOpenDirectSound", "BinkSetVolume",
-    "BinkSetPan", "BinkPause", "BinkDDSurfaceType",
-    "BinkGetError", "BinkSetError", "BinkLogoAddress",
-    "BinkGetKeyFrame", "BinkGetRects", "BinkDoFramePlane",
-    "BinkCopyToBufferRect", "BinkFreeGlobals", "BinkGetPlatformInfo",
-    "BinkGetFrameBuffersInfo", "BinkRegisterFrameBuffers",
-    "BinkSetVideoOnOff", "BinkSetSoundOnOff",
-    "BinkSetWillLoop", "BinkService", "BinkShouldSkip",
-    "BinkOpenTrack", "BinkCloseTrack",
-    "BinkGetTrackData", "BinkGetTrackType", "BinkGetTrackMaxSize", "BinkGetTrackID",
-    "BinkSetFileOffset", "BinkSetIO", "BinkSetFrameRate", "BinkSetSimulate",
-    "BinkSetIOSize", "BinkSetMemory", "BinkDX8SurfaceType", "BinkDX9SurfaceType",
-    "BinkBufferOpen", "BinkBufferSetHWND", "BinkBufferClose",
-    "BinkBufferLock", "BinkBufferUnlock",
-    "BinkBufferSetResolution", "BinkBufferCheckWinPos",
-    "BinkBufferSetOffset", "BinkBufferBlit", "BinkBufferSetScale",
-    "BinkBufferGetDescription", "BinkBufferGetError", "BinkBufferClear",
-    "BinkRestoreCursor", "BinkIsSoftwareCursor", "BinkCheckCursor",
-    "BinkBufferSetDirectDraw",
-    "BinkStartAsyncThread", "BinkDoFrameAsync", "BinkDoFrameAsyncWait",
-    "BinkRequestStopAsyncThread", "BinkWaitStopAsyncThread",
-    "BinkSetMixBins", "BinkSetMixBinVolumes",
+// Group 5 (1.0q) ordinals that MUST exist for RA2/YR compatibility
+static const char* GROUP5_EXPORTS_BY_NAME[] = {
+    "BinkBufferBlit", "BinkBufferCheckWinPos", "BinkBufferClear",
+    "BinkBufferClose", "BinkBufferGetDescription", "BinkBufferGetError",
+    "BinkBufferLock", "BinkBufferOpen", "BinkBufferSetDirectDraw",
+    "BinkBufferSetHWND", "BinkBufferSetOffset", "BinkBufferSetResolution",
+    "BinkBufferSetScale", "BinkBufferUnlock", "BinkCheckCursor",
+    "BinkClose", "BinkCloseTrack", "BinkCopyToBuffer",
+    "BinkDDSurfaceType", "BinkDoFrame", "BinkGetError",
+    "BinkGetKeyFrame", "BinkGetRealtime", "BinkGetRects",
+    "BinkGetSummary", "BinkGetTrackData", "BinkGetTrackID",
+    "BinkGetTrackMaxSize", "BinkGetTrackType", "BinkGoto",
+    "BinkIsSoftwareCursor", "BinkLogoAddress", "BinkNextFrame",
+    "BinkOpen", "BinkOpenDirectSound", "BinkOpenMiles",
+    "BinkOpenTrack", "BinkOpenWaveOut", "BinkPause",
+    "BinkRestoreCursor", "BinkService", "BinkSetError",
+    "BinkSetFrameRate", "BinkSetIO", "BinkSetIOSize",
+    "BinkSetPan", "BinkSetSimulate", "BinkSetSoundOnOff",
+    "BinkSetSoundSystem", "BinkSetSoundTrack", "BinkSetVideoOnOff",
+    "BinkSetVolume", "BinkWait",
     "ExpandBink", "ExpandBundleSizes", "RADSetMemory", "RADTimerRead",
     "radmalloc", "radfree",
-    "YUV_init",
-    "YUV_blit_16bpp", "YUV_blit_24bpp", "YUV_blit_32bpp",
+    "YUV_init", "YUV_blit_16bpp", "YUV_blit_24bpp", "YUV_blit_32bpp",
     "YUV_blit_YV12", "YUV_blit_YUY2", "YUV_blit_UYVY",
 };
 
-TEST(Exports, AllRequiredExportsExist) {
-    HMODULE hMod = LoadLibraryA("openbinkw32.dll");
-    ASSERT_NE(hMod, (HMODULE)NULL) << "Failed to load openbinkw32.dll";
+TEST(Exports, Group5ExportsExist) {
+    HMODULE hMod = LoadLibraryA("binkw32.dll");
+    ASSERT_NE(hMod, (HMODULE)NULL) << "Failed to load binkw32.dll";
 
     int missing = 0;
-    for (const char* name : REQUIRED_EXPORTS) {
+    for (const char* name : GROUP5_EXPORTS_BY_NAME) {
         FARPROC proc = GetProcAddress(hMod, name);
         if (!proc) {
             ADD_FAILURE() << "Missing export: " << name;
@@ -56,7 +49,6 @@ TEST(Exports, AllRequiredExportsExist) {
 }
 
 TEST(Exports, OrdinalsMatchGroup5) {
-    // Group 5 ordinals that games import by ordinal
     struct { int ordinal; const char* name; } group5[] = {
         {34, "BinkOpen"}, {16, "BinkClose"}, {20, "BinkDoFrame"},
         {53, "BinkWait"}, {33, "BinkNextFrame"}, {18, "BinkCopyToBuffer"},
@@ -65,7 +57,7 @@ TEST(Exports, OrdinalsMatchGroup5) {
         {39, "BinkPause"}, {19, "BinkDDSurfaceType"},
     };
 
-    HMODULE hMod = LoadLibraryA("openbinkw32.dll");
+    HMODULE hMod = LoadLibraryA("binkw32.dll");
     ASSERT_NE(hMod, (HMODULE)NULL);
 
     for (const auto& entry : group5) {
@@ -73,6 +65,16 @@ TEST(Exports, OrdinalsMatchGroup5) {
         EXPECT_NE(proc, (FARPROC)NULL)
             << "Ordinal " << entry.ordinal << " (" << entry.name << ") not found";
     }
+
+    FreeLibrary(hMod);
+}
+
+TEST(Exports, RadSetMemoryByName) {
+    HMODULE hMod = LoadLibraryA("binkw32.dll");
+    ASSERT_NE(hMod, (HMODULE)NULL);
+
+    FARPROC proc = GetProcAddress(hMod, "RADSetMemory");
+    EXPECT_NE(proc, (FARPROC)NULL) << "RADSetMemory not found by name";
 
     FreeLibrary(hMod);
 }

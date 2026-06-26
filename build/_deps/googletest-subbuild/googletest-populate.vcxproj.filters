@@ -1,0 +1,44 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="18.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <CustomBuild Include="D:\Git\openbinkw32\build\_deps\googletest-subbuild\CMakeFiles\821b3c7419bfa5600ef49f6595726539\googletest-populate-mkdir.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+    <CustomBuild Include="D:\Git\openbinkw32\build\_deps\googletest-subbuild\CMakeFiles\821b3c7419bfa5600ef49f6595726539\googletest-populate-download.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+    <CustomBuild Include="D:\Git\openbinkw32\build\_deps\googletest-subbuild\CMakeFiles\821b3c7419bfa5600ef49f6595726539\googletest-populate-update.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+    <CustomBuild Include="D:\Git\openbinkw32\build\_deps\googletest-subbuild\CMakeFiles\821b3c7419bfa5600ef49f6595726539\googletest-populate-patch.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+    <CustomBuild Include="D:\Git\openbinkw32\build\_deps\googletest-subbuild\CMakeFiles\821b3c7419bfa5600ef49f6595726539\googletest-populate-configure.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+    <CustomBuild Include="D:\Git\openbinkw32\build\_deps\googletest-subbuild\CMakeFiles\821b3c7419bfa5600ef49f6595726539\googletest-populate-build.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+    <CustomBuild Include="D:\Git\openbinkw32\build\_deps\googletest-subbuild\CMakeFiles\821b3c7419bfa5600ef49f6595726539\googletest-populate-install.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+    <CustomBuild Include="D:\Git\openbinkw32\build\_deps\googletest-subbuild\CMakeFiles\821b3c7419bfa5600ef49f6595726539\googletest-populate-test.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+    <CustomBuild Include="D:\Git\openbinkw32\build\_deps\googletest-subbuild\CMakeFiles\d204141e6e4366ab7b092e7c1ab799c9\googletest-populate-complete.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+    <CustomBuild Include="D:\Git\openbinkw32\build\_deps\googletest-subbuild\CMakeFiles\fc56f81fb84299b03553c8a04611dae3\googletest-populate.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+    <CustomBuild Include="D:\Git\openbinkw32\build\_deps\googletest-subbuild\CMakeLists.txt" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="D:\Git\openbinkw32\build\_deps\googletest-subbuild\CMakeFiles\googletest-populate" />
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="CMake Rules">
+      <UniqueIdentifier>{1DDE5A73-75BB-3CC7-9BDD-F1A151F33A7E}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+</Project>

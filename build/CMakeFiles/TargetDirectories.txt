@@ -1,0 +1,17 @@
+D:/Git/openbinkw32/build/CMakeFiles/openbinkw32.dir
+D:/Git/openbinkw32/build/CMakeFiles/INSTALL.dir
+D:/Git/openbinkw32/build/CMakeFiles/ALL_BUILD.dir
+D:/Git/openbinkw32/build/CMakeFiles/ZERO_CHECK.dir
+D:/Git/openbinkw32/build/tests/CMakeFiles/openbinkw32_tests.dir
+D:/Git/openbinkw32/build/tests/CMakeFiles/INSTALL.dir
+D:/Git/openbinkw32/build/tests/CMakeFiles/ALL_BUILD.dir
+D:/Git/openbinkw32/build/_deps/googletest-build/CMakeFiles/INSTALL.dir
+D:/Git/openbinkw32/build/_deps/googletest-build/CMakeFiles/ALL_BUILD.dir
+D:/Git/openbinkw32/build/_deps/googletest-build/googlemock/CMakeFiles/gmock.dir
+D:/Git/openbinkw32/build/_deps/googletest-build/googlemock/CMakeFiles/gmock_main.dir
+D:/Git/openbinkw32/build/_deps/googletest-build/googlemock/CMakeFiles/INSTALL.dir
+D:/Git/openbinkw32/build/_deps/googletest-build/googlemock/CMakeFiles/ALL_BUILD.dir
+D:/Git/openbinkw32/build/_deps/googletest-build/googletest/CMakeFiles/gtest.dir
+D:/Git/openbinkw32/build/_deps/googletest-build/googletest/CMakeFiles/gtest_main.dir
+D:/Git/openbinkw32/build/_deps/googletest-build/googletest/CMakeFiles/INSTALL.dir
+D:/Git/openbinkw32/build/_deps/googletest-build/googletest/CMakeFiles/ALL_BUILD.dir

@@ -21,7 +21,8 @@ static void CreateMinimalBik(const char* path, u32 width, u32 height, u32 numFra
     fwrite(marker, 1, 4, f);
 
     // BINKHDR (40 bytes)
-    u32 fileSize = 4 + 40 + (numFrames + 1) * 4; // marker + header + frame index
+    // fileSize = total file size - 8 (excludes marker + fileSize field)
+    u32 fileSize = 40 + (numFrames + 1) * 4; // BINKHDR + frame index
     u32 largestFrame = 1024;
     u32 frameRate = 30;
     u32 frameRateDiv = 1;
@@ -65,7 +66,7 @@ TEST(BinkContainer, OpenValidBik) {
     BinkGetSummary(bink, &summary);
     EXPECT_EQ(summary.Width, 320);
     EXPECT_EQ(summary.Height, 240);
-    EXPECT_EQ(summary.NumFrames, 10);
+    EXPECT_EQ(summary.TotalFrames, 10);
     EXPECT_EQ(summary.FrameRate, 30);
     EXPECT_EQ(summary.FrameRateDiv, 1);
 

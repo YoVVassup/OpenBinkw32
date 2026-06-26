@@ -18,6 +18,7 @@
 // ============================================================================
 
 #include "binkw32.h"
+#include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,15 +48,35 @@ int bink_video_decode_frame(BINKSTRUCT* bink) {
         bink->VPlane = (u8*)calloc(1, uvSize);
     }
 
-    // TODO: Read frame data from file
-    // TODO: Parse frame header
-    // TODO: Decode video planes using Bink codec
-    // TODO: Store decoded planes
+    // Try to read frame data from file
+    if (bink->FileHandle && bink->FrameOffsets && bink->FrameNum < (s32)bink->NumFrames) {
+        u32 frameOffset = bink->FrameOffsets[bink->FrameNum] & 0xFFFFFFFE;
+        // Calculate frame data start: 4 (marker) + 40 (header) + numTracks*12 + (numFrames+1)*4
+        u32 dataStart = 4 + 40 + bink->NumTracks * 12 + (bink->NumFrames + 1) * 4;
 
-    // For now, fill with gray (128) so we can test the pipeline
-    if (bink->YPlane) memset(bink->YPlane, 128, ySize);
-    if (bink->UPlane) memset(bink->UPlane, 128, uvSize);
-    if (bink->VPlane) memset(bink->VPlane, 128, uvSize);
+        if (frameOffset > 0 && SetFilePointer(bink->FileHandle, dataStart + frameOffset, NULL, FILE_BEGIN) != INVALID_SET_FILE_POINTER) {
+            // Read frame header (sizes of audio/video packets)
+            u32 frameHeader[2] = {0};
+            DWORD read = 0;
+            ReadFile(bink->FileHandle, frameHeader, 8, &read, NULL);
+
+            // TODO: Parse frame header and decode video data
+            // For now, fill with gray (128)
+            memset(bink->YPlane, 128, ySize);
+            memset(bink->UPlane, 128, uvSize);
+            memset(bink->VPlane, 128, uvSize);
+        } else {
+            // Fallback: fill with gray
+            memset(bink->YPlane, 128, ySize);
+            memset(bink->UPlane, 128, uvSize);
+            memset(bink->VPlane, 128, uvSize);
+        }
+    } else {
+        // No file or no frames — fill with gray
+        memset(bink->YPlane, 128, ySize);
+        memset(bink->UPlane, 128, uvSize);
+        memset(bink->VPlane, 128, uvSize);
+    }
 
     return 1;
 }
