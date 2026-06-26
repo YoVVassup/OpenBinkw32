@@ -1,0 +1,182 @@
+// ============================================================================
+// test_huffman.cpp — Tests for Huffman decoder
+// ============================================================================
+
+#include <gtest/gtest.h>
+#include <string.h>
+#include "../include/bink_huffman.h"
+
+// ============================================================================
+// Initialization tests
+// ============================================================================
+
+TEST(Huffman, InitContext) {
+    BINKHUFFCONTEXT ctx;
+    bink_huff_init(&ctx);
+    EXPECT_EQ(ctx.initialized, 1);
+}
+
+// ============================================================================
+// Table building tests
+// ============================================================================
+
+TEST(Huffman, BuildTable4Bits) {
+    BINKHUFFCONTEXT ctx;
+    bink_huff_init(&ctx);
+
+    uint8_t data[4] = {0xFF, 0x00, 0x00, 0x00};
+    BINKBITSTREAM bs = {0};
+    bs.buffer = data;
+    bs.bufferRemaining = 4;
+
+    bink_huff_build_table(&ctx, 0, &bs, 16, 4, 0);
+    EXPECT_EQ(ctx.tables[0].codeBits, 4);
+    EXPECT_EQ(ctx.tables[0].codeMask, 0xFu);
+    EXPECT_EQ(ctx.tables[0].maxSymbol, 16);
+    EXPECT_EQ(ctx.tables[0].sign, 0u);
+}
+
+TEST(Huffman, BuildTable8Bits) {
+    BINKHUFFCONTEXT ctx;
+    bink_huff_init(&ctx);
+
+    uint8_t data[4] = {0xFF, 0x00, 0x00, 0x00};
+    BINKBITSTREAM bs = {0};
+    bs.buffer = data;
+    bs.bufferRemaining = 4;
+
+    bink_huff_build_table(&ctx, 2, &bs, 64, 8, 0);
+    EXPECT_EQ(ctx.tables[2].codeBits, 8);
+    EXPECT_EQ(ctx.tables[2].codeMask, 0xFFu);
+    EXPECT_EQ(ctx.tables[2].maxSymbol, 64);
+    EXPECT_EQ(ctx.tables[2].sign, 0u);
+}
+
+TEST(Huffman, BuildTableSigned) {
+    BINKHUFFCONTEXT ctx;
+    bink_huff_init(&ctx);
+
+    uint8_t data[4] = {0xFF, 0x00, 0x00, 0x00};
+    BINKBITSTREAM bs = {0};
+    bs.buffer = data;
+    bs.bufferRemaining = 4;
+
+    bink_huff_build_table(&ctx, 4, &bs, 32, 5, 1);
+    EXPECT_EQ(ctx.tables[4].codeBits, 5);
+    EXPECT_EQ(ctx.tables[4].sign, 16u); // 1 << (5-1) = 16
+}
+
+// ============================================================================
+// Decode tests
+// ============================================================================
+
+TEST(Huffman, Decode4BitTable) {
+    BINKHUFFCONTEXT ctx;
+    bink_huff_init(&ctx);
+
+    uint8_t data[4] = {0x0A, 0x00, 0x00, 0x00}; // 1010 in first 4 bits
+    BINKBITSTREAM bs = {0};
+    bs.buffer = data;
+    bs.bufferRemaining = 4;
+
+    bink_huff_build_table(&ctx, 0, &bs, 16, 4, 0);
+
+    uint32_t symbol = bink_huff_decode(&bs, &ctx.tables[0]);
+    EXPECT_EQ(symbol, 0x0Au); // 1010 = 10
+}
+
+TEST(Huffman, Decode8BitTable) {
+    BINKHUFFCONTEXT ctx;
+    bink_huff_init(&ctx);
+
+    uint8_t data[4] = {0xAB, 0x00, 0x00, 0x00};
+    BINKBITSTREAM bs = {0};
+    bs.buffer = data;
+    bs.bufferRemaining = 4;
+
+    bink_huff_build_table(&ctx, 2, &bs, 64, 8, 0);
+
+    uint32_t symbol = bink_huff_decode(&bs, &ctx.tables[2]);
+    EXPECT_EQ(symbol, 0xABu);
+}
+
+TEST(Huffman, DecodeMultipleSymbols) {
+    BINKHUFFCONTEXT ctx;
+    bink_huff_init(&ctx);
+
+    // 0x12 = 0001 0010 → first 4 bits = 0010 = 2, next 4 bits = 0001 = 1
+    uint8_t data[4] = {0x12, 0x34, 0x00, 0x00};
+    BINKBITSTREAM bs = {0};
+    bs.buffer = data;
+    bs.bufferRemaining = 4;
+
+    bink_huff_build_table(&ctx, 0, &bs, 16, 4, 0);
+
+    uint32_t s1 = bink_huff_decode(&bs, &ctx.tables[0]);
+    uint32_t s2 = bink_huff_decode(&bs, &ctx.tables[0]);
+    EXPECT_EQ(s1, 0x2u);  // 0010 = 2
+    EXPECT_EQ(s2, 0x1u);  // 0001 = 1
+}
+
+TEST(Huffman, ReadClass) {
+    uint8_t data[4] = {0x05, 0x00, 0x00, 0x00}; // 0101 in first 4 bits
+    BINKBITSTREAM bs = {0};
+    bs.buffer = data;
+    bs.bufferRemaining = 4;
+
+    int classIdx = bink_huff_read_class(&bs);
+    EXPECT_EQ(classIdx, 5);
+}
+
+TEST(Huffman, ReadClass0) {
+    uint8_t data[4] = {0x00, 0x00, 0x00, 0x00};
+    BINKBITSTREAM bs = {0};
+    bs.buffer = data;
+    bs.bufferRemaining = 4;
+
+    int classIdx = bink_huff_read_class(&bs);
+    EXPECT_EQ(classIdx, 0);
+}
+
+TEST(Huffman, ReadClass15) {
+    uint8_t data[4] = {0x0F, 0x00, 0x00, 0x00}; // 1111 in first 4 bits
+    BINKBITSTREAM bs = {0};
+    bs.buffer = data;
+    bs.bufferRemaining = 4;
+
+    int classIdx = bink_huff_read_class(&bs);
+    EXPECT_EQ(classIdx, 15);
+}
+
+TEST(Huffman, NullTable) {
+    uint8_t data[4] = {0xFF, 0x00, 0x00, 0x00};
+    BINKBITSTREAM bs = {0};
+    bs.buffer = data;
+    bs.bufferRemaining = 4;
+
+    // Decode with NULL table should return 0
+    uint32_t symbol = bink_huff_decode(&bs, NULL);
+    EXPECT_EQ(symbol, 0u);
+}
+
+TEST(Huffman, MultipleTables) {
+    BINKHUFFCONTEXT ctx;
+    bink_huff_init(&ctx);
+
+    uint8_t data[8] = {0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0};
+    BINKBITSTREAM bs = {0};
+    bs.buffer = data;
+    bs.bufferRemaining = 8;
+
+    // Build two different tables
+    bink_huff_build_table(&ctx, 0, &bs, 16, 4, 0);
+    bink_huff_build_table(&ctx, 1, &bs, 16, 4, 0);
+
+    // Decode from table 0
+    uint32_t s0 = bink_huff_decode(&bs, &ctx.tables[0]);
+    EXPECT_EQ(s0, 0x2u); // 0010 from 0x12
+
+    // Decode from table 1
+    uint32_t s1 = bink_huff_decode(&bs, &ctx.tables[1]);
+    EXPECT_EQ(s1, 0x1u); // 0001 from 0x12
+}

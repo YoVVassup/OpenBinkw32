@@ -17,11 +17,13 @@ add_executable(openbinkw32_tests
     test_bink_blit.cpp
     test_exports.cpp
     test_bitstream.cpp
+    test_huffman.cpp
     ${CMAKE_SOURCE_DIR}/src/bink_container.c
     ${CMAKE_SOURCE_DIR}/src/bink_video.c
     ${CMAKE_SOURCE_DIR}/src/bink_audio.c
     ${CMAKE_SOURCE_DIR}/src/bink_blit.c
     ${CMAKE_SOURCE_DIR}/src/bink_bitstream.c
+    ${CMAKE_SOURCE_DIR}/src/bink_huffman.c
     ${CMAKE_SOURCE_DIR}/src/binkw32.c
 )
 

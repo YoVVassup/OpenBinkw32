@@ -19,6 +19,9 @@
     <ClCompile Include="D:\Git\openbinkw32\src\bink_bitstream.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="D:\Git\openbinkw32\src\bink_huffman.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <CustomBuild Include="D:\Git\openbinkw32\CMakeLists.txt" />
