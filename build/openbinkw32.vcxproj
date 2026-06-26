@@ -390,6 +390,7 @@ if %errorlevel% neq 0 goto :VCEnd</Command>
     <ClCompile Include="D:\Git\openbinkw32\src\bink_video.c" />
     <ClCompile Include="D:\Git\openbinkw32\src\bink_audio.c" />
     <ClCompile Include="D:\Git\openbinkw32\src\bink_blit.c" />
+    <ClCompile Include="D:\Git\openbinkw32\src\bink_bitstream.c" />
     <None Include="D:\Git\openbinkw32\src\exports.def" />
     <ResourceCompile Include="D:\Git\openbinkw32\src\version_info.rc" />
   </ItemGroup>

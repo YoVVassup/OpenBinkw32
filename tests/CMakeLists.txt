@@ -16,6 +16,13 @@ add_executable(openbinkw32_tests
     test_bink_container.cpp
     test_bink_blit.cpp
     test_exports.cpp
+    test_bitstream.cpp
+    ${CMAKE_SOURCE_DIR}/src/bink_container.c
+    ${CMAKE_SOURCE_DIR}/src/bink_video.c
+    ${CMAKE_SOURCE_DIR}/src/bink_audio.c
+    ${CMAKE_SOURCE_DIR}/src/bink_blit.c
+    ${CMAKE_SOURCE_DIR}/src/bink_bitstream.c
+    ${CMAKE_SOURCE_DIR}/src/binkw32.c
 )
 
 target_include_directories(openbinkw32_tests PRIVATE ${CMAKE_SOURCE_DIR}/include)

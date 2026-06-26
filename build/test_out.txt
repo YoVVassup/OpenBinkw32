@@ -1,9 +1,9 @@
 Running main() from D:\Git\openbinkw32\build\_deps\googletest-src\googletest\src\gtest_main.cc
-[==========] Running 16 tests from 3 test suites.
+[==========] Running 27 tests from 4 test suites.
 [----------] Global test environment set-up.
 [----------] 8 tests from BinkContainer
 [ RUN      ] BinkContainer.OpenValidBik
-[       OK ] BinkContainer.OpenValidBik (0 ms)
+[       OK ] BinkContainer.OpenValidBik (1 ms)
 [ RUN      ] BinkContainer.OpenInvalidFile
 [       OK ] BinkContainer.OpenInvalidFile (0 ms)
 [ RUN      ] BinkContainer.OpenNonBikFile
@@ -24,7 +24,7 @@ Running main() from D:\Git\openbinkw32\build\_deps\googletest-src\googletest\src
 [ RUN      ] BinkBlit.Rgb565ViaCopyToBuffer
 File: C:\Temp\test_blit565.bik
 File exists: 1
-BinkOpen: 010F81E8
+BinkOpen: 01299438
 [       OK ] BinkBlit.Rgb565ViaCopyToBuffer (0 ms)
 [ RUN      ] BinkBlit.Rgb24ViaCopyToBuffer
 [       OK ] BinkBlit.Rgb24ViaCopyToBuffer (0 ms)
@@ -34,17 +34,44 @@ BinkOpen: 010F81E8
 [       OK ] BinkBlit.CopyToBufferNull (0 ms)
 [ RUN      ] BinkBlit.CopyToBufferNullBuffer
 [       OK ] BinkBlit.CopyToBufferNullBuffer (0 ms)
-[----------] 5 tests from BinkBlit (2 ms total)
+[----------] 5 tests from BinkBlit (3 ms total)
 
 [----------] 3 tests from Exports
 [ RUN      ] Exports.Group5ExportsExist
-[       OK ] Exports.Group5ExportsExist (0 ms)
+[       OK ] Exports.Group5ExportsExist (1 ms)
 [ RUN      ] Exports.OrdinalsMatchGroup5
 [       OK ] Exports.OrdinalsMatchGroup5 (0 ms)
 [ RUN      ] Exports.RadSetMemoryByName
 [       OK ] Exports.RadSetMemoryByName (0 ms)
-[----------] 3 tests from Exports (0 ms total)
+[----------] 3 tests from Exports (3 ms total)
+
+[----------] 11 tests from Bitstream
+[ RUN      ] Bitstream.ReadSingleBit
+[       OK ] Bitstream.ReadSingleBit (0 ms)
+[ RUN      ] Bitstream.ReadMultipleBits
+[       OK ] Bitstream.ReadMultipleBits (0 ms)
+[ RUN      ] Bitstream.Read16Bits
+[       OK ] Bitstream.Read16Bits (0 ms)
+[ RUN      ] Bitstream.Read32Bits
+[       OK ] Bitstream.Read32Bits (0 ms)
+[ RUN      ] Bitstream.PeekBits
+[       OK ] Bitstream.PeekBits (0 ms)
+[ RUN      ] Bitstream.ReadSigned
+[       OK ] Bitstream.ReadSigned (0 ms)
+[ RUN      ] Bitstream.ReadU16
+[       OK ] Bitstream.ReadU16 (0 ms)
+[ RUN      ] Bitstream.ReadU32
+[       OK ] Bitstream.ReadU32 (0 ms)
+[ RUN      ] Bitstream.BufferRefill
+[       OK ] Bitstream.BufferRefill (0 ms)
+[ RUN      ] Bitstream.Skip
+[       OK ] Bitstream.Skip (0 ms)
+[ RUN      ] Bitstream.Align
+After 3 bits: bitCount=29
+After align: bitCount=24, %8=0
+[       OK ] Bitstream.Align (0 ms)
+[----------] 11 tests from Bitstream (2 ms total)
 
 [----------] Global test environment tear-down
-[==========] 16 tests from 3 test suites ran. (9 ms total)
-[  PASSED  ] 16 tests.
+[==========] 27 tests from 4 test suites ran. (15 ms total)
+[  PASSED  ] 27 tests.

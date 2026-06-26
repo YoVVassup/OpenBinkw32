@@ -98,6 +98,7 @@
       <FloatingPointModel></FloatingPointModel>
       <ForceConformanceInForLoopScope></ForceConformanceInForLoopScope>
       <InlineFunctionExpansion>Disabled</InlineFunctionExpansion>
+      <LanguageStandard_C>stdc11</LanguageStandard_C>
       <MinimalRebuild></MinimalRebuild>
       <Optimization>Disabled</Optimization>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
@@ -153,6 +154,7 @@
       <FloatingPointModel></FloatingPointModel>
       <ForceConformanceInForLoopScope></ForceConformanceInForLoopScope>
       <InlineFunctionExpansion>AnySuitable</InlineFunctionExpansion>
+      <LanguageStandard_C>stdc11</LanguageStandard_C>
       <MinimalRebuild></MinimalRebuild>
       <Optimization>MaxSpeed</Optimization>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
@@ -210,6 +212,7 @@
       <FloatingPointModel></FloatingPointModel>
       <ForceConformanceInForLoopScope></ForceConformanceInForLoopScope>
       <InlineFunctionExpansion>OnlyExplicitInline</InlineFunctionExpansion>
+      <LanguageStandard_C>stdc11</LanguageStandard_C>
       <MinimalRebuild></MinimalRebuild>
       <Optimization>MinSpace</Optimization>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
@@ -268,6 +271,7 @@
       <FloatingPointModel></FloatingPointModel>
       <ForceConformanceInForLoopScope></ForceConformanceInForLoopScope>
       <InlineFunctionExpansion>OnlyExplicitInline</InlineFunctionExpansion>
+      <LanguageStandard_C>stdc11</LanguageStandard_C>
       <MinimalRebuild></MinimalRebuild>
       <Optimization>MaxSpeed</Optimization>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
@@ -371,6 +375,13 @@ if %errorlevel% neq 0 goto :VCEnd</Command>
     <ClCompile Include="D:\Git\openbinkw32\tests\test_bink_container.cpp" />
     <ClCompile Include="D:\Git\openbinkw32\tests\test_bink_blit.cpp" />
     <ClCompile Include="D:\Git\openbinkw32\tests\test_exports.cpp" />
+    <ClCompile Include="D:\Git\openbinkw32\tests\test_bitstream.cpp" />
+    <ClCompile Include="D:\Git\openbinkw32\src\bink_container.c" />
+    <ClCompile Include="D:\Git\openbinkw32\src\bink_video.c" />
+    <ClCompile Include="D:\Git\openbinkw32\src\bink_audio.c" />
+    <ClCompile Include="D:\Git\openbinkw32\src\bink_blit.c" />
+    <ClCompile Include="D:\Git\openbinkw32\src\bink_bitstream.c" />
+    <ClCompile Include="D:\Git\openbinkw32\src\binkw32.c" />
   </ItemGroup>
   <ItemGroup />
   <ItemGroup>

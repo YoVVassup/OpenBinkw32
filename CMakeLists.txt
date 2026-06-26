@@ -20,6 +20,7 @@ add_library(openbinkw32 SHARED
     src/bink_video.c
     src/bink_audio.c
     src/bink_blit.c
+    src/bink_bitstream.c
     src/exports.def
     src/version_info.rc
 )
