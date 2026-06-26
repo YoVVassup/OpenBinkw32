@@ -1,5 +1,5 @@
 Running main() from D:\Git\openbinkw32\build\_deps\googletest-src\googletest\src\gtest_main.cc
-[==========] Running 39 tests from 5 test suites.
+[==========] Running 49 tests from 6 test suites.
 [----------] Global test environment set-up.
 [----------] 8 tests from BinkContainer
 [ RUN      ] BinkContainer.OpenValidBik
@@ -7,7 +7,7 @@ Running main() from D:\Git\openbinkw32\build\_deps\googletest-src\googletest\src
 [ RUN      ] BinkContainer.OpenInvalidFile
 [       OK ] BinkContainer.OpenInvalidFile (0 ms)
 [ RUN      ] BinkContainer.OpenNonBikFile
-[       OK ] BinkContainer.OpenNonBikFile (0 ms)
+[       OK ] BinkContainer.OpenNonBikFile (1 ms)
 [ RUN      ] BinkContainer.CloseNull
 [       OK ] BinkContainer.CloseNull (0 ms)
 [ RUN      ] BinkContainer.GetSummaryNull
@@ -24,7 +24,7 @@ Running main() from D:\Git\openbinkw32\build\_deps\googletest-src\googletest\src
 [ RUN      ] BinkBlit.Rgb565ViaCopyToBuffer
 File: C:\Temp\test_blit565.bik
 File exists: 1
-BinkOpen: 00FA9598
+BinkOpen: 0096C4D8
 [       OK ] BinkBlit.Rgb565ViaCopyToBuffer (0 ms)
 [ RUN      ] BinkBlit.Rgb24ViaCopyToBuffer
 [       OK ] BinkBlit.Rgb24ViaCopyToBuffer (0 ms)
@@ -43,7 +43,7 @@ BinkOpen: 00FA9598
 [       OK ] Exports.OrdinalsMatchGroup5 (0 ms)
 [ RUN      ] Exports.RadSetMemoryByName
 [       OK ] Exports.RadSetMemoryByName (0 ms)
-[----------] 3 tests from Exports (3 ms total)
+[----------] 3 tests from Exports (2 ms total)
 
 [----------] 11 tests from Bitstream
 [ RUN      ] Bitstream.ReadSingleBit
@@ -70,7 +70,7 @@ BinkOpen: 00FA9598
 After 3 bits: bitCount=29
 After align: bitCount=24, %8=0
 [       OK ] Bitstream.Align (0 ms)
-[----------] 11 tests from Bitstream (2 ms total)
+[----------] 11 tests from Bitstream (1 ms total)
 
 [----------] 12 tests from Huffman
 [ RUN      ] Huffman.InitContext
@@ -97,8 +97,31 @@ After align: bitCount=24, %8=0
 [       OK ] Huffman.NullTable (0 ms)
 [ RUN      ] Huffman.MultipleTables
 [       OK ] Huffman.MultipleTables (0 ms)
-[----------] 12 tests from Huffman (2 ms total)
+[----------] 12 tests from Huffman (1 ms total)
+
+[----------] 10 tests from VideoDecoder
+[ RUN      ] VideoDecoder.InitSmall
+[       OK ] VideoDecoder.InitSmall (0 ms)
+[ RUN      ] VideoDecoder.InitLarge
+[       OK ] VideoDecoder.InitLarge (0 ms)
+[ RUN      ] VideoDecoder.InitOddDimensions
+[       OK ] VideoDecoder.InitOddDimensions (0 ms)
+[ RUN      ] VideoDecoder.DecodeFrameType0
+[       OK ] VideoDecoder.DecodeFrameType0 (0 ms)
+[ RUN      ] VideoDecoder.DecodeFrameType2
+[       OK ] VideoDecoder.DecodeFrameType2 (0 ms)
+[ RUN      ] VideoDecoder.DecodeFrameType3
+[       OK ] VideoDecoder.DecodeFrameType3 (0 ms)
+[ RUN      ] VideoDecoder.DecodeMultipleFrames
+[       OK ] VideoDecoder.DecodeMultipleFrames (0 ms)
+[ RUN      ] VideoDecoder.FreeNull
+[       OK ] VideoDecoder.FreeNull (0 ms)
+[ RUN      ] VideoDecoder.DecodeNull
+[       OK ] VideoDecoder.DecodeNull (0 ms)
+[ RUN      ] VideoDecoder.StrideAligned16
+[       OK ] VideoDecoder.StrideAligned16 (0 ms)
+[----------] 10 tests from VideoDecoder (3 ms total)
 
 [----------] Global test environment tear-down
-[==========] 39 tests from 5 test suites ran. (17 ms total)
-[  PASSED  ] 39 tests.
+[==========] 49 tests from 6 test suites ran. (20 ms total)
+[  PASSED  ] 49 tests.

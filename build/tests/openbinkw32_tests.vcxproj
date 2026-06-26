@@ -377,12 +377,14 @@ if %errorlevel% neq 0 goto :VCEnd</Command>
     <ClCompile Include="D:\Git\openbinkw32\tests\test_exports.cpp" />
     <ClCompile Include="D:\Git\openbinkw32\tests\test_bitstream.cpp" />
     <ClCompile Include="D:\Git\openbinkw32\tests\test_huffman.cpp" />
+    <ClCompile Include="D:\Git\openbinkw32\tests\test_video_decoder.cpp" />
     <ClCompile Include="D:\Git\openbinkw32\src\bink_container.c" />
     <ClCompile Include="D:\Git\openbinkw32\src\bink_video.c" />
     <ClCompile Include="D:\Git\openbinkw32\src\bink_audio.c" />
     <ClCompile Include="D:\Git\openbinkw32\src\bink_blit.c" />
     <ClCompile Include="D:\Git\openbinkw32\src\bink_bitstream.c" />
     <ClCompile Include="D:\Git\openbinkw32\src\bink_huffman.c" />
+    <ClCompile Include="D:\Git\openbinkw32\src\bink_video_decoder.c" />
     <ClCompile Include="D:\Git\openbinkw32\src\binkw32.c" />
   </ItemGroup>
   <ItemGroup />

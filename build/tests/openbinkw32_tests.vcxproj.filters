@@ -16,6 +16,9 @@
     <ClCompile Include="D:\Git\openbinkw32\tests\test_huffman.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="D:\Git\openbinkw32\tests\test_video_decoder.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="D:\Git\openbinkw32\src\bink_container.c">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -32,6 +35,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="D:\Git\openbinkw32\src\bink_huffman.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="D:\Git\openbinkw32\src\bink_video_decoder.c">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="D:\Git\openbinkw32\src\binkw32.c">
