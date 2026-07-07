@@ -32,6 +32,7 @@
 // ============================================================================
 
 #include "bink_bitstream.h"
+#include <stdio.h>
 #include <string.h>
 
 // ============================================================================
@@ -162,8 +163,14 @@ int bink_io_init(BINKIO_VTABLE* vtable, const char* filename, uint32_t flags) {
 // ============================================================================
 
 int bink_bs_read_bit(BINKBITSTREAM* bs) {
-    if (bs->bitCount == 0) {
+    if (bs->error) return 0;
+
+    if (bs->bitCount <= 0) {
         // Refill accumulator from buffer
+        if (bs->bufferRemaining < 0 || !bs->buffer) {
+            bs->error = 1;
+            return 0;
+        }
         if (bs->bufferRemaining >= 4) {
             uint32_t val;
             memcpy(&val, bs->buffer, 4);
@@ -171,7 +178,7 @@ int bink_bs_read_bit(BINKBITSTREAM* bs) {
             bs->bitCount = 32;
             bs->buffer += 4;
             bs->bufferRemaining -= 4;
-        } else {
+        } else if (bs->bufferRemaining > 0) {
             // Read byte by byte
             bs->bits = 0;
             for (int i = 0; i < 4 && bs->bufferRemaining > 0; i++) {
@@ -180,13 +187,19 @@ int bink_bs_read_bit(BINKBITSTREAM* bs) {
                 bs->bufferRemaining--;
                 bs->bitCount += 8;
             }
+        } else {
+            bs->error = 1;
+            return 0;
         }
     }
 
-    int bit = bs->bits & 1;
-    bs->bits >>= 1;
-    bs->bitCount--;
-    return bit;
+    {
+        int bit = bs->bits & 1;
+        bs->bits >>= 1;
+        bs->bitCount--;
+        bs->totalBitsRead++;
+        return bit;
+    }
 }
 
 uint32_t bink_bs_read_bits(BINKBITSTREAM* bs, int count) {
@@ -198,11 +211,12 @@ uint32_t bink_bs_read_bits(BINKBITSTREAM* bs, int count) {
 }
 
 uint32_t bink_bs_peek_bits(BINKBITSTREAM* bs, int count) {
-    // Save state, read, restore
     uint32_t savedBits = bs->bits;
     int savedCount = bs->bitCount;
     uint8_t* savedBuf = bs->buffer;
     int savedRemaining = bs->bufferRemaining;
+    int savedTotalRead = bs->totalBitsRead;
+    int savedError = bs->error;
 
     uint32_t result = bink_bs_read_bits(bs, count);
 
@@ -210,6 +224,8 @@ uint32_t bink_bs_peek_bits(BINKBITSTREAM* bs, int count) {
     bs->bitCount = savedCount;
     bs->buffer = savedBuf;
     bs->bufferRemaining = savedRemaining;
+    bs->totalBitsRead = savedTotalRead;
+    bs->error = savedError;
 
     return result;
 }
@@ -261,4 +277,17 @@ void bink_bs_align(BINKBITSTREAM* bs) {
     if (bitsToDiscard > 0) {
         bink_bs_skip(bs, bitsToDiscard);
     }
+}
+
+int bink_bs_bits_left(BINKBITSTREAM* bs) {
+    if (bs->error) return 0;
+    {
+        int bits = bs->bitCount;
+        if (bits < 0) bits = 0;
+        return bits + bs->bufferRemaining * 8;
+    }
+}
+
+int bink_bs_bits_read(BINKBITSTREAM* bs) {
+    return bs->totalBitsRead;
 }

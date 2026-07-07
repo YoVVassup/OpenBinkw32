@@ -1,13 +1,10 @@
 // ============================================================================
 // binkw32.c — Main DLL entry point and API dispatch
-//
-// This is the DLL entry point that:
-// 1. Handles DllMain attach/detach
-// 2. Provides all exported Bink API functions
-// 3. Routes calls to the appropriate implementation modules
 // ============================================================================
 
 #include "binkw32.h"
+#include "bink_audio.h"
+#include "bink_video_decoder.h"
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,22 +14,12 @@
 // Forward declarations from implementation modules
 // ============================================================================
 
-// bink_container.c
 int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags);
 void bink_container_close(BINKSTRUCT* bink);
-
-// bink_video.c
 int bink_video_decode_frame(BINKSTRUCT* bink);
 int bink_video_decode_plane(BINKSTRUCT* bink, int plane);
 void bink_video_goto(BINKSTRUCT* bink, int frame);
 int bink_video_should_skip(BINKSTRUCT* bink);
-
-// bink_audio.c
-int bink_audio_init(BINKSTRUCT* bink);
-void bink_audio_decode(BINKSTRUCT* bink);
-void bink_audio_close(BINKSTRUCT* bink);
-
-// bink_blit.c
 void bink_blit_to_buffer(BINKSTRUCT* bink, void* buffer, int pitch,
     int height, int x, int y, int flags);
 
@@ -44,6 +31,17 @@ static HMODULE g_hModule = NULL;
 static char g_errorString[256] = "";
 static void* (*g_mallocFunc)(unsigned int) = NULL;
 static void (*g_freeFunc)(void*) = NULL;
+FILE* g_binkLog = NULL;
+static const char* g_lastFunc = "none";
+static int g_lastOrd = 0;
+
+void bink_log_init(void) {
+    if (!g_binkLog) {
+        g_binkLog = fopen("D:\\Git\\openbinkw32\\bink_call.log", "a");
+    }
+}
+#define LOG_ORD(n) do { g_lastFunc = #n; g_lastOrd = n; log_msg(#n); } while(0)
+#define MARK_FUNC(name) do { g_lastFunc = name; log_msg(name); } while(0)
 
 // ============================================================================
 // Memory management
@@ -63,14 +61,26 @@ static void bink_free(void* ptr) {
 // DLL entry point
 // ============================================================================
 
+static void log_msg(const char* msg) {
+    HANDLE h = CreateFileA("D:\\Git\\openbinkw32\\bink_dbg.log", GENERIC_WRITE, FILE_SHARE_READ|FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h != INVALID_HANDLE_VALUE) {
+        DWORD w;
+        SetFilePointer(h, 0, NULL, FILE_END);
+        WriteFile(h, msg, (DWORD)strlen(msg), &w, NULL);
+        WriteFile(h, "\n", 1, &w, NULL);
+        CloseHandle(h);
+    }
+}
+
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
     (void)reserved;
     switch (reason) {
     case DLL_PROCESS_ATTACH:
         g_hModule = hModule;
-        DisableThreadLibraryCalls(hModule);
+        log_msg("DllMain: ATTACH");
         break;
     case DLL_PROCESS_DETACH:
+        log_msg("DllMain: DETACH");
         break;
     }
     return TRUE;
@@ -80,11 +90,13 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
 // Error handling
 // ============================================================================
 
-s32 BinkGetError(void) {
+s32 __stdcall BinkGetError(void) {
+    LOG_ORD(21);
     return (s32)g_errorString;
 }
 
-void BinkSetError(const char* error) {
+void __stdcall BinkSetError(const char* error) {
+    LOG_ORD(42);
     if (error) {
         strncpy_s(g_errorString, sizeof(g_errorString), error, _TRUNCATE);
     } else {
@@ -92,7 +104,7 @@ void BinkSetError(const char* error) {
     }
 }
 
-const char* BinkGetErrorString(void) {
+const char* __stdcall BinkGetErrorString(void) {
     return g_errorString;
 }
 
@@ -100,61 +112,229 @@ const char* BinkGetErrorString(void) {
 // Core API: Open/Close
 // ============================================================================
 
-HBINK BinkOpen(const char* filename, u32 flags) {
+HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
+    LOG_ORD(34);
+    log_msg("BinkOpen called");
     BINKSTRUCT* bink;
 
-    if (!filename || filename[0] == '\0') {
-        BinkSetError("No filename specified");
-        return NULL;
+    if (!(flags & 0x800000)) {
+        if (!filename || filename[0] == '\0') {
+            BinkSetError("No filename specified");
+            log_msg("BinkOpen: BAD filename");
+            return NULL;
+        }
     }
 
     bink = (BINKSTRUCT*)bink_malloc(sizeof(BINKSTRUCT));
     if (!bink) {
         BinkSetError("Out of memory");
+        log_msg("BinkOpen: OOM");
         return NULL;
     }
     memset(bink, 0, sizeof(BINKSTRUCT));
+    log_msg("BinkOpen: before container_open");
 
     if (!bink_container_open(bink, filename, flags)) {
+        log_msg("BinkOpen: container_open FAILED");
         bink_free(bink);
         return NULL;
     }
+    log_msg("BinkOpen: container opened OK");
 
-    // Initialize audio
+    // Initialize audio decoders for each track
     if (bink->NumTracks > 0) {
-        bink_audio_init(bink);
+        bink->AudioDecoders = (void**)bink_malloc(bink->NumTracks * sizeof(void*));
+        bink->AudioBuffers = (u8**)bink_malloc(bink->NumTracks * sizeof(u8*));
+        bink->AudioTrackOpened = -1;
+
+        for (u32 i = 0; i < bink->NumTracks; i++) {
+            u32 sampleRate = 22050;
+            u32 trackFlags = bink->TrackTypes ? bink->TrackTypes[i] : 0;
+            int useDct = (trackFlags & 0x1000) ? 1 : 0;
+            int channels = (trackFlags & 0x2000) ? 2 : 1;
+
+            BINKAUDIO* audio = (BINKAUDIO*)bink_malloc(sizeof(BINKAUDIO));
+            if (audio) {
+                bink_audio_init(audio, sampleRate, channels, useDct);
+                int blockSize = bink_audio_get_block_size(audio);
+                u32 bufSize = blockSize * channels * sizeof(float);
+                u8* buf = (u8*)bink_malloc(bufSize);
+                memset(buf, 0, bufSize);
+                bink->AudioDecoders[i] = audio;
+                bink->AudioBuffers[i] = buf;
+                bink->AudioBufferSize = bufSize;
+            }
+        }
+    }
+
+    // Initialize video decoder
+    BINKVIDEODECODER* dec = (BINKVIDEODECODER*)bink_malloc(sizeof(BINKVIDEODECODER));
+    if (dec) {
+        memset(dec, 0, sizeof(BINKVIDEODECODER));
+        if (bink_video_decoder_init(dec, bink->Width, bink->Height)) {
+            bink->VideoDecoder = dec;
+            bink->yStride = dec->yStride;
+            bink->uvStride = dec->uvStride;
+        } else {
+            bink_free(dec);
+        }
     }
 
     return bink;
 }
 
-HBINK BinkOpenWithOptions(const char* filename, u32 flags, void* unused) {
+HBINK __stdcall BinkOpenWithOptions(const char* filename, u32 flags, void* unused) {
     (void)unused;
     return BinkOpen(filename, flags);
 }
 
-void BinkClose(HBINK bink) {
+void __stdcall BinkClose(HBINK bink) { log_msg("BinkClose");
+    LOG_ORD(16);
     if (!bink) return;
-    bink_audio_close(bink);
+
+    // Free audio decoders
+    if (bink->AudioDecoders) {
+        for (u32 i = 0; i < bink->NumTracks; i++) {
+            if (bink->AudioDecoders[i]) {
+                bink_audio_free((BINKAUDIO*)bink->AudioDecoders[i]);
+                bink_free(bink->AudioDecoders[i]);
+            }
+        }
+        bink_free(bink->AudioDecoders);
+        bink->AudioDecoders = NULL;
+    }
+    if (bink->AudioBuffers) {
+        for (u32 i = 0; i < bink->NumTracks; i++) {
+            if (bink->AudioBuffers[i]) bink_free(bink->AudioBuffers[i]);
+        }
+        bink_free(bink->AudioBuffers);
+        bink->AudioBuffers = NULL;
+    }
+
     bink_container_close(bink);
-    bink_free(bink);
+
+    if (bink->VideoDecoder) {
+        bink_video_decoder_free((BINKVIDEODECODER*)bink->VideoDecoder);
+        bink_free(bink->VideoDecoder);
+        bink->VideoDecoder = NULL;
+    }
+
+    // Don't touch the struct at all — let game manage its lifetime
+    // bink_free(bink);
 }
 
 // ============================================================================
 // Core API: Video decoding
 // ============================================================================
 
-s32 BinkDoFrame(HBINK bink) {
+s32 __stdcall BinkDoFrame(HBINK bink) { log_msg("BinkDoFrame");
+    LOG_ORD(20);
     if (!bink) return 0;
-    return bink_video_decode_frame(bink);
+
+    BINKVIDEODECODER* dec = (BINKVIDEODECODER*)bink->VideoDecoder;
+    if (dec) {
+        if (bink->FileHandle && bink->FrameOffsets && bink->FrameNum < (s32)bink->NumFrames) {
+            u32 frameOffset = bink->FrameOffsets[bink->FrameNum] & 0xFFFFFFFE;
+            u32 absOffset = frameOffset + bink->HandleBaseOffset;
+
+            // Allocate Y/U/V planes if needed
+            if (!bink->YPlane && bink->Width > 0 && bink->Height > 0) {
+                int yS = ((bink->Width + 15) & ~15);
+                int uvS = (((bink->Width / 2) + 15) & ~15);
+                int uvH = bink->Height / 2;
+                bink->yStride = yS;
+                bink->uvStride = uvS;
+                bink->YPlane = (u8*)bink_malloc(yS * bink->Height);
+                bink->UPlane = (u8*)bink_malloc(uvS * uvH);
+                bink->VPlane = (u8*)bink_malloc(uvS * uvH);
+                if (bink->YPlane) memset(bink->YPlane, 0, yS * bink->Height);
+                if (bink->UPlane) memset(bink->UPlane, 0, uvS * uvH);
+                if (bink->VPlane) memset(bink->VPlane, 0, uvS * uvH);
+            }
+
+            if (absOffset > 0) {
+                LARGE_INTEGER li;
+                li.QuadPart = absOffset;
+                SetFilePointerEx(bink->FileHandle, li, NULL, FILE_BEGIN);
+
+                u32 frameEnd = (bink->FrameNum + 1 < (s32)bink->NumFrames)
+                    ? (bink->FrameOffsets[bink->FrameNum + 1] & 0xFFFFFFFE) + bink->HandleBaseOffset
+                    : bink->FileSize;
+                u32 frameSize = frameEnd - absOffset;
+                if (frameSize > 0 && frameSize < 1024 * 1024) {
+                    u8* frameBuf = (u8*)bink_malloc(frameSize);
+                    if (frameBuf) {
+                        DWORD bytesRead = 0;
+                        ReadFile(bink->FileHandle, frameBuf, frameSize, &bytesRead, NULL);
+
+                        u8* videoData = frameBuf;
+                        u32 videoSize = frameSize;
+                        for (u32 t = 0; t < bink->NumTracks; t++) {
+                            if (videoSize < 4) break;
+                            u32 audioSize = *(u32*)videoData;
+                            videoData += 4;
+                            videoSize -= 4;
+                            if (audioSize > videoSize) break;
+                            videoData += audioSize;
+                            videoSize -= audioSize;
+                        }
+
+                        BINKBITSTREAM bs = {0};
+                        bs.buffer = videoData;
+                        bs.bufferRemaining = videoSize;
+                        bink_video_decoder_decode_frame(dec, &bs);
+
+                        int W = bink->Width;
+                        int H = bink->Height;
+                        int yS = dec->yStride;
+                        int uvS = dec->uvStride;
+                        int uvW = W / 2, uvH = H / 2;
+
+                        for (int y = 0; y < H; y++)
+                            memcpy(bink->YPlane + y * yS, dec->yPlane + y * yS, W);
+                        for (int y = 0; y < uvH; y++) {
+                            memcpy(bink->UPlane + y * uvS, dec->uPlane + y * uvS, uvW);
+                            memcpy(bink->VPlane + y * uvS, dec->vPlane + y * uvS, uvW);
+                        }
+
+                        bink_free(frameBuf);
+                    }
+                }
+            }
+
+            // Gray fallback if Y is still all zeros
+            if (bink->YPlane && bink->Width > 0 && bink->Height > 0) {
+                int yS = bink->yStride ? bink->yStride : bink->Width;
+                int nonzero = 0;
+                for (u32 i = 0; i < bink->Width && i < 100; i++)
+                    if (bink->YPlane[i]) nonzero++;
+                if (nonzero == 0) {
+                    for (u32 row = 0; row < bink->Height; row++)
+                        memset(bink->YPlane + row * yS, 128, bink->Width);
+                    int uvS = bink->uvStride ? bink->uvStride : (bink->Width / 2);
+                    int uvW = bink->Width / 2;
+                    int uvH = bink->Height / 2;
+                    for (u32 row = 0; row < (u32)uvH; row++) {
+                        memset(bink->UPlane + row * uvS, 128, uvW);
+                        memset(bink->VPlane + row * uvS, 128, uvW);
+                    }
+                }
+            }
+        }
+    } else {
+        bink_video_decode_frame(bink);
+    }
+
+    return 1;
 }
 
-s32 BinkDoFramePlane(HBINK bink, s32 plane) {
+s32 __stdcall BinkDoFramePlane(HBINK bink, s32 plane) {
     if (!bink) return 0;
     return bink_video_decode_plane(bink, plane);
 }
 
-void BinkNextFrame(HBINK bink) {
+void __stdcall BinkNextFrame(HBINK bink) { log_msg("BinkNextFrame");
+    LOG_ORD(33);
     if (!bink) return;
     bink->FrameNum++;
     if (bink->FrameNum >= (s32)bink->NumFrames) {
@@ -162,22 +342,22 @@ void BinkNextFrame(HBINK bink) {
     }
 }
 
-s32 BinkWait(HBINK bink) {
+s32 __stdcall BinkWait(HBINK bink) { log_msg("BinkWait");
+    LOG_ORD(53);
     if (!bink) return 0;
-    // Simple timing-based wait
     return bink_video_should_skip(bink);
 }
 
-void BinkGoto(HBINK bink, s32 frame, s32 flags) {
+void __stdcall BinkGoto(HBINK bink, s32 frame, s32 flags) { log_msg("BinkGoto");
+    LOG_ORD(30);
     if (!bink) return;
     (void)flags;
     bink_video_goto(bink, frame);
 }
 
-s32 BinkGetKeyFrame(HBINK bink, s32 frame, s32 flags) {
+s32 __stdcall BinkGetKeyFrame(HBINK bink, s32 frame, s32 flags) { log_msg("BinkGetKeyFrame");
     if (!bink) return 0;
     (void)flags;
-    // Scan backwards for keyframe
     for (int i = frame; i >= 0; i--) {
         if (bink->FrameOffsets && (bink->FrameOffsets[i] & 1)) {
             return i;
@@ -190,14 +370,15 @@ s32 BinkGetKeyFrame(HBINK bink, s32 frame, s32 flags) {
 // Core API: Copy to buffer
 // ============================================================================
 
-s32 BinkCopyToBuffer(HBINK bink, void* buffer, s32 pitch,
+s32 __stdcall BinkCopyToBuffer(HBINK bink, void* buffer, s32 pitch,
     s32 height, s32 x, s32 y, s32 flags) {
+    LOG_ORD(18);
     if (!bink || !buffer) return 0;
     bink_blit_to_buffer(bink, buffer, pitch, height, x, y, flags);
     return 1;
 }
 
-s32 BinkCopyToBufferRect(HBINK bink, void* buffer, s32 pitch,
+s32 __stdcall BinkCopyToBufferRect(HBINK bink, void* buffer, s32 pitch,
     s32 height, s32 x, s32 y, s32 srcX, s32 srcY,
     s32 srcWidth, s32 srcHeight, s32 flags) {
     if (!bink || !buffer) return 0;
@@ -206,7 +387,7 @@ s32 BinkCopyToBufferRect(HBINK bink, void* buffer, s32 pitch,
     return 1;
 }
 
-s32 BinkGetRects(HBINK bink, s32 flags) {
+s32 __stdcall BinkGetRects(HBINK bink, s32 flags) {
     if (!bink) return 0;
     (void)flags;
     return 0;
@@ -216,7 +397,7 @@ s32 BinkGetRects(HBINK bink, s32 flags) {
 // Info API
 // ============================================================================
 
-void BinkGetSummary(HBINK bink, BINKSUMMARY* summary) {
+void __stdcall BinkGetSummary(HBINK bink, BINKSUMMARY* summary) { log_msg("BinkGetSummary");
     if (!bink || !summary) return;
     memset(summary, 0, sizeof(BINKSUMMARY));
     summary->Width = (s32)bink->Width;
@@ -228,134 +409,168 @@ void BinkGetSummary(HBINK bink, BINKSUMMARY* summary) {
     summary->TotalFrames = (s32)bink->NumFrames;
 }
 
-void BinkGetRealtime(HBINK bink, BINKSUMMARY* summary, s32 gran) {
-    if (!bink || !summary) return;
+void __stdcall BinkGetRealtime(HBINK bink, BINKSUMMARY* summary, s32 gran) {
     (void)gran;
     BinkGetSummary(bink, summary);
 }
 
-void BinkGetPalette(HBINK bink, void* palette) {
-    if (!bink || !palette) return;
-    memset(palette, 0, 768); // 256 * 3 bytes
-}
+void __stdcall BinkGetPalette(HBINK bink) { (void)bink; }
 
-s32 BinkGetFrameBuffersInfo(HBINK bink, void* info) {
+s32 __stdcall BinkGetFrameBuffersInfo(HBINK bink, void* info) {
     if (!bink || !info) return 0;
     memset(info, 0, 64);
     return 1;
 }
 
-s32 BinkRegisterFrameBuffers(HBINK bink, void* buffers) {
+s32 __stdcall BinkRegisterFrameBuffers(HBINK bink, void* buffers) {
     if (!bink) return 0;
     (void)buffers;
     return 1;
 }
 
 // ============================================================================
-// Stubs — functions we implement minimally or not yet
+// Stubs
 // ============================================================================
 
-s32 BinkLogoAddress(void) { return 0; }
+s32 __stdcall BinkLogoAddress(void) { return 0; }
+void __stdcall BinkFreeGlobals(void) { }
 
-void BinkFreeGlobals(void) { }
-
-void BinkGetPlatformInfo(void* info) {
+void __stdcall BinkGetPlatformInfo(void* info) {
     if (info) memset(info, 0, 32);
 }
 
-void BinkSetSoundSystem(void* func, s32 param) {
-    (void)func; (void)param;
+void __stdcall BinkSetSoundSystem(void* func, s32 param) {
+    LOG_ORD(49); (void)func; (void)param;
+    log_msg("BinkSetSoundSystem called");
 }
 
-void BinkOpenDirectSound(void* param) { (void)param; }
-void BinkOpenWaveOut(void* param) { (void)param; }
-void BinkOpenMiles(void* param) { (void)param; }
+void __stdcall BinkOpenDirectSound(void* param) { LOG_ORD(35); (void)param; }
+void __stdcall BinkOpenWaveOut(void* param) { LOG_ORD(38); (void)param; }
+void __stdcall BinkOpenMiles(void* param) { LOG_ORD(36); (void)param; }
 
-s32 BinkOpenTrack(HBINK bink, s32 track) {
-    (void)bink; (void)track;
-    return 0;
+s32 __stdcall BinkOpenTrack(HBINK bink, s32 track) { log_msg("BinkOpenTrack");
+    LOG_ORD(37);
+    if (!bink || track < 0 || (u32)track >= bink->NumTracks) return 0;
+    bink->AudioTrackOpened = track;
+    return 1;
 }
 
-void BinkCloseTrack(HBINK bink, s32 track) {
-    (void)bink; (void)track;
+void __stdcall BinkCloseTrack(HBINK bink) {
+    LOG_ORD(17); (void)bink;
 }
 
-s32 BinkGetTrackData(HBINK bink, s32 track) {
-    (void)bink; (void)track;
-    return 0;
+s32 __stdcall BinkGetTrackData(HBINK bink, s32 track) { log_msg("BinkGetTrackData");
+    LOG_ORD(26);
+    if (!bink || track < 0 || (u32)track >= bink->NumTracks) return 0;
+    if (!bink->AudioDecoders || !bink->AudioBuffers) return 0;
+    if (!bink->AudioDecoders[track]) return 0;
+    return (s32)(uintptr_t)bink->AudioBuffers[track];
 }
 
-s32 BinkGetTrackType(HBINK bink, s32 track) {
-    (void)bink; (void)track;
-    return 0;
+s32 __stdcall BinkGetTrackType(HBINK bink, s32 track) {
+    LOG_ORD(29); (void)track;
+    if (!bink) return 0;
+    return 0x61;
 }
 
-s32 BinkGetTrackMaxSize(HBINK bink, s32 track) {
-    (void)bink; (void)track;
-    return 0;
+s32 __stdcall BinkGetTrackMaxSize(HBINK bink, s32 track) {
+    LOG_ORD(28);
+    if (!bink || track < 0 || (u32)track >= bink->NumTracks) return 0;
+    return (s32)bink->AudioBufferSize;
 }
 
-s32 BinkGetTrackID(HBINK bink, s32 track) {
-    (void)bink; (void)track;
-    return 0;
+s32 __stdcall BinkGetTrackID(HBINK bink, s32 track) {
+    LOG_ORD(27);
+    if (!bink || track < 0 || (u32)track >= bink->NumTracks || !bink->TrackIDs) return 0;
+    return (s32)bink->TrackIDs[track];
 }
 
-void BinkSetVolume(HBINK bink, s32 volume) { (void)bink; (void)volume; }
-void BinkSetPan(HBINK bink, s32 left, s32 right) { (void)bink; (void)left; (void)right; }
-void BinkSetSpeakerVolumes(HBINK bink, s32* volumes, s32 num) { (void)bink; (void)volumes; (void)num; }
-void BinkSetSoundTrack8(HBINK bink, s32 track) { (void)bink; (void)track; }
-void BinkSetSoundTrack4(HBINK bink) { (void)bink; }
-void BinkSetSoundOnOff(HBINK bink, s32 on) { (void)bink; (void)on; }
-void BinkSetVideoOnOff(HBINK bink, s32 on) { (void)bink; (void)on; }
-void BinkPause(HBINK bink, s32 pause) { (void)bink; (void)pause; }
-void BinkSetWillLoop(HBINK bink, s32 loop) { (void)bink; (void)loop; }
-void BinkService(HBINK bink) { (void)bink; }
-s32 BinkShouldSkip(HBINK bink) { (void)bink; return 0; }
+void __stdcall BinkSetVolume(HBINK bink, s32 volume) { log_msg("BinkSetVolume"); LOG_ORD(52); (void)bink; (void)volume; }
+void __stdcall BinkSetPan(HBINK bink, s32 pan) { LOG_ORD(46); (void)bink; (void)pan; }
+void __stdcall BinkSetSpeakerVolumes(HBINK bink, s32* volumes, s32 numBins, s32* volumes2, s32 numBins2) { (void)bink; (void)volumes; (void)numBins; (void)volumes2; (void)numBins2; }
+void __stdcall BinkSetSoundTrack(HBINK bink) { LOG_ORD(50); (void)bink; }
+void __stdcall BinkSetSoundTrack4(HBINK bink) { (void)bink; }
+void __stdcall BinkSetSoundOnOff(HBINK bink, s32 on) { LOG_ORD(48); (void)bink; (void)on; }
+void __stdcall BinkSetVideoOnOff(HBINK bink, s32 on) { LOG_ORD(51); (void)bink; (void)on; }
+void __stdcall BinkPause(HBINK bink, s32 pause) { log_msg("BinkPause"); LOG_ORD(39); (void)bink; (void)pause; }
+void __stdcall BinkSetWillLoop(HBINK bink, s32 loop) { (void)bink; (void)loop; }
+void __stdcall BinkService(HBINK bink) { log_msg("BinkService"); LOG_ORD(41); (void)bink; }
+s32 __stdcall BinkShouldSkip(HBINK bink) { (void)bink; return 0; }
 
-void BinkSetIO(void* func) { (void)func; }
-void BinkSetFrameRate(HBINK bink, s32 rate) { (void)bink; (void)rate; }
-void BinkSetSimulate(HBINK bink, s32 speed) { (void)bink; (void)speed; }
-void BinkSetIOSize(HBINK bink, s32 size) { (void)bink; (void)size; }
-void BinkSetFileOffset(HBINK bink, s32 offset) { (void)bink; (void)offset; }
-void BinkSetMemory(void* mallocFunc, void* freeFunc) {
+void __stdcall BinkSetIO(void* func) { LOG_ORD(44); (void)func; }
+void __stdcall BinkSetFrameRate(HBINK bink, s32 rate) { LOG_ORD(43); (void)bink; (void)rate; }
+void __stdcall BinkSetSimulate(s32 speed) { LOG_ORD(47); (void)speed; }
+void __stdcall BinkSetIOSize(s32 size) { LOG_ORD(45); (void)size; }
+void __stdcall BinkSetFileOffset(HBINK bink, s32 offset) { (void)bink; (void)offset; }
+void __stdcall BinkSetMemory(void* mallocFunc, void* freeFunc) {
     g_mallocFunc = mallocFunc;
     g_freeFunc = freeFunc;
+    log_msg("BinkSetMemory called");
 }
 
-s32 BinkDDSurfaceType(void* param) { (void)param; return 0; }
-s32 BinkDX8SurfaceType(void* param) { (void)param; return 0; }
-s32 BinkDX9SurfaceType(void* param) { (void)param; return 0; }
-s32 BinkBufferOpen(void* param, s32 w, s32 h, s32 flags) { (void)param; (void)w; (void)h; (void)flags; return 0; }
-void BinkBufferSetHWND(void* param) { (void)param; }
-s32 BinkBufferClose(void* param) { (void)param; return 0; }
-void BinkBufferLock(void* param) { (void)param; }
-void BinkBufferUnlock(void* param) { (void)param; }
-void BinkBufferSetResolution(void* param, s32 w, s32 h) { (void)param; (void)w; (void)h; }
-void BinkBufferCheckWinPos(void* param, s32* x, s32* y) { (void)param; (void)x; (void)y; }
-void BinkBufferSetOffset(void* param, s32 x, s32 y) { (void)param; (void)x; (void)y; }
-void BinkBufferBlit(void* param, void* buf, s32* rect) { (void)param; (void)buf; (void)rect; }
-void BinkBufferSetScale(void* param, s32 w, s32 h) { (void)param; (void)w; (void)h; }
-s32 BinkBufferGetDescription(void* param) { (void)param; return 0; }
-s32 BinkBufferGetError(void) { return 0; }
-void BinkBufferClear(void* param, s32 color) { (void)param; (void)color; }
-s32 BinkIsSoftwareCursor(void* param, s32* rect) { (void)param; (void)rect; return 0; }
-void BinkCheckCursor(void* param, s32* rect) { (void)param; (void)rect; }
-void BinkBufferSetDirectDraw(void* param, void* dd) { (void)param; (void)dd; }
-s32 BinkRestoreCursor(void* param) { (void)param; return 0; }
-
-s32 BinkStartAsyncThread(HBINK bink, s32 thread) { (void)bink; (void)thread; return 0; }
-void BinkDoFrameAsync(HBINK bink, void* callback, void* user) { (void)bink; (void)callback; (void)user; }
-s32 BinkDoFrameAsyncWait(HBINK bink, s32 wait) { (void)bink; (void)wait; return 0; }
-void BinkRequestStopAsyncThread(HBINK bink) { (void)bink; }
-s32 BinkWaitStopAsyncThread(HBINK bink) { (void)bink; return 0; }
-s32 BinkDoFrameAsyncMulti(HBINK* binks, s32 count, void* callback, void* user) {
-    (void)binks; (void)count; (void)callback; (void)user; return 0;
+s32 __stdcall BinkDDSurfaceType(void* param) {
+    LOG_ORD(19);
+    if (!param) return 10;
+    typedef HRESULT (__stdcall *GetPixelFormat_t)(void*, void*);
+    void** vtbl = *(void***)param;
+    GetPixelFormat_t pGetPixelFormat = (GetPixelFormat_t)vtbl[22];
+    if (pGetPixelFormat) {
+        unsigned char ddpf[32] = {0};
+        *(unsigned long*)ddpf = sizeof(ddpf);
+        HRESULT hr = pGetPixelFormat(param, ddpf);
+        if (hr >= 0) {
+            unsigned long bits  = *(unsigned long*)(ddpf + 12);
+            unsigned long rmask = *(unsigned long*)(ddpf + 16);
+            unsigned long gmask = *(unsigned long*)(ddpf + 20);
+            unsigned long bmask = *(unsigned long*)(ddpf + 24);
+            if (bits == 16) {
+                if (rmask == 0xF800 && gmask == 0x07E0 && bmask == 0x001F) return 10;
+                if (rmask == 0x7C00 && gmask == 0x03E0 && bmask == 0x001F) return 11;
+            } else if (bits == 24) {
+                if (rmask == 0xFF0000) return 2;
+                return 1;
+            } else if (bits == 32) {
+                if (rmask == 0xFF0000 && gmask == 0x00FF00 && bmask == 0x0000FF) return 3;
+                return 4;
+            } else if (bits == 8) {
+                return 0;
+            }
+        }
+    }
+    return 10;
 }
 
-void BinkSetMixBins(HBINK bink, s32 track, s32* bins, s32 numBins) { (void)bink; (void)track; (void)bins; (void)numBins; }
-void BinkSetMixBinVolumes(HBINK bink, s32 track, s32* bins, s32* volumes, s32 numBins) { (void)bink; (void)track; (void)bins; (void)volumes; (void)numBins; }
+s32 __stdcall BinkDX8SurfaceType(void* param) { (void)param; return 0; }
+s32 __stdcall BinkDX9SurfaceType(void* param) { (void)param; return 0; }
+s32 __stdcall BinkBufferOpen(void* param, s32 w, s32 h, s32 flags) { (void)param; (void)w; (void)h; (void)flags; return 0; }
+void __stdcall BinkBufferSetHWND(HBINK bink, void* hwnd) { LOG_ORD(10); (void)bink; (void)hwnd; }
+s32 __stdcall BinkBufferClose(void* param) { LOG_ORD(4); (void)param; return 0; }
+void __stdcall BinkBufferLock(void* param) { LOG_ORD(7); (void)param; }
+void __stdcall BinkBufferUnlock(void* param) { LOG_ORD(14); (void)param; }
+void __stdcall BinkBufferSetResolution(void* param, s32 w, s32 h) { LOG_ORD(12); (void)param; (void)w; (void)h; }
+void __stdcall BinkBufferCheckWinPos(void* param, s32* x, s32* y) { LOG_ORD(2); (void)param; (void)x; (void)y; }
+void __stdcall BinkBufferSetOffset(void* param, s32 x, s32 y) { LOG_ORD(11); (void)param; (void)x; (void)y; }
+void __stdcall BinkBufferBlit(void* param, void* buf, s32* rect) { LOG_ORD(1); (void)param; (void)buf; (void)rect; }
+void __stdcall BinkBufferSetScale(void* param, s32 w, s32 h) { LOG_ORD(13); (void)param; (void)w; (void)h; }
+s32 __stdcall BinkBufferGetDescription(void* param) { LOG_ORD(5); (void)param; return 0; }
+s32 __stdcall BinkBufferGetError(void) { LOG_ORD(6); return 0; }
+void __stdcall BinkBufferClear(void* param, s32 color) { LOG_ORD(3); (void)param; (void)color; }
+s32 __stdcall BinkIsSoftwareCursor(void* param, s32* rect) { LOG_ORD(31); (void)param; (void)rect; return 0; }
+void __stdcall BinkCheckCursor(void* a, void* b, void* c, void* d, void* e) { LOG_ORD(15); (void)a; (void)b; (void)c; (void)d; (void)e; }
+void __stdcall BinkBufferSetDirectDraw(void* param, void* dd) { LOG_ORD(9); (void)param; (void)dd; }
+s32 __stdcall BinkRestoreCursor(void* param) { LOG_ORD(40); (void)param; return 0; }
 
-void ExpandBink(u8* data, u32 size, u32* offsets, s32 numFrames,
+s32 __stdcall BinkStartAsyncThread(HBINK bink, s32 thread) { (void)bink; (void)thread; return 0; }
+void __stdcall BinkDoFrameAsync(HBINK bink, void* callback, void* user) { (void)bink; (void)callback; (void)user; }
+s32 __stdcall BinkDoFrameAsyncWait(HBINK bink, s32 wait) { (void)bink; (void)wait; return 0; }
+void __stdcall BinkRequestStopAsyncThread(HBINK bink) { (void)bink; }
+s32 __stdcall BinkWaitStopAsyncThread(HBINK bink) { (void)bink; return 0; }
+s32 __stdcall BinkDoFrameAsyncMulti(HBINK* binks, s32 count, void* callback, void* user) { (void)binks; (void)count; (void)callback; (void)user; return 0; }
+
+void __stdcall BinkSetMixBins(HBINK bink, s32 track, s32* bins, s32 numBins) { (void)bink; (void)track; (void)bins; (void)numBins; }
+void __stdcall BinkSetMixBinVolumes(HBINK bink, s32 track, s32* bins, s32* volumes, s32 numBins) { (void)bink; (void)track; (void)bins; (void)volumes; (void)numBins; }
+
+void __stdcall ExpandBink(u8* data, u32 size, u32* offsets, s32 numFrames,
     u32 largestFrame, u32* frameSizes, u32* compressedSizes,
     u32 totalCompressed, u32 numAudioTracks, u32* trackSizes,
     u32 flags, void* unused1, void* unused2, void* unused3) {
@@ -365,57 +580,54 @@ void ExpandBink(u8* data, u32 size, u32* offsets, s32 numFrames,
     (void)flags; (void)unused1; (void)unused2; (void)unused3;
 }
 
-void ExpandBundleSizes(u8* data, u32* sizes) { (void)data; (void)sizes; }
-
-void RADSetMemory(void* mallocFunc, void* freeFunc) {
+void __stdcall ExpandBundleSizes(u8* data, u32* sizes) { (void)data; (void)sizes; }
+void __stdcall RADSetMemory(void* mallocFunc, void* freeFunc) {
     g_mallocFunc = mallocFunc;
     g_freeFunc = freeFunc;
+    log_msg("RADSetMemory called");
 }
+s32 __stdcall RADTimerRead(void) { return (s32)GetTickCount(); }
+void* __stdcall radmalloc(u32 size) { return bink_malloc(size); }
+void __stdcall radfree(void* ptr) { bink_free(ptr); }
 
-s32 RADTimerRead(void) { return (s32)GetTickCount(); }
-void* radmalloc(u32 size) { return bink_malloc(size); }
-void radfree(void* ptr) { bink_free(ptr); }
+void __stdcall YUV_init(void* func) { (void)func; }
+void __stdcall YUV_blit_16a1bpp(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l, void* m) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; (void)m; }
+void __stdcall YUV_blit_16a1bpp_mask(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l, void* m) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; (void)m; }
+void __stdcall YUV_blit_16a4bpp(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l, void* m) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; (void)m; }
+void __stdcall YUV_blit_16a4bpp_mask(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l, void* m) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; (void)m; }
+void __stdcall YUV_blit_16bpp(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
+void __stdcall YUV_blit_16bpp_mask(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
+void __stdcall YUV_blit_24bpp(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
+void __stdcall YUV_blit_24bpp_mask(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
+void __stdcall YUV_blit_24rbpp(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
+void __stdcall YUV_blit_24rbpp_mask(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
+void __stdcall YUV_blit_32abpp(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l, void* m) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; (void)m; }
+void __stdcall YUV_blit_32abpp_mask(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l, void* m) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; (void)m; }
+void __stdcall YUV_blit_32bpp(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
+void __stdcall YUV_blit_32bpp_mask(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
+void __stdcall YUV_blit_32rabpp(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l, void* m) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; (void)m; }
+void __stdcall YUV_blit_32rabpp_mask(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l, void* m) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; (void)m; }
+void __stdcall YUV_blit_32rbpp(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
+void __stdcall YUV_blit_32rbpp_mask(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
+void __stdcall YUV_blit_UYVY(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
+void __stdcall YUV_blit_UYVY_mask(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
+void __stdcall YUV_blit_YUY2(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
+void __stdcall YUV_blit_YUY2_mask(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
+void __stdcall YUV_blit_YV12(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l, void* m) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; (void)m; }
 
-// YUV blit stubs
-void YUV_init(void* func) { (void)func; }
-void YUV_blit_16a1bpp(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l, void* m) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; (void)m; }
-void YUV_blit_16a1bpp_mask(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l, void* m) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; (void)m; }
-void YUV_blit_16a4bpp(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l, void* m) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; (void)m; }
-void YUV_blit_16a4bpp_mask(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l, void* m) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; (void)m; }
-void YUV_blit_16bpp(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
-void YUV_blit_16bpp_mask(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
-void YUV_blit_24bpp(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
-void YUV_blit_24bpp_mask(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
-void YUV_blit_24rbpp(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
-void YUV_blit_24rbpp_mask(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
-void YUV_blit_32abpp(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l, void* m) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; (void)m; }
-void YUV_blit_32abpp_mask(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l, void* m) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; (void)m; }
-void YUV_blit_32bpp(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
-void YUV_blit_32bpp_mask(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
-void YUV_blit_32rabpp(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l, void* m) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; (void)m; }
-void YUV_blit_32rabpp_mask(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l, void* m) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; (void)m; }
-void YUV_blit_32rbpp(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
-void YUV_blit_32rbpp_mask(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
-void YUV_blit_UYVY(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
-void YUV_blit_UYVY_mask(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
-void YUV_blit_YUY2(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
-void YUV_blit_YUY2_mask(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; }
-void YUV_blit_YV12(void* a, s32 b, s32 c, s32 d, void* e, s32 f, s32 g, s32 h, s32 i, s32 j, s32 k, s32 l, void* m) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; (void)m; }
-
-void BinkUseTelemetry(void* param) { (void)param; }
-void BinkUseTmLite(void* param) { (void)param; }
-void BinkSetSoundTrack(HBINK bink, s32 track) { (void)bink; (void)track; }
-s32 BinkAllocateFrameBuffers(HBINK bink, void* info, s32 count) { (void)bink; (void)info; (void)count; return 0; }
-s32 BinkGetGPUDataBuffersInfo(HBINK bink, void* info) { (void)bink; (void)info; return 0; }
-s32 BinkRegisterGPUDataBuffers(HBINK bink, void* buffers) { (void)bink; (void)buffers; return 0; }
-void BinkSetOSFileCallbacks(void* callbacks) { (void)callbacks; }
-void BinkSetLowLevelFileCallbacks(void* callbacks) { (void)callbacks; }
-void BinkSetSoundSystem2(void* func, s32 param) { (void)func; (void)param; }
-s32 BinkUtilCPUs(void) { return 1; }
-void BinkUtilFree(void* ptr) { bink_free(ptr); }
-void* BinkUtilMalloc(u32 size) { return bink_malloc(size); }
-void* BinkUtilMutexCreate(void) { return CreateMutexA(NULL, FALSE, NULL); }
-void BinkUtilMutexDestroy(void* mutex) { if (mutex) CloseHandle(mutex); }
-void BinkUtilMutexLock(void* mutex) { if (mutex) WaitForSingleObject(mutex, INFINITE); }
-void BinkUtilMutexLockTimeOut(void* mutex, u32 timeout) { if (mutex) WaitForSingleObject(mutex, timeout); }
-void BinkUtilMutexUnlock(void* mutex) { if (mutex) ReleaseMutex(mutex); }
+void __stdcall BinkUseTelemetry(void* param) { (void)param; }
+void __stdcall BinkUseTmLite(void* param) { (void)param; }
+s32 __stdcall BinkAllocateFrameBuffers(HBINK bink, void* info, s32 count) { (void)bink; (void)info; (void)count; return 0; }
+s32 __stdcall BinkGetGPUDataBuffersInfo(HBINK bink, void* info) { (void)bink; (void)info; return 0; }
+s32 __stdcall BinkRegisterGPUDataBuffers(HBINK bink, void* buffers) { (void)bink; (void)buffers; return 0; }
+void __stdcall BinkSetOSFileCallbacks(void* callbacks) { (void)callbacks; }
+void __stdcall BinkSetLowLevelFileCallbacks(void* callbacks) { (void)callbacks; }
+void __stdcall BinkSetSoundSystem2(void* func, s32 param) { (void)func; (void)param; }
+s32 __stdcall BinkUtilCPUs(void) { return 1; }
+void __stdcall BinkUtilFree(void* ptr) { bink_free(ptr); }
+void* __stdcall BinkUtilMalloc(u32 size) { return bink_malloc(size); }
+void* __stdcall BinkUtilMutexCreate(void) { return CreateMutexA(NULL, FALSE, NULL); }
+void __stdcall BinkUtilMutexDestroy(void* mutex) { if (mutex) CloseHandle(mutex); }
+void __stdcall BinkUtilMutexLock(void* mutex) { if (mutex) WaitForSingleObject(mutex, INFINITE); }
+void __stdcall BinkUtilMutexLockTimeOut(void* mutex, u32 timeout) { if (mutex) WaitForSingleObject(mutex, timeout); }
+void __stdcall BinkUtilMutexUnlock(void* mutex) { if (mutex) ReleaseMutex(mutex); }

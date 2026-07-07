@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(openbinkw32 LANGUAGES C)
+project(openbinkw32 LANGUAGES C CXX)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
@@ -23,6 +23,8 @@ add_library(openbinkw32 SHARED
     src/bink_bitstream.c
     src/bink_huffman.c
     src/bink_video_decoder.c
+    src/bink_vlc.c
+    src/bink_audio.c
     src/exports.def
     src/version_info.rc
 )
@@ -31,6 +33,7 @@ target_include_directories(openbinkw32 PRIVATE include)
 target_compile_definitions(openbinkw32 PRIVATE
     _CRT_SECURE_NO_WARNINGS
     OPENBINKW32_EXPORTS
+    BINK_STATIC_BUILD
 )
 target_compile_options(openbinkw32 PRIVATE /W3 /WX-)
 target_link_libraries(openbinkw32 PRIVATE kernel32 user32 winmm)
@@ -48,3 +51,11 @@ option(BUILD_TESTS "Build unit tests" ON)
 if(BUILD_TESTS)
     add_subdirectory(tests)
 endif()
+
+# Player tool
+add_executable(test_bink_player tools/test_bink_player.cpp)
+target_link_libraries(test_bink_player PRIVATE kernel32 user32)
+
+# Quick DLL test
+add_executable(test_dll_api tools/test_dll_api.cpp)
+target_link_libraries(test_dll_api PRIVATE kernel32)

@@ -1,40 +1,101 @@
 #pragma once
 // ============================================================================
-// bink_video_decoder.h — Bink video frame decoder
+// bink_video_decoder.h — Bink 1.x video decoder
 //
-// Based on reverse engineering of binkw32_1.0q.dll (Hex-Rays decompilation).
+// Architecture based on FFmpeg's bink.c (version 'i' = Bink 1.x):
+//   1. For each plane (Y, U, V):
+//      a. Read 9 Huffman trees from bitstream (read_tree)
+//      b. Compute bundle lengths (init_lengths)
+//      c. For each row of 8×8 blocks:
+//         - Read all 9 bundles from bitstream
+//         - For each block: read type from bundle, dispatch
+//   2. Align to 32-bit boundary between planes
 //
-// Architecture (sub_40A410):
-//   1. Initialize 9 Huffman tables (block types, motion vectors, DCT coefficients)
-//   2. For each 8x8 block in the frame:
-//      a. Read block type via Huffman table 0
-//      b. Dispatch to appropriate decoder (intra/inter/motion/special)
-//      c. Decode DCT coefficients via Huffman table 2
-//      d. Apply inverse DCT
-//      e. For inter blocks: apply motion compensation from reference frame
-//   3. Store decoded YUV planes in output buffer
-//
-// Frame types (from switch in sub_40A410, line 12785):
-//   0: Intra block — copy from previous frame
-//   1: Inter block with motion compensation
-//   2-15: Various special frame types (fill, skip, etc.)
-//
-// Block structure:
-//   - 8x8 blocks in raster scan order
-//   - Y plane: width/8 × height/8 blocks
-//   - U/V planes: width/16 × height/16 blocks (subsampled)
+// Block types (enum BlockTypes):
+//   0: SKIP    — copy from previous frame
+//   1: SCALED  — 16×16 block (sub-block types decode)
+//   2: MOTION  — copy from previous frame with offset
+//   3: RUN     — run-length color fill with scan pattern
+//   4: RESIDUE — motion copy + residue
+//   5: INTRA   — intra DCT block
+//   6: FILL    — fill 8×8 with single color
+//   7: INTER   — motion copy + DCT residue
+//   8: PATTERN — 2-color pattern fill
+//   9: RAW     — uncoded 8×8 block (raw colors)
 // ============================================================================
 
 #ifndef BINK_VIDEO_DECODER_H
 #define BINK_VIDEO_DECODER_H
 
 #include "bink_bitstream.h"
-#include "bink_huffman.h"
 #include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+// ============================================================================
+// Block types
+// ============================================================================
+
+enum BinkBlockType {
+    BINK_SKIP    = 0,
+    BINK_SCALED  = 1,
+    BINK_MOTION  = 2,
+    BINK_RUN     = 3,
+    BINK_RESIDUE = 4,
+    BINK_INTRA   = 5,
+    BINK_FILL    = 6,
+    BINK_INTER   = 7,
+    BINK_PATTERN = 8,
+    BINK_RAW     = 9,
+};
+
+// ============================================================================
+// Data source bundles (9 types)
+// ============================================================================
+
+enum BinkBundleType {
+    BINK_SRC_BLOCK_TYPES = 0,
+    BINK_SRC_SUB_BLOCK_TYPES,
+    BINK_SRC_COLORS,
+    BINK_SRC_PATTERN,
+    BINK_SRC_X_OFF,
+    BINK_SRC_Y_OFF,
+    BINK_SRC_INTRA_DC,
+    BINK_SRC_INTER_DC,
+    BINK_SRC_RUN,
+    BINK_NB_SRC
+};
+
+// ============================================================================
+// Huffman tree (4-bit VLC + 16-symbol permutation)
+// ============================================================================
+
+typedef struct {
+    int     vlc_num;    // tree number (0-15), 0 = identity mapping
+    uint8_t syms[16];   // leaf value to symbol mapping
+} BinkTree;
+
+// ============================================================================
+// Bundle — stores decoded symbols for one data type
+// ============================================================================
+
+typedef struct {
+    int      len;        // number of bits for count field
+    BinkTree tree;       // Huffman tree
+    uint8_t* data;       // decoded data buffer
+    uint8_t* data_end;   // buffer end
+    uint8_t* cur_dec;    // write pointer (during decode)
+    uint8_t* cur_ptr;    // read pointer (during block processing)
+} BinkBundle;
+
+// ============================================================================
+// Scan order tables
+// ============================================================================
+
+extern const uint8_t bink_scan[64];
+extern const uint8_t bink_patterns[16][64];
 
 // ============================================================================
 // Video decoder context
@@ -44,27 +105,37 @@ typedef struct {
     // Dimensions
     int width;
     int height;
-    int yStride;        // Y plane stride (16-byte aligned)
-    int uvStride;       // U/V plane stride (16-byte aligned)
+    int yStride;
+    int uvStride;
 
     // YUV planes (current frame)
     uint8_t* yPlane;
     uint8_t* uPlane;
     uint8_t* vPlane;
 
+    // Alpha plane (current frame)
+    uint8_t* aPlane;
+
     // Reference planes (previous frame)
     uint8_t* refY;
     uint8_t* refU;
     uint8_t* refV;
 
-    // Block type map (width/8 × height/8 entries)
-    uint8_t* blockTypes;
+    // Reference alpha plane (previous frame)
+    uint8_t* refA;
 
-    // Huffman context
-    BINKHUFFCONTEXT huffCtx;
+    // Alpha support
+    int hasAlpha;
 
-    // Bitstream
-    BINKBITSTREAM bs;
+    // Bundles for current plane
+    BinkBundle bundle[BINK_NB_SRC];
+
+    // Bundle data storage
+    uint8_t* bundleData;
+
+    // Color high nibble trees (16 trees for COLORS bundle)
+    BinkTree colHigh[16];
+    int colLastVal;
 
     // Frame state
     int currentFrame;
@@ -76,15 +147,16 @@ typedef struct {
 // API
 // ============================================================================
 
-// Initialize decoder for given dimensions
 int bink_video_decoder_init(BINKVIDEODECODER* dec, int width, int height);
-
-// Decode one frame from bitstream
-// Returns 1 on success, 0 on error
 int bink_video_decoder_decode_frame(BINKVIDEODECODER* dec, BINKBITSTREAM* bs);
-
-// Free decoder resources
 void bink_video_decoder_free(BINKVIDEODECODER* dec);
+
+// Internal functions (exposed for testing/comparison)
+int read_bundle(BINKBITSTREAM* bs, BinkBundle* b, int bundle_num, BINKVIDEODECODER* dec);
+int read_block_types(BINKBITSTREAM* bs, BinkBundle* b);
+int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
+                       int stride, int planeW, int planeH, int isChroma, BINKBITSTREAM* bs);
+void init_lengths(int width, int bw, BinkBundle* bundle);
 
 #ifdef __cplusplus
 }

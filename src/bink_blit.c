@@ -17,12 +17,13 @@ static inline int clamp(int v) {
 }
 
 static inline void yuv_to_rgb(int y, int u, int v, int* r, int* g, int* b) {
-    y -= 16;
-    u -= 128;
-    v -= 128;
-    *r = clamp((298 * y + 409 * v + 128) >> 8);
-    *g = clamp((298 * y - 100 * u - 208 * v + 128) >> 8);
-    *b = clamp((298 * y + 516 * u + 128) >> 8);
+    // Full-range BT.601: Y 0-255, U/V centered at 128
+    int c = y;
+    int d = u - 128;
+    int e = v - 128;
+    *r = clamp(c + ((359 * e) >> 8));
+    *g = clamp(c - ((88 * d) >> 8) - ((183 * e) >> 8));
+    *b = clamp(c + ((454 * d) >> 8));
 }
 
 // ============================================================================
@@ -34,15 +35,18 @@ static void blit_yuv_to_rgb565(BINKSTRUCT* bink, u8* dst, int pitch,
     int srcW = bink->Width;
     int srcH = bink->Height;
     int dstW = pitch / 2; // 2 bytes per pixel for RGB565
+    int yS = bink->yStride;
+    int uvS = bink->uvStride;
 
     for (int row = 0; row < height && row < srcH - y; row++) {
         int sy = y + row;
         if (sy < 0) continue;
 
         u16* dstLine = (u16*)(dst + row * pitch);
-        const u8* yLine = bink->YPlane + sy * srcW;
-        const u8* uLine = bink->UPlane + (sy / 2) * (srcW / 2);
-        const u8* vLine = bink->VPlane + (sy / 2) * (srcW / 2);
+        const u8* yLine = bink->YPlane + sy * yS;
+        if (!yLine) continue;
+        const u8* uLine = bink->UPlane + (sy / 2) * uvS;
+        const u8* vLine = bink->VPlane + (sy / 2) * uvS;
 
         for (int col = 0; col < dstW - x && col < srcW - x; col++) {
             int sx = x + col;
@@ -70,15 +74,17 @@ static void blit_yuv_to_rgb888(BINKSTRUCT* bink, u8* dst, int pitch,
     int srcW = bink->Width;
     int srcH = bink->Height;
     int dstW = pitch / 3;
+    int yS = bink->yStride;
+    int uvS = bink->uvStride;
 
     for (int row = 0; row < height && row < srcH - y; row++) {
         int sy = y + row;
         if (sy < 0) continue;
 
         u8* dstLine = dst + row * pitch;
-        const u8* yLine = bink->YPlane + sy * srcW;
-        const u8* uLine = bink->UPlane + (sy / 2) * (srcW / 2);
-        const u8* vLine = bink->VPlane + (sy / 2) * (srcW / 2);
+        const u8* yLine = bink->YPlane + sy * yS;
+        const u8* uLine = bink->UPlane + (sy / 2) * uvS;
+        const u8* vLine = bink->VPlane + (sy / 2) * uvS;
 
         for (int col = 0; col < dstW - x && col < srcW - x; col++) {
             int sx = x + col;
@@ -108,15 +114,17 @@ static void blit_yuv_to_rgb8888(BINKSTRUCT* bink, u8* dst, int pitch,
     int srcW = bink->Width;
     int srcH = bink->Height;
     int dstW = pitch / 4;
+    int yS = bink->yStride;
+    int uvS = bink->uvStride;
 
     for (int row = 0; row < height && row < srcH - y; row++) {
         int sy = y + row;
         if (sy < 0) continue;
 
         u32* dstLine = (u32*)(dst + row * pitch);
-        const u8* yLine = bink->YPlane + sy * srcW;
-        const u8* uLine = bink->UPlane + (sy / 2) * (srcW / 2);
-        const u8* vLine = bink->VPlane + (sy / 2) * (srcW / 2);
+        const u8* yLine = bink->YPlane + sy * yS;
+        const u8* uLine = bink->UPlane + (sy / 2) * uvS;
+        const u8* vLine = bink->VPlane + (sy / 2) * uvS;
 
         for (int col = 0; col < dstW - x && col < srcW - x; col++) {
             int sx = x + col;
@@ -141,6 +149,7 @@ static void blit_yuv_to_rgb8888(BINKSTRUCT* bink, u8* dst, int pitch,
 void bink_blit_to_buffer(BINKSTRUCT* bink, void* buffer, int pitch,
     int height, int x, int y, int flags) {
     if (!bink || !buffer) return;
+    if (!bink->YPlane || !bink->UPlane || !bink->VPlane) return;
 
     int surfaceType = flags & BINKSURFACEMASK;
 
@@ -154,6 +163,34 @@ void bink_blit_to_buffer(BINKSTRUCT* bink, void* buffer, int pitch,
     case BINKSURFACE32:
         blit_yuv_to_rgb8888(bink, (u8*)buffer, pitch, height, x, y);
         break;
+    case BINKSURFACEYV12: {
+        // YV12: Y plane, then V plane, then U plane (V before U!)
+        int srcW = bink->Width;
+        int srcH = bink->Height;
+        int yS = bink->yStride;
+        int uvS = bink->uvStride;
+        int uvW = srcW / 2;
+        int uvH = srcH / 2;
+
+        u8* dst8 = (u8*)buffer;
+        // Y plane
+        for (int row = 0; row < height && row < srcH; row++) {
+            memcpy(dst8 + row * pitch, bink->YPlane + row * yS, srcW);
+        }
+        // V plane (YV12 has V before U)
+        int vOffset = pitch * height;
+        for (int row = 0; row < uvH; row++) {
+            memcpy(dst8 + vOffset + row * (pitch / 2),
+                   bink->VPlane + row * uvS, uvW);
+        }
+        // U plane
+        int uOffset = vOffset + (pitch / 2) * uvH;
+        for (int row = 0; row < uvH; row++) {
+            memcpy(dst8 + uOffset + row * (pitch / 2),
+                   bink->UPlane + row * uvS, uvW);
+        }
+        break;
+    }
     default:
         // Default to RGB565
         blit_yuv_to_rgb565(bink, (u8*)buffer, pitch, height, x, y);

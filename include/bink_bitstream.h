@@ -119,6 +119,15 @@ typedef struct {
 
     // File position
     uint32_t filePos;       // Current position in file
+
+    // Total bits consumed (for alignment tracking)
+    int totalBitsRead;
+
+    // Total bits in buffer (for bounds checking)
+    int totalBits;
+
+    // Error flag: set when buffer is exhausted
+    int error;
 } BINKBITSTREAM;
 
 // ============================================================================
@@ -173,6 +182,12 @@ void bink_bs_seek(BINKBITSTREAM* bs, uint32_t position);
 
 // Align to next byte boundary
 void bink_bs_align(BINKBITSTREAM* bs);
+
+// Get number of bits remaining in bitstream
+int bink_bs_bits_left(BINKBITSTREAM* bs);
+
+// Get total number of bits read so far
+int bink_bs_bits_read(BINKBITSTREAM* bs);
 
 #ifdef __cplusplus
 }

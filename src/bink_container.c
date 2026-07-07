@@ -18,6 +18,17 @@
 #include <stdlib.h>
 #include <string.h>
 
+static void* container_malloc(unsigned int size) {
+    return malloc(size);
+}
+
+static void container_free(void* ptr) {
+    free(ptr);
+}
+
+extern FILE* g_binkLog;
+extern void bink_log_init(void);
+
 // ============================================================================
 // File I/O helpers
 // ============================================================================
@@ -78,55 +89,68 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
     HANDLE hFile;
     BINKHDR hdr;
     u32 headerSize;
+    int useHandle = (flags & BINKFILEHANDLE) != 0;
 
-    (void)flags;
+    bink_log_init();
 
-    fprintf(stderr, "DEBUG open: %s\n", filename);
-
-    // Open file
-    if (flags & BINKFILEHANDLE) {
+    if (useHandle) {
         hFile = (HANDLE)(intptr_t)(void*)filename;
+        fprintf(g_binkLog, "  container: BINKFILEHANDLE=%p\n", hFile); fflush(g_binkLog);
     } else {
         hFile = CreateFileA(filename, GENERIC_READ, FILE_SHARE_READ,
                             NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     }
 
     if (hFile == INVALID_HANDLE_VALUE) {
-        fprintf(stderr, "DEBUG: CreateFileA failed (error %lu)\n", GetLastError());
+        fprintf(g_binkLog, "  container: INVALID_HANDLE (err=%lu)\n", GetLastError()); fflush(g_binkLog);
         BinkSetError("Error opening file.");
         return 0;
     }
-    fprintf(stderr, "DEBUG: File size check...\n");
+
     DWORD fileSize = GetFileSize(hFile, NULL);
-    fprintf(stderr, "DEBUG: fileSize=%lu\n", fileSize);
+    fprintf(g_binkLog, "  container: fileSize=%lu\n", fileSize); fflush(g_binkLog);
 
     bink->FileHandle = hFile;
+    bink->UseHandle = useHandle;
 
-    // Read 44-byte header (signature + BINKHDR)
-    if (!read_bytes(hFile, &hdr, sizeof(BINKHDR))) {
-        fprintf(stderr, "DEBUG: Failed to read BINKHDR (%zu bytes)\n", sizeof(BINKHDR));
-        BinkSetError("Error reading Bink header.");
-        CloseHandle(hFile);
-        return 0;
+    // For BINKFILEHANDLE: record where .bik data starts in the .mix file
+    if (useHandle) {
+        LARGE_INTEGER li;
+        li.QuadPart = 0;
+        LARGE_INTEGER pos;
+        if (SetFilePointerEx(hFile, li, &pos, FILE_CURRENT)) {
+            bink->HandleBaseOffset = (u32)pos.QuadPart;
+        } else {
+            bink->HandleBaseOffset = 0;
+        }
+        fprintf(g_binkLog, "  container: BINKFILEHANDLE base offset=%u\n", bink->HandleBaseOffset); fflush(g_binkLog);
+    } else {
+        bink->HandleBaseOffset = 0;
     }
 
-    // Validate Bink signature: 'BIKf'/'BIKg'/'BIKh'/'BIKi' stored as LE uint32
+    // Read BIK marker from current position (game already positioned the handle)
     u32 marker = 0;
-    seek_set(hFile, 0);
     read_bytes(hFile, &marker, 4);
-
-    fprintf(stderr, "DEBUG marker: 0x%08X (expected: 0x664B4942-0x694B4942)\n", marker);
+    fprintf(g_binkLog, "  container: marker=0x%08X\n", marker); fflush(g_binkLog);
 
     if (marker != 0x664B4942 && marker != 0x674B4942 &&
         marker != 0x684B4942 && marker != 0x694B4942) {
+        fprintf(g_binkLog, "  container: BAD marker 0x%08X\n", marker); fflush(g_binkLog);
         BinkSetError("Not a Bink file.");
-        CloseHandle(hFile);
+        if (!useHandle) CloseHandle(hFile);
         return 0;
     }
 
-    // Re-read header (skip marker)
-    seek_set(hFile, 4);
-    read_bytes(hFile, &hdr, sizeof(BINKHDR));
+    // Read 40-byte BINKHDR (after the 4-byte marker)
+    if (!read_bytes(hFile, &hdr, sizeof(BINKHDR))) {
+        fprintf(g_binkLog, "  container: read BINKHDR FAILED\n"); fflush(g_binkLog);
+        BinkSetError("Error reading Bink header.");
+        if (!useHandle) CloseHandle(hFile);
+        return 0;
+    }
+
+    fprintf(g_binkLog, "  container: W=%u H=%u Frames=%u Tracks=%u\n",
+            hdr.Width, hdr.Height, hdr.NumFrames, hdr.NumTracks); fflush(g_binkLog);
 
     // Store video info
     bink->Width = hdr.Width;
@@ -140,66 +164,64 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
     bink->FrameNum = 0;
     bink->LastFrameNum = 0;
 
-    // Calculate header size: 4 (marker) + 40 (BINKHDR) + numTracks * 12
+    // Calculate header size
     headerSize = 4 + sizeof(BINKHDR) + bink->NumTracks * 12;
 
     // Read audio track info
     if (bink->NumTracks > 0) {
         u8 trackInfo[12];
-        bink->TrackSizes = (u32*)calloc(bink->NumTracks, sizeof(u32));
-        bink->TrackTypes = (u32*)calloc(bink->NumTracks, sizeof(u32));
-        bink->TrackIDs = (u32*)calloc(bink->NumTracks, sizeof(u32));
+        bink->TrackSizes = (u32*)container_malloc(bink->NumTracks * sizeof(u32));
+        bink->TrackTypes = (u32*)container_malloc(bink->NumTracks * sizeof(u32));
+        bink->TrackIDs = (u32*)container_malloc(bink->NumTracks * sizeof(u32));
+        fprintf(g_binkLog, "  container: tracks=%u TrackSizes=%p TrackTypes=%p TrackIDs=%p\n",
+                bink->NumTracks, (void*)bink->TrackSizes, (void*)bink->TrackTypes, (void*)bink->TrackIDs);
+        fflush(g_binkLog);
 
         for (u32 i = 0; i < bink->NumTracks; i++) {
             if (!read_bytes(hFile, trackInfo, 12)) {
                 BinkSetError("Error reading audio track info.");
-                CloseHandle(hFile);
+                if (!useHandle) CloseHandle(hFile);
                 return 0;
             }
-            bink->TrackSizes[i] = *(u16*)(trackInfo + 2); // channels
-            bink->TrackTypes[i] = *(u16*)(trackInfo + 6); // sample rate
-            bink->TrackIDs[i] = *(u32*)(trackInfo + 8);   // track ID
+            bink->TrackSizes[i] = *(u16*)(trackInfo + 2);
+            bink->TrackTypes[i] = *(u16*)(trackInfo + 6);
+            bink->TrackIDs[i] = *(u32*)(trackInfo + 8);
         }
     }
 
     // Read frame index table
     u32 indexSize = (bink->NumFrames + 1) * 4;
-    u32 dataStart = 4 + (u32)sizeof(BINKHDR) + bink->NumTracks * 12 + indexSize;
-    fprintf(stderr, "DEBUG: NumFrames=%u, indexSize=%u, dataStart=%u, pos=%lu\n",
-            bink->NumFrames, indexSize, dataStart,
-            SetFilePointer(hFile, 0, NULL, FILE_CURRENT));
+    u32 dataStart = headerSize + indexSize;
+    fprintf(g_binkLog, "  container: headerSize=%u indexSize=%u dataStart=%u\n",
+            headerSize, indexSize, dataStart); fflush(g_binkLog);
 
-    bink->FrameOffsets = (u32*)malloc(indexSize);
+    bink->FrameOffsets = (u32*)container_malloc(indexSize);
     if (!bink->FrameOffsets) {
-        fprintf(stderr, "DEBUG: malloc failed for frame index\n");
+        fprintf(g_binkLog, "  container: malloc FAILED for frame index\n"); fflush(g_binkLog);
         BinkSetError("Out of memory for frame index.");
-        CloseHandle(hFile);
+        if (!useHandle) CloseHandle(hFile);
         return 0;
     }
 
     DWORD bytesToRead = indexSize;
     DWORD bytesRead = 0;
     BOOL readOk = ReadFile(hFile, bink->FrameOffsets, bytesToRead, &bytesRead, NULL);
-    fprintf(stderr, "DEBUG: ReadFile result=%d, bytesRead=%lu, expected=%lu, error=%lu\n",
-            readOk, bytesRead, bytesToRead, GetLastError());
+    fprintf(g_binkLog, "  container: ReadFile ok=%d read=%lu expect=%lu\n",
+            readOk, bytesRead, bytesToRead); fflush(g_binkLog);
     if (!readOk || bytesRead != bytesToRead) {
-        fprintf(stderr, "DEBUG: Frame index read FAILED\n");
-        free(bink->FrameOffsets);
-        CloseHandle(hFile);
+        fprintf(g_binkLog, "  container: Frame index read FAILED\n"); fflush(g_binkLog);
+        container_free(bink->FrameOffsets);
+        if (!useHandle) CloseHandle(hFile);
         return 0;
     }
-    fprintf(stderr, "DEBUG: Frame index read OK\n");
 
-    // Calculate frame data start
-    u32 frameDataStart = headerSize + indexSize;
-
-    // Read first frame into temp buffer for decoding
     if (bink->FrameOffsets[0] != 0) {
-        bink->FileOffset = frameDataStart + (bink->FrameOffsets[0] & 0xFFFFFFFE);
+        bink->FileOffset = dataStart + (bink->FrameOffsets[0] & 0xFFFFFFFE);
     } else {
-        bink->FileOffset = frameDataStart;
+        bink->FileOffset = dataStart;
     }
 
+    fprintf(g_binkLog, "  container: SUCCESS FileOffset=%u\n", bink->FileOffset); fflush(g_binkLog);
     return 1;
 }
 
@@ -210,20 +232,20 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
 void bink_container_close(BINKSTRUCT* bink) {
     if (!bink) return;
 
-    if (bink->FileHandle && bink->FileHandle != INVALID_HANDLE_VALUE) {
+    if (bink->FileHandle && bink->FileHandle != INVALID_HANDLE_VALUE && !bink->UseHandle) {
         CloseHandle(bink->FileHandle);
     }
 
-    if (bink->FrameOffsets) free(bink->FrameOffsets);
-    if (bink->TrackSizes) free(bink->TrackSizes);
-    if (bink->TrackTypes) free(bink->TrackTypes);
-    if (bink->TrackIDs) free(bink->TrackIDs);
-    if (bink->TempBuffer) free(bink->TempBuffer);
-    if (bink->ReadBuffer) free(bink->ReadBuffer);
-    if (bink->FrameData) free(bink->FrameData);
-    if (bink->YPlane) free(bink->YPlane);
-    if (bink->UPlane) free(bink->UPlane);
-    if (bink->VPlane) free(bink->VPlane);
-    if (bink->APlane) free(bink->APlane);
+    if (bink->FrameOffsets) container_free(bink->FrameOffsets);
+    if (bink->TrackSizes) container_free(bink->TrackSizes);
+    if (bink->TrackTypes) container_free(bink->TrackTypes);
+    if (bink->TrackIDs) container_free(bink->TrackIDs);
+    if (bink->TempBuffer) container_free(bink->TempBuffer);
+    if (bink->ReadBuffer) container_free(bink->ReadBuffer);
+    if (bink->FrameData) container_free(bink->FrameData);
+    if (bink->YPlane) container_free(bink->YPlane);
+    if (bink->UPlane) container_free(bink->UPlane);
+    if (bink->VPlane) container_free(bink->VPlane);
+    if (bink->APlane) container_free(bink->APlane);
 }
 static int debug_open = 1;

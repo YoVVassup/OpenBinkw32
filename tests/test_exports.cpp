@@ -5,30 +5,31 @@
 #include <gtest/gtest.h>
 #include <windows.h>
 
-// Group 5 (1.0q) ordinals that MUST exist for RA2/YR compatibility
+// Group 5 (1.0q) decorated stdcall exports that MUST exist for RA2/YR compatibility
+// Format: _ExportName@ParamBytes (stdcall decoration)
 static const char* GROUP5_EXPORTS_BY_NAME[] = {
-    "BinkBufferBlit", "BinkBufferCheckWinPos", "BinkBufferClear",
-    "BinkBufferClose", "BinkBufferGetDescription", "BinkBufferGetError",
-    "BinkBufferLock", "BinkBufferOpen", "BinkBufferSetDirectDraw",
-    "BinkBufferSetHWND", "BinkBufferSetOffset", "BinkBufferSetResolution",
-    "BinkBufferSetScale", "BinkBufferUnlock", "BinkCheckCursor",
-    "BinkClose", "BinkCloseTrack", "BinkCopyToBuffer",
-    "BinkDDSurfaceType", "BinkDoFrame", "BinkGetError",
-    "BinkGetKeyFrame", "BinkGetRealtime", "BinkGetRects",
-    "BinkGetSummary", "BinkGetTrackData", "BinkGetTrackID",
-    "BinkGetTrackMaxSize", "BinkGetTrackType", "BinkGoto",
-    "BinkIsSoftwareCursor", "BinkLogoAddress", "BinkNextFrame",
-    "BinkOpen", "BinkOpenDirectSound", "BinkOpenMiles",
-    "BinkOpenTrack", "BinkOpenWaveOut", "BinkPause",
-    "BinkRestoreCursor", "BinkService", "BinkSetError",
-    "BinkSetFrameRate", "BinkSetIO", "BinkSetIOSize",
-    "BinkSetPan", "BinkSetSimulate", "BinkSetSoundOnOff",
-    "BinkSetSoundSystem", "BinkSetSoundTrack", "BinkSetVideoOnOff",
-    "BinkSetVolume", "BinkWait",
-    "ExpandBink", "ExpandBundleSizes", "RADSetMemory", "RADTimerRead",
-    "radmalloc", "radfree",
-    "YUV_init", "YUV_blit_16bpp", "YUV_blit_24bpp", "YUV_blit_32bpp",
-    "YUV_blit_YV12", "YUV_blit_YUY2", "YUV_blit_UYVY",
+    "_BinkBufferBlit@12", "_BinkBufferCheckWinPos@12", "_BinkBufferClear@8",
+    "_BinkBufferClose@4", "_BinkBufferGetDescription@4", "_BinkBufferGetError@0",
+    "_BinkBufferLock@4", "_BinkBufferOpen@16", "_BinkBufferSetDirectDraw@8",
+    "_BinkBufferSetHWND@8", "_BinkBufferSetOffset@12", "_BinkBufferSetResolution@12",
+    "_BinkBufferSetScale@12", "_BinkBufferUnlock@4", "_BinkCheckCursor@20",
+    "_BinkClose@4", "_BinkCloseTrack@4", "_BinkCopyToBuffer@28",
+    "_BinkDDSurfaceType@4", "_BinkDoFrame@4", "_BinkGetError@0",
+    "_BinkGetKeyFrame@12", "_BinkGetRealtime@12", "_BinkGetRects@8",
+    "_BinkGetSummary@8", "_BinkGetTrackData@8", "_BinkGetTrackID@8",
+    "_BinkGetTrackMaxSize@8", "_BinkGetTrackType@8", "_BinkGoto@12",
+    "_BinkIsSoftwareCursor@8", "_BinkLogoAddress@0", "_BinkNextFrame@4",
+    "_BinkOpen@8", "_BinkOpenDirectSound@4", "_BinkOpenMiles@4",
+    "_BinkOpenTrack@8", "_BinkOpenWaveOut@4", "_BinkPause@8",
+    "_BinkRestoreCursor@4", "_BinkService@4", "_BinkSetError@4",
+    "_BinkSetFrameRate@8", "_BinkSetIO@4", "_BinkSetIOSize@4",
+    "_BinkSetPan@8", "_BinkSetSimulate@4", "_BinkSetSoundOnOff@8",
+    "_BinkSetSoundSystem@8", "_BinkSetSoundTrack@4", "_BinkSetVideoOnOff@8",
+    "_BinkSetVolume@8", "_BinkWait@4",
+    "_ExpandBink@56", "_ExpandBundleSizes@8", "_RADSetMemory@8", "_RADTimerRead@0",
+    "_radmalloc@4", "_radfree@4",
+    "_YUV_init@4", "_YUV_blit_16bpp@48", "_YUV_blit_24bpp@48", "_YUV_blit_32bpp@48",
+    "_YUV_blit_YV12@52", "_YUV_blit_YUY2@48", "_YUV_blit_UYVY@48",
 };
 
 TEST(Exports, Group5ExportsExist) {
@@ -73,8 +74,9 @@ TEST(Exports, RadSetMemoryByName) {
     HMODULE hMod = LoadLibraryA("binkw32.dll");
     ASSERT_NE(hMod, (HMODULE)NULL);
 
-    FARPROC proc = GetProcAddress(hMod, "RADSetMemory");
-    EXPECT_NE(proc, (FARPROC)NULL) << "RADSetMemory not found by name";
+    // stdcall decorated name
+    FARPROC proc = GetProcAddress(hMod, "_RADSetMemory@8");
+    EXPECT_NE(proc, (FARPROC)NULL) << "_RADSetMemory@8 not found by name";
 
     FreeLibrary(hMod);
 }
