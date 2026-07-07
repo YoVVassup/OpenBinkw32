@@ -34,14 +34,16 @@ static void (*g_freeFunc)(void*) = NULL;
 FILE* g_binkLog = NULL;
 static const char* g_lastFunc = "none";
 static int g_lastOrd = 0;
+static void* g_soundOpenFunc = NULL;
+static void* g_soundParam = NULL;
 
 void bink_log_init(void) {
     if (!g_binkLog) {
         g_binkLog = fopen("D:\\Git\\openbinkw32\\bink_call.log", "a");
     }
 }
-#define LOG_ORD(n) do { g_lastFunc = #n; g_lastOrd = n; log_msg(#n); } while(0)
-#define MARK_FUNC(name) do { g_lastFunc = name; log_msg(name); } while(0)
+#define LOG_ORD(n) do { g_lastFunc = #n; g_lastOrd = n; } while(0)
+#define MARK_FUNC(name) do { g_lastFunc = name; } while(0)
 
 // ============================================================================
 // Memory management
@@ -61,26 +63,13 @@ static void bink_free(void* ptr) {
 // DLL entry point
 // ============================================================================
 
-static void log_msg(const char* msg) {
-    HANDLE h = CreateFileA("D:\\Git\\openbinkw32\\bink_dbg.log", GENERIC_WRITE, FILE_SHARE_READ|FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h != INVALID_HANDLE_VALUE) {
-        DWORD w;
-        SetFilePointer(h, 0, NULL, FILE_END);
-        WriteFile(h, msg, (DWORD)strlen(msg), &w, NULL);
-        WriteFile(h, "\n", 1, &w, NULL);
-        CloseHandle(h);
-    }
-}
-
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
-    (void)reserved;
     switch (reason) {
     case DLL_PROCESS_ATTACH:
         g_hModule = hModule;
-        log_msg("DllMain: ATTACH");
         break;
     case DLL_PROCESS_DETACH:
-        log_msg("DllMain: DETACH");
+        if (reserved != NULL) break; // Skip cleanup during process termination
         break;
     }
     return TRUE;
@@ -114,13 +103,11 @@ const char* __stdcall BinkGetErrorString(void) {
 
 HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
     LOG_ORD(34);
-    log_msg("BinkOpen called");
     BINKSTRUCT* bink;
 
     if (!(flags & 0x800000)) {
         if (!filename || filename[0] == '\0') {
             BinkSetError("No filename specified");
-            log_msg("BinkOpen: BAD filename");
             return NULL;
         }
     }
@@ -128,19 +115,13 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
     bink = (BINKSTRUCT*)bink_malloc(sizeof(BINKSTRUCT));
     if (!bink) {
         BinkSetError("Out of memory");
-        log_msg("BinkOpen: OOM");
         return NULL;
     }
     memset(bink, 0, sizeof(BINKSTRUCT));
-    log_msg("BinkOpen: before container_open");
-
     if (!bink_container_open(bink, filename, flags)) {
-        log_msg("BinkOpen: container_open FAILED");
         bink_free(bink);
         return NULL;
     }
-    log_msg("BinkOpen: container opened OK");
-
     // Initialize audio decoders for each track
     if (bink->NumTracks > 0) {
         bink->AudioDecoders = (void**)bink_malloc(bink->NumTracks * sizeof(void*));
@@ -188,11 +169,8 @@ HBINK __stdcall BinkOpenWithOptions(const char* filename, u32 flags, void* unuse
     return BinkOpen(filename, flags);
 }
 
-void __stdcall BinkClose(HBINK bink) { log_msg("BinkClose");
-    LOG_ORD(16);
-    if (!bink) return;
-
-    // Free audio decoders
+void __stdcall BinkClose(HBINK bink) { LOG_ORD(16);
+    if (!bink) { return; }
     if (bink->AudioDecoders) {
         for (u32 i = 0; i < bink->NumTracks; i++) {
             if (bink->AudioDecoders[i]) {
@@ -219,16 +197,13 @@ void __stdcall BinkClose(HBINK bink) { log_msg("BinkClose");
         bink->VideoDecoder = NULL;
     }
 
-    // Don't touch the struct at all — let game manage its lifetime
-    // bink_free(bink);
-}
+    }
 
 // ============================================================================
 // Core API: Video decoding
 // ============================================================================
 
-s32 __stdcall BinkDoFrame(HBINK bink) { log_msg("BinkDoFrame");
-    LOG_ORD(20);
+s32 __stdcall BinkDoFrame(HBINK bink) { LOG_ORD(20);
     if (!bink) return 0;
 
     BINKVIDEODECODER* dec = (BINKVIDEODECODER*)bink->VideoDecoder;
@@ -333,8 +308,7 @@ s32 __stdcall BinkDoFramePlane(HBINK bink, s32 plane) {
     return bink_video_decode_plane(bink, plane);
 }
 
-void __stdcall BinkNextFrame(HBINK bink) { log_msg("BinkNextFrame");
-    LOG_ORD(33);
+void __stdcall BinkNextFrame(HBINK bink) { LOG_ORD(33);
     if (!bink) return;
     bink->FrameNum++;
     if (bink->FrameNum >= (s32)bink->NumFrames) {
@@ -342,21 +316,18 @@ void __stdcall BinkNextFrame(HBINK bink) { log_msg("BinkNextFrame");
     }
 }
 
-s32 __stdcall BinkWait(HBINK bink) { log_msg("BinkWait");
-    LOG_ORD(53);
+s32 __stdcall BinkWait(HBINK bink) { LOG_ORD(53);
     if (!bink) return 0;
     return bink_video_should_skip(bink);
 }
 
-void __stdcall BinkGoto(HBINK bink, s32 frame, s32 flags) { log_msg("BinkGoto");
-    LOG_ORD(30);
+void __stdcall BinkGoto(HBINK bink, s32 frame, s32 flags) { LOG_ORD(30);
     if (!bink) return;
     (void)flags;
     bink_video_goto(bink, frame);
 }
 
-s32 __stdcall BinkGetKeyFrame(HBINK bink, s32 frame, s32 flags) { log_msg("BinkGetKeyFrame");
-    if (!bink) return 0;
+s32 __stdcall BinkGetKeyFrame(HBINK bink, s32 frame, s32 flags) { if (!bink) return 0;
     (void)flags;
     for (int i = frame; i >= 0; i--) {
         if (bink->FrameOffsets && (bink->FrameOffsets[i] & 1)) {
@@ -397,8 +368,7 @@ s32 __stdcall BinkGetRects(HBINK bink, s32 flags) {
 // Info API
 // ============================================================================
 
-void __stdcall BinkGetSummary(HBINK bink, BINKSUMMARY* summary) { log_msg("BinkGetSummary");
-    if (!bink || !summary) return;
+void __stdcall BinkGetSummary(HBINK bink, BINKSUMMARY* summary) { if (!bink || !summary) return;
     memset(summary, 0, sizeof(BINKSUMMARY));
     summary->Width = (s32)bink->Width;
     summary->Height = (s32)bink->Height;
@@ -441,15 +411,15 @@ void __stdcall BinkGetPlatformInfo(void* info) {
 
 void __stdcall BinkSetSoundSystem(void* func, s32 param) {
     LOG_ORD(49); (void)func; (void)param;
-    log_msg("BinkSetSoundSystem called");
+    g_soundOpenFunc = func;
+    g_soundParam = (void*)(intptr_t)param;
 }
 
-void __stdcall BinkOpenDirectSound(void* param) { LOG_ORD(35); (void)param; }
+void __stdcall BinkOpenDirectSound(void* param) { LOG_ORD(35); (void)param; g_soundParam = param; }
 void __stdcall BinkOpenWaveOut(void* param) { LOG_ORD(38); (void)param; }
 void __stdcall BinkOpenMiles(void* param) { LOG_ORD(36); (void)param; }
 
-s32 __stdcall BinkOpenTrack(HBINK bink, s32 track) { log_msg("BinkOpenTrack");
-    LOG_ORD(37);
+s32 __stdcall BinkOpenTrack(HBINK bink, s32 track) { LOG_ORD(37);
     if (!bink || track < 0 || (u32)track >= bink->NumTracks) return 0;
     bink->AudioTrackOpened = track;
     return 1;
@@ -459,8 +429,7 @@ void __stdcall BinkCloseTrack(HBINK bink) {
     LOG_ORD(17); (void)bink;
 }
 
-s32 __stdcall BinkGetTrackData(HBINK bink, s32 track) { log_msg("BinkGetTrackData");
-    LOG_ORD(26);
+s32 __stdcall BinkGetTrackData(HBINK bink, s32 track) { LOG_ORD(26);
     if (!bink || track < 0 || (u32)track >= bink->NumTracks) return 0;
     if (!bink->AudioDecoders || !bink->AudioBuffers) return 0;
     if (!bink->AudioDecoders[track]) return 0;
@@ -485,16 +454,16 @@ s32 __stdcall BinkGetTrackID(HBINK bink, s32 track) {
     return (s32)bink->TrackIDs[track];
 }
 
-void __stdcall BinkSetVolume(HBINK bink, s32 volume) { log_msg("BinkSetVolume"); LOG_ORD(52); (void)bink; (void)volume; }
+void __stdcall BinkSetVolume(HBINK bink, s32 volume) { LOG_ORD(52); (void)bink; (void)volume; }
 void __stdcall BinkSetPan(HBINK bink, s32 pan) { LOG_ORD(46); (void)bink; (void)pan; }
 void __stdcall BinkSetSpeakerVolumes(HBINK bink, s32* volumes, s32 numBins, s32* volumes2, s32 numBins2) { (void)bink; (void)volumes; (void)numBins; (void)volumes2; (void)numBins2; }
 void __stdcall BinkSetSoundTrack(HBINK bink) { LOG_ORD(50); (void)bink; }
 void __stdcall BinkSetSoundTrack4(HBINK bink) { (void)bink; }
 void __stdcall BinkSetSoundOnOff(HBINK bink, s32 on) { LOG_ORD(48); (void)bink; (void)on; }
 void __stdcall BinkSetVideoOnOff(HBINK bink, s32 on) { LOG_ORD(51); (void)bink; (void)on; }
-void __stdcall BinkPause(HBINK bink, s32 pause) { log_msg("BinkPause"); LOG_ORD(39); (void)bink; (void)pause; }
+void __stdcall BinkPause(HBINK bink, s32 pause) { LOG_ORD(39); (void)bink; (void)pause; }
 void __stdcall BinkSetWillLoop(HBINK bink, s32 loop) { (void)bink; (void)loop; }
-void __stdcall BinkService(HBINK bink) { log_msg("BinkService"); LOG_ORD(41); (void)bink; }
+void __stdcall BinkService(HBINK bink) { LOG_ORD(41); (void)bink; }
 s32 __stdcall BinkShouldSkip(HBINK bink) { (void)bink; return 0; }
 
 void __stdcall BinkSetIO(void* func) { LOG_ORD(44); (void)func; }
@@ -505,8 +474,7 @@ void __stdcall BinkSetFileOffset(HBINK bink, s32 offset) { (void)bink; (void)off
 void __stdcall BinkSetMemory(void* mallocFunc, void* freeFunc) {
     g_mallocFunc = mallocFunc;
     g_freeFunc = freeFunc;
-    log_msg("BinkSetMemory called");
-}
+    }
 
 s32 __stdcall BinkDDSurfaceType(void* param) {
     LOG_ORD(19);
@@ -584,8 +552,7 @@ void __stdcall ExpandBundleSizes(u8* data, u32* sizes) { (void)data; (void)sizes
 void __stdcall RADSetMemory(void* mallocFunc, void* freeFunc) {
     g_mallocFunc = mallocFunc;
     g_freeFunc = freeFunc;
-    log_msg("RADSetMemory called");
-}
+    }
 s32 __stdcall RADTimerRead(void) { return (s32)GetTickCount(); }
 void* __stdcall radmalloc(u32 size) { return bink_malloc(size); }
 void __stdcall radfree(void* ptr) { bink_free(ptr); }
