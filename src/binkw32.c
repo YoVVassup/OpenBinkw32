@@ -42,19 +42,21 @@ void bink_log_init(void) {
         g_binkLog = fopen("D:\\Git\\openbinkw32\\bink_call.log", "a");
     }
 }
-#define LOG_ORD(n) do { g_lastFunc = #n; g_lastOrd = n; } while(0)
-#define MARK_FUNC(name) do { g_lastFunc = name; } while(0)
+#define LOG_ORD(n) do { g_lastFunc = #n; g_lastOrd = n; \
+    bink_log_init(); if(g_binkLog) fprintf(g_binkLog, "@%d %s\n", n, #n); } while(0)
+#define MARK_FUNC(name) do { g_lastFunc = name; \
+    bink_log_init(); if(g_binkLog) fprintf(g_binkLog, ">> %s\n", name); } while(0)
 
 // ============================================================================
 // Memory management
 // ============================================================================
 
-static void* bink_malloc(u32 size) {
+void* bink_malloc(u32 size) {
     if (g_mallocFunc) return g_mallocFunc(size);
     return malloc(size);
 }
 
-static void bink_free(void* ptr) {
+void bink_free(void* ptr) {
     if (g_freeFunc) g_freeFunc(ptr);
     else free(ptr);
 }

@@ -18,13 +18,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-static void* container_malloc(unsigned int size) {
-    return malloc(size);
-}
-
-static void container_free(void* ptr) {
-    free(ptr);
-}
+extern void* bink_malloc(unsigned int size);
+extern void bink_free(void* ptr);
 
 extern FILE* g_binkLog;
 extern void bink_log_init(void);
@@ -170,9 +165,9 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
     // Read audio track info
     if (bink->NumTracks > 0) {
         u8 trackInfo[12];
-        bink->TrackSizes = (u32*)container_malloc(bink->NumTracks * sizeof(u32));
-        bink->TrackTypes = (u32*)container_malloc(bink->NumTracks * sizeof(u32));
-        bink->TrackIDs = (u32*)container_malloc(bink->NumTracks * sizeof(u32));
+        bink->TrackSizes = (u32*)bink_malloc(bink->NumTracks * sizeof(u32));
+        bink->TrackTypes = (u32*)bink_malloc(bink->NumTracks * sizeof(u32));
+        bink->TrackIDs = (u32*)bink_malloc(bink->NumTracks * sizeof(u32));
         fprintf(g_binkLog, "  container: tracks=%u TrackSizes=%p TrackTypes=%p TrackIDs=%p\n",
                 bink->NumTracks, (void*)bink->TrackSizes, (void*)bink->TrackTypes, (void*)bink->TrackIDs);
         fflush(g_binkLog);
@@ -195,7 +190,7 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
     fprintf(g_binkLog, "  container: headerSize=%u indexSize=%u dataStart=%u\n",
             headerSize, indexSize, dataStart); fflush(g_binkLog);
 
-    bink->FrameOffsets = (u32*)container_malloc(indexSize);
+    bink->FrameOffsets = (u32*)bink_malloc(indexSize);
     if (!bink->FrameOffsets) {
         fprintf(g_binkLog, "  container: malloc FAILED for frame index\n"); fflush(g_binkLog);
         BinkSetError("Out of memory for frame index.");
@@ -210,7 +205,7 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
             readOk, bytesRead, bytesToRead); fflush(g_binkLog);
     if (!readOk || bytesRead != bytesToRead) {
         fprintf(g_binkLog, "  container: Frame index read FAILED\n"); fflush(g_binkLog);
-        container_free(bink->FrameOffsets);
+        bink_free(bink->FrameOffsets);
         if (!useHandle) CloseHandle(hFile);
         return 0;
     }
@@ -236,16 +231,16 @@ void bink_container_close(BINKSTRUCT* bink) {
         CloseHandle(bink->FileHandle);
     }
 
-    if (bink->FrameOffsets) container_free(bink->FrameOffsets);
-    if (bink->TrackSizes) container_free(bink->TrackSizes);
-    if (bink->TrackTypes) container_free(bink->TrackTypes);
-    if (bink->TrackIDs) container_free(bink->TrackIDs);
-    if (bink->TempBuffer) container_free(bink->TempBuffer);
-    if (bink->ReadBuffer) container_free(bink->ReadBuffer);
-    if (bink->FrameData) container_free(bink->FrameData);
-    if (bink->YPlane) container_free(bink->YPlane);
-    if (bink->UPlane) container_free(bink->UPlane);
-    if (bink->VPlane) container_free(bink->VPlane);
-    if (bink->APlane) container_free(bink->APlane);
+    if (bink->FrameOffsets) bink_free(bink->FrameOffsets);
+    if (bink->TrackSizes) bink_free(bink->TrackSizes);
+    if (bink->TrackTypes) bink_free(bink->TrackTypes);
+    if (bink->TrackIDs) bink_free(bink->TrackIDs);
+    if (bink->TempBuffer) bink_free(bink->TempBuffer);
+    if (bink->ReadBuffer) bink_free(bink->ReadBuffer);
+    if (bink->FrameData) bink_free(bink->FrameData);
+    if (bink->YPlane) bink_free(bink->YPlane);
+    if (bink->UPlane) bink_free(bink->UPlane);
+    if (bink->VPlane) bink_free(bink->VPlane);
+    if (bink->APlane) bink_free(bink->APlane);
 }
 static int debug_open = 1;

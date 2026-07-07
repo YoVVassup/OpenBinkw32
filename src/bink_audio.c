@@ -11,6 +11,11 @@
 #include <string.h>
 #include <math.h>
 
+extern void* bink_malloc(unsigned int size);
+extern void bink_free(void* ptr);
+#include <string.h>
+#include <math.h>
+
 // WMA critical frequencies for band calculation
 static const uint16_t wma_critical_freqs[25] = {
     100, 200, 300, 400, 510, 630, 770, 920,
@@ -143,7 +148,7 @@ static void inverse_rdft(float* out, const float* in, int N) {
         out[i] = buf[i].re * scale;
     }
 
-    free(buf);
+    bink_free(buf);
 }
 
 // ============================================================================
@@ -158,7 +163,7 @@ static void inverse_rdft(float* out, const float* in, int N) {
 // ============================================================================
 
 static void dct_ii(float* out, const float* in, int n) {
-    cmplx_f* buf = (cmplx_f*)calloc(n, sizeof(cmplx_f));
+    cmplx_f* buf = (cmplx_f*)bink_malloc(n * sizeof(cmplx_f));
 
     // Step 1: Reorder input for DCT via FFT
     // Place even-indexed samples in first half, odd-indexed in second half (reversed)
@@ -184,7 +189,7 @@ static void dct_ii(float* out, const float* in, int n) {
         out[k] = re;  // DCT-II output is real
     }
 
-    free(buf);
+    bink_free(buf);
 }
 
 // ============================================================================
@@ -248,9 +253,16 @@ int bink_audio_init(BINKAUDIO* audio, int sampleRate, int channels, int useDct) 
     int prevSize = BINK_AUDIO_MAX_CHANNELS * audio->overlapLen;
     int coeffsSize = audio->frameLen + 2;
     int outputSize = BINK_AUDIO_MAX_CHANNELS * audio->frameLen;
-    audio->previous = (float*)calloc(prevSize, sizeof(float));
-    audio->coeffs = (float*)calloc(coeffsSize, sizeof(float));
-    audio->output = (float*)calloc(outputSize, sizeof(float));
+    audio->previous = (float*)bink_malloc(prevSize * sizeof(float));
+    audio->coeffs = (float*)bink_malloc(coeffsSize * sizeof(float));
+    audio->output = (float*)bink_malloc(outputSize * sizeof(float));
+    if (!audio->previous || !audio->coeffs || !audio->output) {
+        bink_audio_free(audio);
+        return 0;
+    }
+    memset(audio->previous, 0, prevSize * sizeof(float));
+    memset(audio->coeffs, 0, coeffsSize * sizeof(float));
+    memset(audio->output, 0, outputSize * sizeof(float));
 
     if (!audio->previous || !audio->coeffs || !audio->output) {
         bink_audio_free(audio);
@@ -402,9 +414,9 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
 
 void bink_audio_free(BINKAUDIO* audio) {
     if (!audio) return;
-    free(audio->previous);
-    free(audio->coeffs);
-    free(audio->output);
+    bink_free(audio->previous);
+    bink_free(audio->coeffs);
+    bink_free(audio->output);
     audio->previous = NULL;
     audio->coeffs = NULL;
     audio->output = NULL;

@@ -33,6 +33,8 @@
 #include <stdio.h>
 extern FILE* g_binkLog;
 extern void bink_log_init(void);
+extern void* bink_malloc(unsigned int size);
+extern void bink_free(void* ptr);
 #include <math.h>
 
 // ============================================================================
@@ -1696,20 +1698,25 @@ int bink_video_decoder_init(BINKVIDEODECODER* dec, int width, int height) {
     int ySize = dec->yStride * height;
     int uvSize = dec->uvStride * uvBH;
 
-    dec->yPlane = (uint8_t*)calloc(1, ySize);
-    dec->uPlane = (uint8_t*)calloc(1, uvSize);
-    dec->vPlane = (uint8_t*)calloc(1, uvSize);
+    dec->yPlane = (uint8_t*)bink_malloc(ySize);
+    dec->uPlane = (uint8_t*)bink_malloc(uvSize);
+    dec->vPlane = (uint8_t*)bink_malloc(uvSize);
     dec->aPlane = NULL;
-    dec->refY = (uint8_t*)calloc(1, ySize);
-    dec->refU = (uint8_t*)calloc(1, uvSize);
-    dec->refV = (uint8_t*)calloc(1, uvSize);
+    dec->refY = (uint8_t*)bink_malloc(ySize);
+    dec->refU = (uint8_t*)bink_malloc(uvSize);
+    dec->refV = (uint8_t*)bink_malloc(uvSize);
     dec->refA = NULL;
-
     if (!dec->yPlane || !dec->uPlane || !dec->vPlane ||
         !dec->refY || !dec->refU || !dec->refV) {
         bink_video_decoder_free(dec);
         return 0;
     }
+    memset(dec->yPlane, 0, ySize);
+    memset(dec->uPlane, 0, uvSize);
+    memset(dec->vPlane, 0, uvSize);
+    memset(dec->refY, 0, ySize);
+    memset(dec->refU, 0, uvSize);
+    memset(dec->refV, 0, uvSize);
 
     // Initialize VLC tables
     bink_vlc_init();
@@ -1719,11 +1726,12 @@ int bink_video_decoder_init(BINKVIDEODECODER* dec, int width, int height) {
     bh = (height + 7) >> 3;
     blocks = bw * bh;
 
-    tmp = (uint8_t*)calloc(blocks, 64 * BINK_NB_SRC);
+    tmp = (uint8_t*)bink_malloc(blocks * 64 * BINK_NB_SRC);
     if (!tmp) {
         bink_video_decoder_free(dec);
         return 0;
     }
+    memset(tmp, 0, blocks * 64 * BINK_NB_SRC);
     dec->bundleData = tmp;
     for (i = 0; i < BINK_NB_SRC; i++) {
         dec->bundle[i].data     = tmp;
@@ -1840,14 +1848,14 @@ int bink_video_decoder_decode_frame(BINKVIDEODECODER* dec, BINKBITSTREAM* bs) {
 
 void bink_video_decoder_free(BINKVIDEODECODER* dec) {
     if (!dec) return;
-    free(dec->yPlane);
-    free(dec->uPlane);
-    free(dec->vPlane);
-    free(dec->aPlane);
-    free(dec->refY);
-    free(dec->refU);
-    free(dec->refV);
-    free(dec->refA);
-    free(dec->bundleData);
+    bink_free(dec->yPlane);
+    bink_free(dec->uPlane);
+    bink_free(dec->vPlane);
+    bink_free(dec->aPlane);
+    bink_free(dec->refY);
+    bink_free(dec->refU);
+    bink_free(dec->refV);
+    bink_free(dec->refA);
+    bink_free(dec->bundleData);
     memset(dec, 0, sizeof(BINKVIDEODECODER));
 }
