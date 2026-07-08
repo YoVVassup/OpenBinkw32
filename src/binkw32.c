@@ -36,9 +36,10 @@ static const char* g_lastFunc = "none";
 static int g_lastOrd = 0;
 static void* g_soundOpenFunc = NULL;
 static void* g_soundParam = NULL;
-
-
-}
+static s32 g_soundTrack = 0;
+static s32 g_videoOnOff = 1;
+static s32 g_soundOnOff = 1;
+static s32 g_pauseState = 0;
 #define LOG_ORD(n) do { g_lastFunc = #n; g_lastOrd = n; \
      } while(0)
 #define MARK_FUNC(name) do { g_lastFunc = name; \
@@ -56,6 +57,21 @@ void* bink_malloc(u32 size) {
 void bink_free(void* ptr) {
     if (g_freeFunc) g_freeFunc(ptr);
     else free(ptr);
+}
+
+void bink_log_init(void) {
+    if (g_binkLog) return;
+    char path[MAX_PATH];
+    if (GetModuleFileNameA(NULL, path, MAX_PATH)) {
+        char* lastSlash = strrchr(path, '\\');
+        if (lastSlash) {
+            strcpy_s(lastSlash + 1, MAX_PATH - (lastSlash + 1 - path), "bink.log");
+            fopen_s(&g_binkLog, path, "w");
+        }
+    }
+    if (!g_binkLog) {
+        g_binkLog = fopen("bink.log", "w");
+    }
 }
 
 // ============================================================================
@@ -199,7 +215,8 @@ void __stdcall BinkClose(HBINK bink) { LOG_ORD(16);
         bink->VideoDecoder = NULL;
     }
 
-    }
+    bink_free(bink);
+}
 
 // ============================================================================
 // Core API: Video decoding
@@ -371,19 +388,43 @@ s32 __stdcall BinkGetRects(HBINK bink, s32 flags) {
 // ============================================================================
 
 void __stdcall BinkGetSummary(HBINK bink, BINKSUMMARY* summary) { if (!bink || !summary) return;
-    memset(summary, 0, sizeof(BINKSUMMARY));
-    summary->Width = (s32)bink->Width;
-    summary->Height = (s32)bink->Height;
-    summary->FileFrameRate = (s32)bink->FrameRate;
-    summary->FileFrameRateDiv = (s32)bink->FrameRateDiv;
-    summary->FrameRate = (s32)bink->FrameRate;
-    summary->FrameRateDiv = (s32)bink->FrameRateDiv;
-    summary->TotalFrames = (s32)bink->NumFrames;
+    memset(summary, 0, 0x7C);
+    s32* b = (s32*)bink;
+    s32* s = (s32*)summary;
+    s[0] = b[0];          // Width
+    s[1] = b[1];          // Height
+    s[3] = b[147];        // FrameRate
+    s[4] = b[148];        // FrameRateDiv
+    s[5] = b[5];          // FileFrameRate
+    s[6] = b[6];          // FileFrameRateDiv
+    s[7] = b[146];        // TotalFrames
+    s[8] = b[2];          // FrameCount
+    s[9] = b[128];        // FramesPlayed
+    s[11] = b[218];       // AudioLanguages
+    s[12] = b[219];       // SubtitleLanguages
+    s[13] = b[145];       // ReadErrorCount
+    s[14] = b[80];        // OpenFlags
+    s[15] = b[143];       // MaxFrameSize
+    s[16] = b[144];       // AverageFrameSize
+    s[17] = b[81];        // FrameRates
+    s[18] = b[82];        // FrameRatesDiv
+    s[19] = (b[77] > 0 && b[79] >= 0)
+        ? (s32)(1000ULL * (u32)b[77] / ((u32)b[79] + 1))
+        : b[0];           // ActualRate (computed)
+    s[20] = b[136];       // IFrameCount
+    s[21] = b[138];       // PFrameCount
+    s[22] = b[137];       // BFrameCount
+    s[23] = b[139];       // DroppedFrames
+    s[27] = b[83];        // VideoBitrate
+    s[28] = b[84];        // AudioBitrate
+    s[29] = b[61];        // SlowestFrame
+    s[30] = b[62] + 1;    // SlowestFrameNum
 }
 
 void __stdcall BinkGetRealtime(HBINK bink, BINKSUMMARY* summary, s32 gran) {
-    (void)gran;
+    if (!bink || !summary) return;
     BinkGetSummary(bink, summary);
+    (void)gran;
 }
 
 void __stdcall BinkGetPalette(HBINK bink) { (void)bink; }
@@ -404,18 +445,21 @@ s32 __stdcall BinkRegisterFrameBuffers(HBINK bink, void* buffers) {
 // Stubs
 // ============================================================================
 
-s32 __stdcall BinkLogoAddress(void) { return 0; }
-void __stdcall BinkFreeGlobals(void) { }
+static u8 g_logoData[64] = {0};
+s32 __stdcall BinkLogoAddress(void) { return (s32)(uintptr_t)g_logoData; }
+void __stdcall BinkFreeGlobals(void) {
+    if (g_binkLog) { fclose(g_binkLog); g_binkLog = NULL; }
+}
 
 void __stdcall BinkGetPlatformInfo(void* info) {
     if (info) memset(info, 0, 32);
 }
 
-BOOL __stdcall BinkSetSoundSystem(void* func, s32 param) {
+s32 __stdcall BinkSetSoundSystem(void* func, s32 param) {
     LOG_ORD(49);
     g_soundOpenFunc = func;
     g_soundParam = (void*)(intptr_t)param;
-    return TRUE;
+    return 1;
 }
 
 void __stdcall BinkOpenDirectSound(void* param) { LOG_ORD(35); (void)param; g_soundParam = param; }
@@ -428,8 +472,21 @@ s32 __stdcall BinkOpenTrack(HBINK bink, s32 track) { LOG_ORD(37);
     return 1;
 }
 
-void __stdcall BinkCloseTrack(HBINK bink) {
-    LOG_ORD(17); (void)bink;
+void __stdcall BinkCloseTrack(HBINK bink) { LOG_ORD(17);
+    if (!bink) return;
+    if (bink->AudioTrackOpened >= 0 && bink->AudioTrackOpened < (s32)bink->NumTracks) {
+        s32 track = bink->AudioTrackOpened;
+        if (bink->AudioDecoders && bink->AudioDecoders[track]) {
+            bink_audio_free((BINKAUDIO*)bink->AudioDecoders[track]);
+            bink_free(bink->AudioDecoders[track]);
+            bink->AudioDecoders[track] = NULL;
+        }
+        if (bink->AudioBuffers && bink->AudioBuffers[track]) {
+            bink_free(bink->AudioBuffers[track]);
+            bink->AudioBuffers[track] = NULL;
+        }
+    }
+    bink->AudioTrackOpened = -1;
 }
 
 s32 __stdcall BinkGetTrackData(HBINK bink, s32 track) { LOG_ORD(26);
@@ -457,23 +514,76 @@ s32 __stdcall BinkGetTrackID(HBINK bink, s32 track) {
     return (s32)bink->TrackIDs[track];
 }
 
-void __stdcall BinkSetVolume(HBINK bink, s32 volume) { LOG_ORD(52); (void)bink; (void)volume; }
-void __stdcall BinkSetPan(HBINK bink, s32 pan) { LOG_ORD(46); (void)bink; (void)pan; }
-void __stdcall BinkSetSpeakerVolumes(HBINK bink, s32* volumes, s32 numBins, s32* volumes2, s32 numBins2) { (void)bink; (void)volumes; (void)numBins; (void)volumes2; (void)numBins2; }
-void __stdcall BinkSetSoundTrack(HBINK bink) { LOG_ORD(50); (void)bink; }
-void __stdcall BinkSetSoundTrack4(HBINK bink) { (void)bink; }
-void __stdcall BinkSetSoundOnOff(HBINK bink, s32 on) { LOG_ORD(48); (void)bink; (void)on; }
-void __stdcall BinkSetVideoOnOff(HBINK bink, s32 on) { LOG_ORD(51); (void)bink; (void)on; }
-void __stdcall BinkPause(HBINK bink, s32 pause) { LOG_ORD(39); (void)bink; (void)pause; }
-void __stdcall BinkSetWillLoop(HBINK bink, s32 loop) { (void)bink; (void)loop; }
-void __stdcall BinkService(HBINK bink) { LOG_ORD(41); (void)bink; }
-s32 __stdcall BinkShouldSkip(HBINK bink) { (void)bink; return 0; }
+void __stdcall BinkSetVolume(HBINK bink, s32 volume) { LOG_ORD(52);
+    if (!bink) return;
+    ((s32*)bink)[692/4] = volume;
+}
+void __stdcall BinkSetPan(HBINK bink, s32 pan) { LOG_ORD(46);
+    if (!bink) return;
+    ((s32*)bink)[696/4] = pan;
+}
+void __stdcall BinkSetSpeakerVolumes(HBINK bink, s32* volumes, s32 numBins, s32* volumes2, s32 numBins2) {
+    if (!bink) return;
+    (void)volumes; (void)numBins; (void)volumes2; (void)numBins2;
+}
+s32 __stdcall BinkSetSoundTrack(HBINK bink) { LOG_ORD(50);
+    if (!bink) return 0;
+    return 1;
+}
+s32 __stdcall BinkSetSoundTrack4(HBINK bink) {
+    if (!bink) return 0;
+    return 1;
+}
+void __stdcall BinkSetSoundOnOff(HBINK bink, s32 on) { LOG_ORD(48);
+    if (!bink) return;
+    g_soundOnOff = on;
+    ((s32*)bink)[564/4] = on;
+}
+void __stdcall BinkSetVideoOnOff(HBINK bink, s32 on) { LOG_ORD(51);
+    if (!bink) return;
+    g_videoOnOff = on;
+    ((s32*)bink)[564/4] = on;
+}
+void __stdcall BinkPause(HBINK bink, s32 pause) { LOG_ORD(39);
+    if (!bink) return;
+    g_pauseState = pause;
+}
+void __stdcall BinkSetWillLoop(HBINK bink, s32 loop) {
+    if (!bink) return;
+    ((s32*)bink)[560/4] = loop;
+}
+void __stdcall BinkService(HBINK bink) { LOG_ORD(41);
+    if (!bink) return;
+    if (bink->FrameNum >= (s32)bink->NumFrames) {
+        bink->FrameNum = 0;
+    }
+}
+static u32 g_lastFrameTime = 0;
+s32 __stdcall BinkShouldSkip(HBINK bink) {
+    if (!bink) return 0;
+    u32 now = GetTickCount();
+    u32 elapsed = now - g_lastFrameTime;
+    u32 targetMs = (bink->FrameRate > 0 && bink->FrameRateDiv > 0)
+        ? (1000 * bink->FrameRateDiv) / bink->FrameRate
+        : 33;
+    if (elapsed < targetMs / 2) {
+        return 1;
+    }
+    g_lastFrameTime = now;
+    return 0;
+}
 
 void __stdcall BinkSetIO(void* func) { LOG_ORD(44); (void)func; }
-void __stdcall BinkSetFrameRate(HBINK bink, s32 rate) { LOG_ORD(43); (void)bink; (void)rate; }
-void __stdcall BinkSetSimulate(s32 speed) { LOG_ORD(47); (void)speed; }
+void __stdcall BinkSetFrameRate(HBINK bink, s32 rate) { LOG_ORD(43);
+    if (!bink) return;
+    bink->FrameRate = rate;
+}
+void __stdcall BinkSetSimulate(s32 speed) { LOG_ORD(47); g_lastFrameTime = GetTickCount(); }
 void __stdcall BinkSetIOSize(s32 size) { LOG_ORD(45); (void)size; }
-void __stdcall BinkSetFileOffset(HBINK bink, s32 offset) { (void)bink; (void)offset; }
+void __stdcall BinkSetFileOffset(HBINK bink, s32 offset) {
+    if (!bink) return;
+    bink->HandleBaseOffset = offset;
+}
 void __stdcall BinkSetMemory(void* mallocFunc, void* freeFunc) {
     g_mallocFunc = mallocFunc;
     g_freeFunc = freeFunc;

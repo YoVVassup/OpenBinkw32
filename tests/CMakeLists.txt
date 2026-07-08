@@ -19,6 +19,9 @@ add_executable(openbinkw32_tests
     test_bitstream.cpp
     test_huffman.cpp
     test_video_decoder.cpp
+    test_bink_audio.cpp
+    test_real_bik.cpp
+    test_stubs.cpp
     ${CMAKE_SOURCE_DIR}/src/bink_container.c
     ${CMAKE_SOURCE_DIR}/src/bink_video.c
     ${CMAKE_SOURCE_DIR}/src/bink_audio.c
@@ -26,6 +29,8 @@ add_executable(openbinkw32_tests
     ${CMAKE_SOURCE_DIR}/src/bink_bitstream.c
     ${CMAKE_SOURCE_DIR}/src/bink_huffman.c
     ${CMAKE_SOURCE_DIR}/src/bink_video_decoder.c
+    ${CMAKE_SOURCE_DIR}/src/bink_vlc.c
+    ${CMAKE_SOURCE_DIR}/src/bink_audio.c
     ${CMAKE_SOURCE_DIR}/src/binkw32.c
 )
 
@@ -33,3 +38,19 @@ target_include_directories(openbinkw32_tests PRIVATE ${CMAKE_SOURCE_DIR}/include
 target_link_libraries(openbinkw32_tests PRIVATE GTest::gtest_main openbinkw32 kernel32 user32)
 
 add_test(NAME openbinkw32_tests COMMAND openbinkw32_tests)
+
+# Standalone dump tool for real .bik comparison
+add_executable(bink_dump
+    test_real_bik_dump.c
+    ${CMAKE_SOURCE_DIR}/src/bink_container.c
+    ${CMAKE_SOURCE_DIR}/src/bink_video.c
+    ${CMAKE_SOURCE_DIR}/src/bink_audio.c
+    ${CMAKE_SOURCE_DIR}/src/bink_blit.c
+    ${CMAKE_SOURCE_DIR}/src/bink_bitstream.c
+    ${CMAKE_SOURCE_DIR}/src/bink_huffman.c
+    ${CMAKE_SOURCE_DIR}/src/bink_video_decoder.c
+    ${CMAKE_SOURCE_DIR}/src/bink_vlc.c
+    ${CMAKE_SOURCE_DIR}/src/binkw32.c
+)
+target_include_directories(bink_dump PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(bink_dump PRIVATE openbinkw32 kernel32 user32)

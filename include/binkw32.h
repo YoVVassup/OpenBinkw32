@@ -270,7 +270,7 @@ s32 BINKAPI BinkCopyToBufferRect(HBINK bink, void* buffer, s32 pitch,
 s32 BINKAPI BinkGetRects(HBINK bink, s32 flags);
 
 // --- Audio ---
-void BINKAPI BinkSetSoundSystem(void* func, s32 param);
+s32 BINKAPI BinkSetSoundSystem(void* func, s32 param);
 void BINKAPI BinkOpenDirectSound(void* param);
 void BINKAPI BinkOpenWaveOut(void* param);
 void BINKAPI BinkOpenMiles(void* param);
@@ -285,8 +285,8 @@ s32 BINKAPI BinkGetTrackID(HBINK bink, s32 track);
 void BINKAPI BinkSetVolume(HBINK bink, s32 volume);
 void BINKAPI BinkSetPan(HBINK bink, s32 pan);
 void BINKAPI BinkSetSpeakerVolumes(HBINK bink, s32* volumes, s32 numBins, s32* volumes2, s32 numBins2);
-void BINKAPI BinkSetSoundTrack8(HBINK bink, s32 track);
-void BINKAPI BinkSetSoundTrack4(HBINK bink);
+s32 BINKAPI BinkSetSoundTrack8(HBINK bink, s32 track);
+s32 BINKAPI BinkSetSoundTrack4(HBINK bink);
 void BINKAPI BinkSetSoundOnOff(HBINK bink, s32 on);
 void BINKAPI BinkSetVideoOnOff(HBINK bink, s32 on);
 
@@ -397,7 +397,7 @@ void BINKAPI BinkUseTelemetry(void* param);
 void BINKAPI BinkUseTmLite(void* param);
 
 // --- Misc extras ---
-void BINKAPI BinkSetSoundTrack(HBINK bink);
+s32 BINKAPI BinkSetSoundTrack(HBINK bink);
 s32 BINKAPI BinkAllocateFrameBuffers(HBINK bink, void* info, s32 count);
 s32 BINKAPI BinkGetGPUDataBuffersInfo(HBINK bink, void* info);
 s32 BINKAPI BinkRegisterGPUDataBuffers(HBINK bink, void* buffers);

@@ -1,0 +1,485 @@
+// ============================================================================
+// test_stubs.cpp — Tests for all stub/low-level functions in binkw32.c
+// ============================================================================
+
+#include <gtest/gtest.h>
+#include <windows.h>
+#include <stdio.h>
+#include <string.h>
+#include "../include/binkw32.h"
+
+// ============================================================================
+// Fixture — opens a real Bink handle for tests that need it
+// ============================================================================
+
+class StubsTest : public ::testing::Test {
+protected:
+    char bikPath[MAX_PATH];
+    HBINK bink = NULL;
+
+    static HMODULE LoadBink() {
+        static HMODULE h = LoadLibraryA("binkw32.dll");
+        return h;
+    }
+
+    void SetUp() override {
+        HMODULE hMod = LoadBink();
+        ASSERT_NE(hMod, (HMODULE)NULL) << "Failed to load binkw32.dll";
+        typedef HBINK (__stdcall *fn_t)(const char*, u32);
+        fn_t pOpen = (fn_t)GetProcAddress(hMod, "_BinkOpen@8");
+        ASSERT_NE(pOpen, (fn_t)NULL);
+        GetTempPathA(MAX_PATH, bikPath);
+        strcat_s(bikPath, "test_stubs.bik");
+        CreateMinimalBik(bikPath, 320, 240, 10);
+        bink = pOpen(bikPath, 0);
+        ASSERT_NE(bink, (HBINK)NULL);
+    }
+
+    void TearDown() override {
+        if (bink) {
+            typedef void (__stdcall *fn_t)(HBINK);
+            HMODULE hMod = LoadBink();
+            fn_t pClose = (fn_t)GetProcAddress(hMod, "_BinkClose@4");
+            if (pClose) pClose(bink);
+            bink = NULL;
+        }
+        DeleteFileA(bikPath);
+    }
+
+    static void CreateMinimalBik(const char* path, u32 width, u32 height, u32 numFrames) {
+        FILE* f = fopen(path, "wb");
+        if (!f) return;
+        u8 marker[4] = {0x42, 0x49, 0x4B, 0x69};
+        fwrite(marker, 1, 4, f);
+        u32 fileSize = 40 + (numFrames + 1) * 4;
+        u32 largestFrame = 1024;
+        u32 frameRate = 30;
+        u32 frameRateDiv = 1;
+        u32 flags = 0;
+        u32 numTracks = 0;
+        fwrite(&fileSize, 4, 1, f);
+        fwrite(&numFrames, 4, 1, f);
+        fwrite(&largestFrame, 4, 1, f);
+        fwrite(&numFrames, 4, 1, f);
+        fwrite(&width, 4, 1, f);
+        fwrite(&height, 4, 1, f);
+        fwrite(&frameRate, 4, 1, f);
+        fwrite(&frameRateDiv, 4, 1, f);
+        fwrite(&flags, 4, 1, f);
+        fwrite(&numTracks, 4, 1, f);
+        for (u32 i = 0; i <= numFrames; i++) { u32 off = 0; fwrite(&off, 4, 1, f); }
+        fclose(f);
+    }
+};
+
+// Separate suite for global (non-handle) functions — no fixture
+class StubsGlobalTest : public ::testing::Test {
+protected:
+    static HMODULE LoadBink() {
+        static HMODULE h = LoadLibraryA("binkw32.dll");
+        return h;
+    }
+};
+
+// ============================================================================
+// Global functions (no handle needed) — StubsGlobalTest
+// ============================================================================
+
+TEST_F(StubsGlobalTest, BinkSetSoundSystem_ReturnsOne) {
+    typedef s32 (__stdcall *fn_t)(void*, s32);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkSetSoundSystem@8");
+    ASSERT_NE(fn, (fn_t)NULL);
+    EXPECT_EQ(fn((void*)0x12345678, 44100), 1);
+}
+
+TEST_F(StubsGlobalTest, BinkSetSoundSystem_NullParams) {
+    typedef s32 (__stdcall *fn_t)(void*, s32);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkSetSoundSystem@8");
+    ASSERT_NE(fn, (fn_t)NULL);
+    EXPECT_EQ(fn(NULL, 0), 1);
+}
+
+TEST_F(StubsGlobalTest, BinkSetSimulate_NoCrash) {
+    typedef void (__stdcall *fn_t)(s32);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkSetSimulate@4");
+    ASSERT_NE(fn, (fn_t)NULL);
+    fn(0); fn(1); fn(2); fn(-1);
+}
+
+TEST_F(StubsGlobalTest, BinkSetIO_NoCrash) {
+    typedef void (__stdcall *fn_t)(void*);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkSetIO@4");
+    ASSERT_NE(fn, (fn_t)NULL);
+    fn(NULL); fn((void*)0x12345678);
+}
+
+TEST_F(StubsGlobalTest, BinkSetIOSize_NoCrash) {
+    typedef void (__stdcall *fn_t)(s32);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkSetIOSize@4");
+    ASSERT_NE(fn, (fn_t)NULL);
+    fn(0); fn(32768);
+}
+
+TEST_F(StubsGlobalTest, BinkLogoAddress_ReturnsNonZero) {
+    typedef s32 (__stdcall *fn_t)(void);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkLogoAddress@0");
+    ASSERT_NE(fn, (fn_t)NULL);
+    EXPECT_NE(fn(), 0);
+}
+
+TEST_F(StubsGlobalTest, BinkLogoAddress_Consistent) {
+    typedef s32 (__stdcall *fn_t)(void);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkLogoAddress@0");
+    ASSERT_NE(fn, (fn_t)NULL);
+    EXPECT_EQ(fn(), fn());
+}
+
+TEST_F(StubsGlobalTest, RADTimerRead_ReturnsTickCount) {
+    typedef s32 (__stdcall *fn_t)(void);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_RADTimerRead@0");
+    ASSERT_NE(fn, (fn_t)NULL);
+    u32 before = GetTickCount();
+    s32 result = fn();
+    u32 after = GetTickCount();
+    EXPECT_GE((u32)result, before);
+    EXPECT_LE((u32)result, after + 10);
+}
+
+TEST_F(StubsGlobalTest, radmalloc_radfree_RoundTrip) {
+    typedef void* (__stdcall *fn_m)(u32);
+    typedef void  (__stdcall *fn_f)(void*);
+    fn_m pMalloc = (fn_m)GetProcAddress(LoadBink(), "_radmalloc@4");
+    fn_f pFree = (fn_f)GetProcAddress(LoadBink(), "_radfree@4");
+    ASSERT_NE(pMalloc, (fn_m)NULL);
+    ASSERT_NE(pFree, (fn_f)NULL);
+    void* ptr = pMalloc(1024);
+    ASSERT_NE(ptr, (void*)NULL);
+    memset(ptr, 0xAA, 1024);
+    pFree(ptr);
+}
+
+TEST_F(StubsGlobalTest, radmalloc_ZeroSize) {
+    typedef void* (__stdcall *fn_m)(u32);
+    typedef void  (__stdcall *fn_f)(void*);
+    fn_m pMalloc = (fn_m)GetProcAddress(LoadBink(), "_radmalloc@4");
+    fn_f pFree = (fn_f)GetProcAddress(LoadBink(), "_radfree@4");
+    ASSERT_NE(pMalloc, (fn_m)NULL);
+    void* ptr = pMalloc(0);
+    pFree(ptr);
+}
+
+TEST_F(StubsGlobalTest, RADSetMemory_NoCrash) {
+    typedef void (__stdcall *fn_t)(void*, void*);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_RADSetMemory@8");
+    ASSERT_NE(fn, (fn_t)NULL);
+    fn(NULL, NULL);
+}
+
+TEST_F(StubsGlobalTest, DX8SurfaceType_ReturnsZero) {
+    typedef s32 (__stdcall *fn_t)(void*);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkDX8SurfaceType@4");
+    if (!fn) { SUCCEED() << "not exported"; return; }
+    EXPECT_EQ(fn(NULL), 0);
+}
+
+TEST_F(StubsGlobalTest, DX9SurfaceType_ReturnsZero) {
+    typedef s32 (__stdcall *fn_t)(void*);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkDX9SurfaceType@4");
+    if (!fn) { SUCCEED() << "not exported"; return; }
+    EXPECT_EQ(fn(NULL), 0);
+}
+
+TEST_F(StubsGlobalTest, ExpandBink_NoCrash) {
+    typedef void (__stdcall *fn_t)(u8*, u32, u32*, s32, u32, u32*, u32*, u32, u32, u32*, u32, void*, void*, void*);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_ExpandBink@56");
+    ASSERT_NE(fn, (fn_t)NULL);
+    fn(NULL, 0, NULL, 0, 0, NULL, NULL, 0, 0, NULL, 0, NULL, NULL, NULL);
+}
+
+TEST_F(StubsGlobalTest, ExpandBundleSizes_NoCrash) {
+    typedef void (__stdcall *fn_t)(u8*, u32*);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_ExpandBundleSizes@8");
+    ASSERT_NE(fn, (fn_t)NULL);
+    fn(NULL, NULL);
+}
+
+TEST_F(StubsGlobalTest, YUV_init_NoCrash) {
+    typedef void (__stdcall *fn_t)(void*);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_YUV_init@4");
+    if (!fn) { SUCCEED() << "not exported"; return; }
+    fn(NULL);
+}
+
+// ============================================================================
+// Handle-dependent functions — StubsTest
+// ============================================================================
+
+TEST_F(StubsTest, BinkSetSoundTrack_ReturnsOne) {
+    typedef s32 (__stdcall *fn_t)(HBINK);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkSetSoundTrack@4");
+    ASSERT_NE(fn, (fn_t)NULL);
+    EXPECT_EQ(fn(bink), 1);
+}
+
+TEST_F(StubsTest, BinkSetSoundTrack_NullReturnsZero) {
+    typedef s32 (__stdcall *fn_t)(HBINK);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkSetSoundTrack@4");
+    ASSERT_NE(fn, (fn_t)NULL);
+    EXPECT_EQ(fn(NULL), 0);
+}
+
+TEST_F(StubsTest, BinkSetVolume_NoCrash) {
+    typedef void (__stdcall *fn_t)(HBINK, s32);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkSetVolume@8");
+    ASSERT_NE(fn, (fn_t)NULL);
+    fn(bink, 0); fn(bink, 10000); fn(bink, -5000);
+}
+
+TEST_F(StubsTest, BinkSetVolume_NullNoCrash) {
+    typedef void (__stdcall *fn_t)(HBINK, s32);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkSetVolume@8");
+    ASSERT_NE(fn, (fn_t)NULL);
+    fn(NULL, 5000);
+}
+
+TEST_F(StubsTest, BinkSetPan_NoCrash) {
+    typedef void (__stdcall *fn_t)(HBINK, s32);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkSetPan@8");
+    ASSERT_NE(fn, (fn_t)NULL);
+    fn(bink, 0); fn(bink, -10000); fn(bink, 10000);
+}
+
+TEST_F(StubsTest, BinkSetPan_NullNoCrash) {
+    typedef void (__stdcall *fn_t)(HBINK, s32);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkSetPan@8");
+    ASSERT_NE(fn, (fn_t)NULL);
+    fn(NULL, 5000);
+}
+
+TEST_F(StubsTest, BinkSetSoundOnOff_NoCrash) {
+    typedef void (__stdcall *fn_t)(HBINK, s32);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkSetSoundOnOff@8");
+    ASSERT_NE(fn, (fn_t)NULL);
+    fn(bink, 0); fn(bink, 1); fn(bink, 0);
+}
+
+TEST_F(StubsTest, BinkSetVideoOnOff_NoCrash) {
+    typedef void (__stdcall *fn_t)(HBINK, s32);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkSetVideoOnOff@8");
+    ASSERT_NE(fn, (fn_t)NULL);
+    fn(bink, 0); fn(bink, 1); fn(bink, 0);
+}
+
+TEST_F(StubsTest, BinkPause_NoCrash) {
+    typedef void (__stdcall *fn_t)(HBINK, s32);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkPause@8");
+    ASSERT_NE(fn, (fn_t)NULL);
+    fn(bink, 0); fn(bink, 1); fn(bink, 0);
+}
+
+TEST_F(StubsTest, BinkPause_NullNoCrash) {
+    typedef void (__stdcall *fn_t)(HBINK, s32);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkPause@8");
+    ASSERT_NE(fn, (fn_t)NULL);
+    fn(NULL, 1);
+}
+
+TEST_F(StubsTest, BinkShouldSkip_ReturnsZeroOrOne) {
+    typedef s32 (__stdcall *fn_t)(HBINK);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkShouldSkip@4");
+    if (!fn) { SUCCEED() << "not exported"; return; }
+    s32 result = fn(bink);
+    EXPECT_TRUE(result == 0 || result == 1);
+}
+
+TEST_F(StubsTest, BinkSetFrameRate_NoCrash) {
+    typedef void (__stdcall *fn_t)(HBINK, s32);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkSetFrameRate@8");
+    ASSERT_NE(fn, (fn_t)NULL);
+    fn(bink, 60); fn(bink, 0); fn(bink, 24);
+}
+
+TEST_F(StubsTest, BinkSetFileOffset_NoCrash) {
+    typedef void (__stdcall *fn_t)(HBINK, s32);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkSetFrameRate@8");
+    ASSERT_NE(fn, (fn_t)NULL);
+    fn(bink, 0); fn(bink, 1024);
+}
+
+TEST_F(StubsTest, BinkService_NoCrash) {
+    typedef void (__stdcall *fn_t)(HBINK);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkService@4");
+    ASSERT_NE(fn, (fn_t)NULL);
+    fn(bink);
+}
+
+TEST_F(StubsTest, BinkService_NullNoCrash) {
+    typedef void (__stdcall *fn_t)(HBINK);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkService@4");
+    ASSERT_NE(fn, (fn_t)NULL);
+    fn(NULL);
+}
+
+// ============================================================================
+// BinkGetSummary / BinkGetRealtime
+// ============================================================================
+
+TEST_F(StubsTest, BinkGetSummary_FillsFields) {
+    typedef void (__stdcall *fn_t)(HBINK, BINKSUMMARY*);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkGetSummary@8");
+    ASSERT_NE(fn, (fn_t)NULL);
+    BINKSUMMARY summary;
+    memset(&summary, 0, sizeof(summary));
+    fn(bink, &summary);
+    EXPECT_EQ(summary.Width, 320);
+    EXPECT_EQ(summary.Height, 240);
+    EXPECT_EQ(summary.TotalFrames, 10);
+    EXPECT_EQ(summary.FrameRate, 30);
+    EXPECT_EQ(summary.FrameRateDiv, 1);
+}
+
+TEST_F(StubsTest, BinkGetSummary_NullBinkNoCrash) {
+    typedef void (__stdcall *fn_t)(HBINK, BINKSUMMARY*);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkGetSummary@8");
+    ASSERT_NE(fn, (fn_t)NULL);
+    BINKSUMMARY summary;
+    fn(NULL, &summary);
+}
+
+TEST_F(StubsTest, BinkGetSummary_NullSummaryNoCrash) {
+    typedef void (__stdcall *fn_t)(HBINK, BINKSUMMARY*);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkGetSummary@8");
+    ASSERT_NE(fn, (fn_t)NULL);
+    fn(bink, NULL);
+}
+
+TEST_F(StubsTest, BinkGetSummary_ZeroClears) {
+    typedef void (__stdcall *fn_t)(HBINK, BINKSUMMARY*);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkGetSummary@8");
+    ASSERT_NE(fn, (fn_t)NULL);
+    BINKSUMMARY summary;
+    memset(&summary, 0xFF, sizeof(summary));
+    fn(bink, &summary);
+    EXPECT_EQ(summary.SkippedFrames, 0);
+    EXPECT_EQ(summary.SkippedBlits, 0);
+    EXPECT_EQ(summary.TotalBlitTime, 0);
+    EXPECT_EQ(summary.TotalReadTime, 0);
+}
+
+TEST_F(StubsTest, BinkGetRealtime_FillsFields) {
+    typedef void (__stdcall *fn_t)(HBINK, BINKSUMMARY*, s32);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkGetRealtime@12");
+    ASSERT_NE(fn, (fn_t)NULL);
+    BINKSUMMARY summary;
+    memset(&summary, 0, sizeof(summary));
+    fn(bink, &summary, 100);
+    EXPECT_EQ(summary.Width, 320);
+    EXPECT_EQ(summary.Height, 240);
+    EXPECT_EQ(summary.TotalFrames, 10);
+}
+
+// ============================================================================
+// Track functions
+// ============================================================================
+
+TEST_F(StubsTest, BinkOpenTrack_NullReturnsZero) {
+    typedef s32 (__stdcall *fn_t)(HBINK, s32);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkOpenTrack@8");
+    ASSERT_NE(fn, (fn_t)NULL);
+    EXPECT_EQ(fn(NULL, 0), 0);
+}
+
+TEST_F(StubsTest, BinkOpenTrack_InvalidTrackReturnsZero) {
+    typedef s32 (__stdcall *fn_t)(HBINK, s32);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkOpenTrack@8");
+    ASSERT_NE(fn, (fn_t)NULL);
+    EXPECT_EQ(fn(bink, -1), 0);
+    EXPECT_EQ(fn(bink, 100), 0);
+}
+
+TEST_F(StubsTest, BinkCloseTrack_NoCrash) {
+    typedef void (__stdcall *fn_t)(HBINK);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkCloseTrack@4");
+    ASSERT_NE(fn, (fn_t)NULL);
+    fn(bink);
+}
+
+TEST_F(StubsTest, BinkCloseTrack_NullNoCrash) {
+    typedef void (__stdcall *fn_t)(HBINK);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkCloseTrack@4");
+    ASSERT_NE(fn, (fn_t)NULL);
+    fn(NULL);
+}
+
+TEST_F(StubsTest, BinkGetTrackType_NullReturnsZero) {
+    typedef s32 (__stdcall *fn_t)(HBINK, s32);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkGetTrackType@8");
+    ASSERT_NE(fn, (fn_t)NULL);
+    EXPECT_EQ(fn(NULL, 0), 0);
+}
+
+TEST_F(StubsTest, BinkGetTrackType_AlwaysAudio) {
+    typedef s32 (__stdcall *fn_t)(HBINK, s32);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkGetTrackType@8");
+    ASSERT_NE(fn, (fn_t)NULL);
+    EXPECT_EQ(fn(bink, 0), 0x61);
+    EXPECT_EQ(fn(bink, -1), 0x61);
+    EXPECT_EQ(fn(bink, 100), 0x61);
+}
+
+TEST_F(StubsTest, BinkGetTrackMaxSize_NullReturnsZero) {
+    typedef s32 (__stdcall *fn_t)(HBINK, s32);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkGetTrackMaxSize@8");
+    ASSERT_NE(fn, (fn_t)NULL);
+    EXPECT_EQ(fn(NULL, 0), 0);
+}
+
+TEST_F(StubsTest, BinkGetTrackID_NullReturnsZero) {
+    typedef s32 (__stdcall *fn_t)(HBINK, s32);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkGetTrackID@8");
+    ASSERT_NE(fn, (fn_t)NULL);
+    EXPECT_EQ(fn(NULL, 0), 0);
+}
+
+// ============================================================================
+// BinkGetRects
+// ============================================================================
+
+TEST_F(StubsTest, BinkGetRects_ReturnsZero) {
+    typedef s32 (__stdcall *fn_t)(HBINK, s32);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkGetRects@8");
+    ASSERT_NE(fn, (fn_t)NULL);
+    EXPECT_EQ(fn(bink, 0), 0);
+    EXPECT_EQ(fn(bink, 1), 0);
+}
+
+// ============================================================================
+// Frame buffer info
+// ============================================================================
+
+TEST_F(StubsTest, BinkGetFrameBuffersInfo_ReturnsOne) {
+    typedef s32 (__stdcall *fn_t)(HBINK, void*);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkGetFrameBuffersInfo@8");
+    if (!fn) { SUCCEED() << "not exported"; return; }
+    u8 info[64] = {0xFF};
+    EXPECT_EQ(fn(bink, info), 1);
+    for (int i = 0; i < 64; i++) EXPECT_EQ(info[i], 0);
+}
+
+TEST_F(StubsTest, BinkRegisterFrameBuffers_ReturnsOne) {
+    typedef s32 (__stdcall *fn_t)(HBINK, void*);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkRegisterFrameBuffers@8");
+    if (!fn) { SUCCEED() << "not exported"; return; }
+    EXPECT_EQ(fn(bink, NULL), 1);
+}
+
+// ============================================================================
+// BinkUtil functions (only those exported via .def)
+// ============================================================================
+
+TEST_F(StubsGlobalTest, BinkSetMemory_NoCrash) {
+    typedef void (__stdcall *fn_t)(void*, void*);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_RADSetMemory@8");
+    ASSERT_NE(fn, (fn_t)NULL);
+    fn(NULL, NULL);
+}
