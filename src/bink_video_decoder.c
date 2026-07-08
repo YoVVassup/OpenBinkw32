@@ -762,8 +762,7 @@ static int read_colors(BINKBITSTREAM* bs, BinkBundle* b, BINKVIDEODECODER* dec) 
         static int _clrLog = -1;
         if (_clrLog < 0) _clrLog = (getenv("BINK_CLR_LOG") != NULL) ? 1 : 0;
         if (_clrLog) {
-            FILE* f = fopen("D:\\Git\\openbinkw32\\build\\clr_trace.txt", "a");
-            if (f) { fprintf(f, "CLR count=%d len=%d pos=%d\n", t, b->len, bink_bs_bits_read(bs)); fclose(f); }
+            
         }
     }
     dec_end = b->cur_dec + t;
@@ -1437,6 +1436,10 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
         memset(btCounts, 0, sizeof(btCounts));
         for (bx = 0; bx < bw; bx++, row_dst += 8, row_prev += 8) {
             blk = get_value(dec, BINK_SRC_BLOCK_TYPES);
+
+            if (by == 35 && bx == 39) {
+                
+            }
 
             if (bundleTrace && by == 0 && isChroma && bx < 10) {
                 fprintf(g_binkLog, "    U bx=%d blk=%d\n", bx, blk);

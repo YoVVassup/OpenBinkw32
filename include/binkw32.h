@@ -236,6 +236,10 @@ typedef struct BINK {
     // Frame data pointer
     u8* FrameData;
     u32 FrameDataSize;
+
+    // Padding to match real Bink DLL struct layout
+    // Game reads audio fields at offsets +492, +680, +692, +696
+    u8 _padding[540];
 } BINKSTRUCT;
 
 // ============================================================================

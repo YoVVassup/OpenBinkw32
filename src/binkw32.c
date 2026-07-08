@@ -37,15 +37,12 @@ static int g_lastOrd = 0;
 static void* g_soundOpenFunc = NULL;
 static void* g_soundParam = NULL;
 
-void bink_log_init(void) {
-    if (!g_binkLog) {
-        g_binkLog = fopen("D:\\Git\\openbinkw32\\bink_call.log", "a");
-    }
+
 }
 #define LOG_ORD(n) do { g_lastFunc = #n; g_lastOrd = n; \
-    bink_log_init(); if(g_binkLog) fprintf(g_binkLog, "@%d %s\n", n, #n); } while(0)
+     } while(0)
 #define MARK_FUNC(name) do { g_lastFunc = name; \
-    bink_log_init(); if(g_binkLog) fprintf(g_binkLog, ">> %s\n", name); } while(0)
+     } while(0)
 
 // ============================================================================
 // Memory management
@@ -120,6 +117,9 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
         return NULL;
     }
     memset(bink, 0, sizeof(BINKSTRUCT));
+    // Set audio flag at offset +492 to -1 (disabled)
+    // Game checks *(bink + 492) != -1 before calling audio functions
+    ((s32*)bink)[492/4] = -1;
     if (!bink_container_open(bink, filename, flags)) {
         bink_free(bink);
         return NULL;
@@ -411,10 +411,11 @@ void __stdcall BinkGetPlatformInfo(void* info) {
     if (info) memset(info, 0, 32);
 }
 
-void __stdcall BinkSetSoundSystem(void* func, s32 param) {
-    LOG_ORD(49); (void)func; (void)param;
+BOOL __stdcall BinkSetSoundSystem(void* func, s32 param) {
+    LOG_ORD(49);
     g_soundOpenFunc = func;
     g_soundParam = (void*)(intptr_t)param;
+    return TRUE;
 }
 
 void __stdcall BinkOpenDirectSound(void* param) { LOG_ORD(35); (void)param; g_soundParam = param; }
