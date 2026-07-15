@@ -1698,8 +1698,8 @@ int bink_video_decoder_init(BINKVIDEODECODER* dec, int width, int height) {
     dec->uvStride = (((width / 2) + 15) & ~15);
 
     int uvBH = ((height + 15) >> 4) * 8;
-    int ySize = dec->yStride * height;
-    int uvSize = dec->uvStride * uvBH;
+    int ySize = dec->yStride * height + 4096;
+    int uvSize = dec->uvStride * uvBH + 4096;
 
     dec->yPlane = (uint8_t*)bink_malloc(ySize);
     dec->uPlane = (uint8_t*)bink_malloc(uvSize);
@@ -1770,13 +1770,12 @@ int bink_video_decoder_decode_frame(BINKVIDEODECODER* dec, BINKBITSTREAM* bs) {
     dec->uPlane = tmpU;
     dec->vPlane = tmpV;
 
-    // Skip alpha plane if present (CRITICAL: skip INSIDE hasAlpha check, not outside)
+    // Skip alpha plane if present
     if (dec->hasAlpha) {
         bink_bs_skip(bs, 32);
-        // Alpha plane decode would go here (plane_idx=3)
     }
 
-    // Skip 32 bits before Y plane (CRITICAL: only ONE skip for non-alpha)
+    // Skip 32 bits before Y plane
     bink_bs_skip(bs, 32);
 
     // Decode 3 planes: Y(0), U(1), V(2)

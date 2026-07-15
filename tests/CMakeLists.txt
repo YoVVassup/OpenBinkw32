@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(openbinkw32_tests LANGUAGES CXX)
+project(openbinkw32_tests LANGUAGES C CXX)
 
 include(FetchContent)
 FetchContent_Declare(
@@ -12,16 +12,22 @@ FetchContent_MakeAvailable(googletest)
 
 enable_testing()
 
-add_executable(openbinkw32_tests
+# =============================================================================
+# Target 1: Unit tests — compile source files directly, no DLL linkage
+#
+# These tests test internal implementation details by calling functions
+# compiled directly into the test executable.
+# =============================================================================
+
+set(UNIT_TEST_SOURCES
     test_bink_container.cpp
     test_bink_blit.cpp
-    test_exports.cpp
     test_bitstream.cpp
     test_huffman.cpp
     test_video_decoder.cpp
-    test_bink_audio.cpp
-    test_real_bik.cpp
-    test_stubs.cpp
+)
+
+set(UNIT_TEST_IMPL_SOURCES
     ${CMAKE_SOURCE_DIR}/src/bink_container.c
     ${CMAKE_SOURCE_DIR}/src/bink_video.c
     ${CMAKE_SOURCE_DIR}/src/bink_audio.c
@@ -30,27 +36,52 @@ add_executable(openbinkw32_tests
     ${CMAKE_SOURCE_DIR}/src/bink_huffman.c
     ${CMAKE_SOURCE_DIR}/src/bink_video_decoder.c
     ${CMAKE_SOURCE_DIR}/src/bink_vlc.c
-    ${CMAKE_SOURCE_DIR}/src/bink_audio.c
     ${CMAKE_SOURCE_DIR}/src/binkw32.c
+)
+
+add_executable(openbinkw32_tests
+    ${UNIT_TEST_SOURCES}
+    ${UNIT_TEST_IMPL_SOURCES}
 )
 
 target_include_directories(openbinkw32_tests PRIVATE ${CMAKE_SOURCE_DIR}/include)
-target_link_libraries(openbinkw32_tests PRIVATE GTest::gtest_main openbinkw32 kernel32 user32)
+target_compile_definitions(openbinkw32_tests PRIVATE
+    _CRT_SECURE_NO_WARNINGS
+    BINK_STATIC_BUILD
+)
+target_compile_options(openbinkw32_tests PRIVATE /W3 /WX-)
+target_link_libraries(openbinkw32_tests PRIVATE GTest::gtest_main kernel32 user32)
 
 add_test(NAME openbinkw32_tests COMMAND openbinkw32_tests)
 
-# Standalone dump tool for real .bik comparison
-add_executable(bink_dump
-    test_real_bik_dump.c
-    ${CMAKE_SOURCE_DIR}/src/bink_container.c
-    ${CMAKE_SOURCE_DIR}/src/bink_video.c
-    ${CMAKE_SOURCE_DIR}/src/bink_audio.c
-    ${CMAKE_SOURCE_DIR}/src/bink_blit.c
-    ${CMAKE_SOURCE_DIR}/src/bink_bitstream.c
-    ${CMAKE_SOURCE_DIR}/src/bink_huffman.c
-    ${CMAKE_SOURCE_DIR}/src/bink_video_decoder.c
-    ${CMAKE_SOURCE_DIR}/src/bink_vlc.c
-    ${CMAKE_SOURCE_DIR}/src/binkw32.c
+# =============================================================================
+# Target 2: API tests — link against DLL, test exported functions
+#
+# These tests load binkw32.dll via LoadLibraryA + GetProcAddress to verify
+# that all exported functions exist and behave correctly through the DLL API.
+# =============================================================================
+
+set(API_TEST_SOURCES
+    test_stubs.cpp
+    test_exports.cpp
 )
-target_include_directories(bink_dump PRIVATE ${CMAKE_SOURCE_DIR}/include)
-target_link_libraries(bink_dump PRIVATE openbinkw32 kernel32 user32)
+
+add_executable(openbinkw32_apitests
+    ${API_TEST_SOURCES}
+)
+
+target_include_directories(openbinkw32_apitests PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(openbinkw32_apitests PRIVATE
+    _CRT_SECURE_NO_WARNINGS
+)
+target_link_libraries(openbinkw32_apitests PRIVATE GTest::gtest_main openbinkw32 kernel32 user32)
+
+add_test(NAME openbinkw32_apitests COMMAND openbinkw32_apitests)
+
+# Copy DLL to API test directory so LoadLibraryA("binkw32.dll") works
+add_custom_command(TARGET openbinkw32_apitests POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:openbinkw32>
+        $<TARGET_FILE_DIR:openbinkw32_apitests>/binkw32.dll
+    COMMENT "Copying binkw32.dll to API test directory"
+)

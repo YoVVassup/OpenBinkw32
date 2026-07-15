@@ -188,26 +188,26 @@ HBINK __stdcall BinkOpenWithOptions(const char* filename, u32 flags, void* unuse
 }
 
 void __stdcall BinkClose(HBINK bink) { LOG_ORD(16);
+    if (g_binkLog) { fprintf(g_binkLog, "BinkClose(%p) called\n", bink); fflush(g_binkLog); }
     if (!bink) { return; }
-    if (bink->AudioDecoders) {
-        for (u32 i = 0; i < bink->NumTracks; i++) {
-            if (bink->AudioDecoders[i]) {
-                bink_audio_free((BINKAUDIO*)bink->AudioDecoders[i]);
-                bink_free(bink->AudioDecoders[i]);
-            }
-        }
+
+    BinkPause(bink, 1);
+
+    if (bink->BackgroundThread == 1) {
+        bink->BackgroundThread = 0;
+        while (!bink->BackgroundThread) Sleep(1);
+    }
+
+    if (bink->AudioTrackOpened != -1) {
         bink_free(bink->AudioDecoders);
         bink->AudioDecoders = NULL;
     }
-    if (bink->AudioBuffers) {
-        for (u32 i = 0; i < bink->NumTracks; i++) {
-            if (bink->AudioBuffers[i]) bink_free(bink->AudioBuffers[i]);
-        }
-        bink_free(bink->AudioBuffers);
-        bink->AudioBuffers = NULL;
-    }
 
     bink_container_close(bink);
+
+    if (bink->YPlane) { bink_free(bink->YPlane); bink->YPlane = NULL; }
+    if (bink->UPlane) { bink_free(bink->UPlane); bink->UPlane = NULL; }
+    if (bink->VPlane) { bink_free(bink->VPlane); bink->VPlane = NULL; }
 
     if (bink->VideoDecoder) {
         bink_video_decoder_free((BINKVIDEODECODER*)bink->VideoDecoder);
@@ -215,6 +215,7 @@ void __stdcall BinkClose(HBINK bink) { LOG_ORD(16);
         bink->VideoDecoder = NULL;
     }
 
+    memset(bink, 0, 0x3A0);
     bink_free(bink);
 }
 
@@ -238,9 +239,9 @@ s32 __stdcall BinkDoFrame(HBINK bink) { LOG_ORD(20);
                 int uvH = bink->Height / 2;
                 bink->yStride = yS;
                 bink->uvStride = uvS;
-                bink->YPlane = (u8*)bink_malloc(yS * bink->Height);
-                bink->UPlane = (u8*)bink_malloc(uvS * uvH);
-                bink->VPlane = (u8*)bink_malloc(uvS * uvH);
+                bink->YPlane = (u8*)bink_malloc(yS * bink->Height + 4096);
+                bink->UPlane = (u8*)bink_malloc(uvS * uvH + 4096);
+                bink->VPlane = (u8*)bink_malloc(uvS * uvH + 4096);
                 if (bink->YPlane) memset(bink->YPlane, 0, yS * bink->Height);
                 if (bink->UPlane) memset(bink->UPlane, 0, uvS * uvH);
                 if (bink->VPlane) memset(bink->VPlane, 0, uvS * uvH);
@@ -547,6 +548,7 @@ void __stdcall BinkSetVideoOnOff(HBINK bink, s32 on) { LOG_ORD(51);
 void __stdcall BinkPause(HBINK bink, s32 pause) { LOG_ORD(39);
     if (!bink) return;
     g_pauseState = pause;
+    ((s32*)bink)[252/4] = pause;
 }
 void __stdcall BinkSetWillLoop(HBINK bink, s32 loop) {
     if (!bink) return;

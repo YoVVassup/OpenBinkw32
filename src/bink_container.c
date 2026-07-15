@@ -233,9 +233,6 @@ void bink_container_close(BINKSTRUCT* bink) {
     if (bink->TempBuffer) bink_free(bink->TempBuffer);
     if (bink->ReadBuffer) bink_free(bink->ReadBuffer);
     if (bink->FrameData) bink_free(bink->FrameData);
-    if (bink->YPlane) bink_free(bink->YPlane);
-    if (bink->UPlane) bink_free(bink->UPlane);
-    if (bink->VPlane) bink_free(bink->VPlane);
-    if (bink->APlane) bink_free(bink->APlane);
+    // YPlane/UPlane/VPlane/APlane are freed by BinkClose, not here
 }
 static int debug_open = 1;
