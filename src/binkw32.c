@@ -320,7 +320,7 @@ s32 __stdcall BinkDoFrame(HBINK bink) { LOG_ORD(20);
         bink_video_decode_frame(bink);
     }
 
-    return 1;
+    return 0;
 }
 
 s32 __stdcall BinkDoFramePlane(HBINK bink, s32 plane) {
@@ -563,14 +563,31 @@ void __stdcall BinkService(HBINK bink) { LOG_ORD(41);
 static u32 g_lastFrameTime = 0;
 s32 __stdcall BinkShouldSkip(HBINK bink) {
     if (!bink) return 0;
-    u32 now = GetTickCount();
-    u32 elapsed = now - g_lastFrameTime;
-    u32 targetMs = (bink->FrameRate > 0 && bink->FrameRateDiv > 0)
-        ? (1000 * bink->FrameRateDiv) / bink->FrameRate
-        : 33;
-    if (elapsed < targetMs / 2) {
-        return 1;
+
+    // If paused, always skip (wait)
+    if (bink->Paused) return 1;
+
+    u32 now = (u32)RADTimerRead();
+
+    // Calculate target frame interval from FrameRate/FrameRateDiv
+    u32 targetMs = 16; // default ~60fps
+    if (bink->FrameRate > 0 && bink->FrameRateDiv > 0) {
+        targetMs = (1000 * bink->FrameRateDiv) / bink->FrameRate;
     }
+
+    // Initialize timing on first call
+    if (g_lastFrameTime == 0) {
+        g_lastFrameTime = now;
+        return 0;
+    }
+
+    u32 elapsed = now - g_lastFrameTime;
+    if (elapsed < targetMs) {
+        return 1; // Not time yet — caller should wait
+    }
+
+    // Time to decode — update timestamp ONLY when returning 0
+    // This prevents multiple BinkWait calls per frame from resetting the timer
     g_lastFrameTime = now;
     return 0;
 }
@@ -580,7 +597,7 @@ void __stdcall BinkSetFrameRate(HBINK bink, s32 rate) { LOG_ORD(43);
     if (!bink) return;
     bink->FrameRate = rate;
 }
-void __stdcall BinkSetSimulate(s32 speed) { LOG_ORD(47); g_lastFrameTime = GetTickCount(); }
+void __stdcall BinkSetSimulate(s32 speed) { LOG_ORD(47); g_lastFrameTime = (u32)RADTimerRead(); }
 void __stdcall BinkSetIOSize(s32 size) { LOG_ORD(45); (void)size; }
 void __stdcall BinkSetFileOffset(HBINK bink, s32 offset) {
     if (!bink) return;
@@ -668,7 +685,30 @@ void __stdcall RADSetMemory(void* mallocFunc, void* freeFunc) {
     g_mallocFunc = mallocFunc;
     g_freeFunc = freeFunc;
     }
-s32 __stdcall RADTimerRead(void) { return (s32)GetTickCount(); }
+// ============================================================================
+// Timer — high-precision using QueryPerformanceCounter (matches original)
+// ============================================================================
+
+static LARGE_INTEGER g_perfFrequency = {0};
+static LARGE_INTEGER g_perfStart = {0};
+static int g_perfInitialized = 0;
+
+s32 __stdcall RADTimerRead(void) {
+    if (!g_perfInitialized) {
+        g_perfInitialized = 1;
+        if (!QueryPerformanceFrequency(&g_perfFrequency)) {
+            g_perfFrequency.QuadPart = 0;
+        } else {
+            QueryPerformanceCounter(&g_perfStart);
+        }
+    }
+    if (g_perfFrequency.QuadPart) {
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        return (s32)((1000ULL * (now.QuadPart - g_perfStart.QuadPart)) / g_perfFrequency.QuadPart);
+    }
+    return (s32)GetTickCount();
+}
 void* __stdcall radmalloc(u32 size) { return bink_malloc(size); }
 void __stdcall radfree(void* ptr) { bink_free(ptr); }
 

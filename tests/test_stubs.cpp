@@ -138,11 +138,11 @@ TEST_F(StubsGlobalTest, RADTimerRead_ReturnsTickCount) {
     typedef s32 (__stdcall *fn_t)(void);
     fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_RADTimerRead@0");
     ASSERT_NE(fn, (fn_t)NULL);
-    u32 before = GetTickCount();
-    s32 result = fn();
-    u32 after = GetTickCount();
-    EXPECT_GE((u32)result, before);
-    EXPECT_LE((u32)result, after + 10);
+    s32 result1 = fn();
+    Sleep(50);
+    s32 result2 = fn();
+    EXPECT_GE(result2 - result1, 40);
+    EXPECT_LE(result2 - result1, 200);
 }
 
 TEST_F(StubsGlobalTest, radmalloc_radfree_RoundTrip) {
