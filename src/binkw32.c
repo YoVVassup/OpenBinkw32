@@ -6,9 +6,109 @@
 #include "bink_audio.h"
 #include "bink_video_decoder.h"
 #include <windows.h>
+#include <mmreg.h>
+#include <mmsystem.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+// ============================================================================
+// Simple waveOut audio output
+// ============================================================================
+
+#define BINK_AUDIO_BUFFERS 4
+#define BINK_AUDIO_BUFFER_SAMPLES 2048
+
+// Forward declarations for memory and log functions (defined later)
+void* bink_malloc(unsigned int size);
+void bink_free(void* ptr);
+extern FILE* g_binkLog;
+
+static HWAVEOUT g_waveOut = NULL;
+static WAVEHDR g_waveHdr[BINK_AUDIO_BUFFERS];
+static s16* g_waveData[BINK_AUDIO_BUFFERS];
+static int g_waveHead = 0;
+static int g_waveSampleRate = 0;
+static int g_waveChannels = 0;
+
+static void bink_audio_output_init(int sampleRate, int channels) {
+    if (g_binkLog) { fprintf(g_binkLog, "  bink_audio_output_init ENTER: sr=%d ch=%d g_waveOut=%p\n",
+        sampleRate, channels, (void*)(uintptr_t)g_waveOut); fflush(g_binkLog); }
+    if (g_waveOut) return;
+    g_waveSampleRate = sampleRate;
+    g_waveChannels = channels;
+
+    WAVEFORMATEX wfx = {0};
+    wfx.wFormatTag = WAVE_FORMAT_PCM;
+    wfx.nChannels = channels;
+    wfx.nSamplesPerSec = sampleRate;
+    wfx.wBitsPerSample = 16;
+    wfx.nBlockAlign = channels * 2;
+    wfx.nAvgBytesPerSec = sampleRate * wfx.nBlockAlign;
+
+    if (waveOutOpen(&g_waveOut, WAVE_MAPPER, (WAVEFORMATEX*)&wfx, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
+        g_waveOut = NULL;
+        if (g_binkLog) { fprintf(g_binkLog, "  waveOutOpen FAILED\n"); fflush(g_binkLog); }
+        return;
+    }
+    if (g_binkLog) { fprintf(g_binkLog, "  waveOutOpen OK: g_waveOut=%p\n", (void*)(uintptr_t)g_waveOut); fflush(g_binkLog); }
+
+    for (int i = 0; i < BINK_AUDIO_BUFFERS; i++) {
+        g_waveData[i] = (s16*)bink_malloc(BINK_AUDIO_BUFFER_SAMPLES * channels * sizeof(s16));
+        memset(g_waveData[i], 0, BINK_AUDIO_BUFFER_SAMPLES * channels * sizeof(s16));
+        memset(&g_waveHdr[i], 0, sizeof(WAVEHDR));
+        g_waveHdr[i].lpData = (LPSTR)g_waveData[i];
+        g_waveHdr[i].dwBufferLength = BINK_AUDIO_BUFFER_SAMPLES * channels * sizeof(s16);
+        g_waveHdr[i].dwFlags = WHDR_DONE;
+        waveOutPrepareHeader(g_waveOut, &g_waveHdr[i], sizeof(WAVEHDR));
+    }
+    g_waveHead = 0;
+    if (g_binkLog) { fprintf(g_binkLog, "  waveOut OK: %dHz %dch\n", sampleRate, channels); fflush(g_binkLog); }
+}
+
+static void bink_audio_output_write(const s16* samples, int numSamples) {
+    static int writeCount = 0;
+    writeCount++;
+    if (g_binkLog && writeCount <= 3) {
+        // Check if samples are non-zero
+        int nonzero = 0;
+        for (int i = 0; i < numSamples * g_waveChannels && i < 100; i++) {
+            if (samples[i] != 0) nonzero++;
+        }
+        fprintf(g_binkLog, "  audio_output_write #%d: samples=%d, nonzero=%d/%d\n",
+            writeCount, numSamples, nonzero, numSamples * g_waveChannels);
+        fflush(g_binkLog);
+    }
+    if (!g_waveOut) return;
+
+    int copySamples = numSamples;
+    if (copySamples > BINK_AUDIO_BUFFER_SAMPLES)
+        copySamples = BINK_AUDIO_BUFFER_SAMPLES;
+
+    memcpy(g_waveData[g_waveHead], samples, copySamples * g_waveChannels * sizeof(s16));
+    g_waveHdr[g_waveHead].dwBytesRecorded = copySamples * g_waveChannels * sizeof(s16);
+    g_waveHdr[g_waveHead].dwFlags = 0;
+    MMRESULT res = waveOutWrite(g_waveOut, &g_waveHdr[g_waveHead], sizeof(WAVEHDR));
+
+    if (g_binkLog && writeCount <= 3) {
+        fprintf(g_binkLog, "  waveOutWrite #%d: samples=%d, res=%u, flags=0x%x\n",
+            writeCount, copySamples, res, g_waveHdr[g_waveHead].dwFlags);
+        fflush(g_binkLog);
+    }
+
+    g_waveHead = (g_waveHead + 1) % BINK_AUDIO_BUFFERS;
+}
+
+static void bink_audio_output_close(void) {
+    if (!g_waveOut) return;
+    waveOutReset(g_waveOut);
+    for (int i = 0; i < BINK_AUDIO_BUFFERS; i++) {
+        waveOutUnprepareHeader(g_waveOut, &g_waveHdr[i], sizeof(WAVEHDR));
+        if (g_waveData[i]) { bink_free(g_waveData[i]); g_waveData[i] = NULL; }
+    }
+    waveOutClose(g_waveOut);
+    g_waveOut = NULL;
+}
 
 // ============================================================================
 // Forward declarations from implementation modules
@@ -29,6 +129,56 @@ void bink_blit_to_buffer(BINKSTRUCT* bink, void* buffer, int pitch,
 
 static HMODULE g_hModule = NULL;
 static char g_errorString[256] = "";
+
+// Global audio state — decoders stored here, not in BINKSTRUCT (layout mismatch)
+#define MAX_BINK_HANDLES 16
+typedef struct {
+    void* bink;
+    void** decoders;
+    void** buffers;
+    u32 numTracks;
+    u32 bufSize;
+} AudioState;
+static AudioState g_audioState[MAX_BINK_HANDLES];
+static int g_audioStateCount = 0;
+
+static int audio_state_find(void* bink) {
+    for (int i = 0; i < g_audioStateCount; i++)
+        if (g_audioState[i].bink == bink) return i;
+    return -1;
+}
+
+static int audio_state_add(void* bink) {
+    if (g_audioStateCount >= MAX_BINK_HANDLES) return -1;
+    g_audioState[g_audioStateCount].bink = bink;
+    g_audioState[g_audioStateCount].decoders = NULL;
+    g_audioState[g_audioStateCount].buffers = NULL;
+    g_audioState[g_audioStateCount].numTracks = 0;
+    g_audioState[g_audioStateCount].bufSize = 0;
+    return g_audioStateCount++;
+}
+
+static void audio_state_remove(void* bink) {
+    int idx = audio_state_find(bink);
+    if (idx < 0) return;
+    if (g_audioState[idx].decoders) {
+        for (u32 i = 0; i < g_audioState[idx].numTracks; i++) {
+            if (g_audioState[idx].decoders[i]) {
+                bink_audio_free((BINKAUDIO*)g_audioState[idx].decoders[i]);
+                bink_free(g_audioState[idx].decoders[i]);
+            }
+        }
+        bink_free(g_audioState[idx].decoders);
+    }
+    if (g_audioState[idx].buffers) {
+        for (u32 i = 0; i < g_audioState[idx].numTracks; i++) {
+            if (g_audioState[idx].buffers[i]) bink_free(g_audioState[idx].buffers[i]);
+        }
+        bink_free(g_audioState[idx].buffers);
+    }
+    g_audioState[idx] = g_audioState[g_audioStateCount - 1];
+    g_audioStateCount--;
+}
 static void* (*g_mallocFunc)(unsigned int) = NULL;
 static void (*g_freeFunc)(void*) = NULL;
 FILE* g_binkLog = NULL;
@@ -66,7 +216,7 @@ void bink_log_init(void) {
         char* lastSlash = strrchr(path, '\\');
         if (lastSlash) {
             strcpy_s(lastSlash + 1, MAX_PATH - (lastSlash + 1 - path), "bink.log");
-            fopen_s(&g_binkLog, path, "w");
+            fopen_s(&g_binkLog, path, "a");
         }
     }
     if (!g_binkLog) {
@@ -79,12 +229,15 @@ void bink_log_init(void) {
 // ============================================================================
 
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
+    (void)reserved;
     switch (reason) {
     case DLL_PROCESS_ATTACH:
         g_hModule = hModule;
+        g_waveOut = NULL;  // Reset on fresh load
+        bink_log_init();
+        if (g_binkLog) { fprintf(g_binkLog, "=== DLL_PROCESS_ATTACH ===\n"); fflush(g_binkLog); }
         break;
     case DLL_PROCESS_DETACH:
-        if (reserved != NULL) break; // Skip cleanup during process termination
         break;
     }
     return TRUE;
@@ -133,35 +286,52 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
         return NULL;
     }
     memset(bink, 0, sizeof(BINKSTRUCT));
-    // Set audio flag at offset +492 to -1 (disabled)
-    // Game checks *(bink + 492) != -1 before calling audio functions
-    ((s32*)bink)[492/4] = -1;
+    // Don't set offset 492 to -1 — let audio system work naturally
     if (!bink_container_open(bink, filename, flags)) {
         bink_free(bink);
         return NULL;
     }
-    // Initialize audio decoders for each track
+    // Initialize audio decoders for each track — store in global state (BINKSTRUCT layout mismatch)
     if (bink->NumTracks > 0) {
-        bink->AudioDecoders = (void**)bink_malloc(bink->NumTracks * sizeof(void*));
-        bink->AudioBuffers = (u8**)bink_malloc(bink->NumTracks * sizeof(u8*));
-        bink->AudioTrackOpened = -1;
+        // Reset waveOut for new video
+        if (g_waveOut) {
+            bink_audio_output_close();
+        }
+        int si = audio_state_add(bink);
+        if (si >= 0) {
+            g_audioState[si].numTracks = bink->NumTracks;
+            g_audioState[si].decoders = (void**)bink_malloc(bink->NumTracks * sizeof(void*));
+            g_audioState[si].buffers = (u8**)bink_malloc(bink->NumTracks * sizeof(u8*));
+            memset(g_audioState[si].decoders, 0, bink->NumTracks * sizeof(void*));
+            memset(g_audioState[si].buffers, 0, bink->NumTracks * sizeof(u8*));
 
-        for (u32 i = 0; i < bink->NumTracks; i++) {
-            u32 sampleRate = 22050;
-            u32 trackFlags = bink->TrackTypes ? bink->TrackTypes[i] : 0;
-            int useDct = (trackFlags & 0x1000) ? 1 : 0;
-            int channels = (trackFlags & 0x2000) ? 2 : 1;
+            if (g_binkLog) {
+                fprintf(g_binkLog, "BinkOpen: %u audio tracks found\n", bink->NumTracks);
+                fflush(g_binkLog);
+            }
 
-            BINKAUDIO* audio = (BINKAUDIO*)bink_malloc(sizeof(BINKAUDIO));
-            if (audio) {
-                bink_audio_init(audio, sampleRate, channels, useDct);
-                int blockSize = bink_audio_get_block_size(audio);
-                u32 bufSize = blockSize * channels * sizeof(float);
-                u8* buf = (u8*)bink_malloc(bufSize);
-                memset(buf, 0, bufSize);
-                bink->AudioDecoders[i] = audio;
-                bink->AudioBuffers[i] = buf;
-                bink->AudioBufferSize = bufSize;
+            for (u32 i = 0; i < bink->NumTracks; i++) {
+                u32 sampleRate = 22050;
+                u32 trackFlags = bink->TrackTypes ? bink->TrackTypes[i] : 0;
+                int useDct = (trackFlags & 0x1000) ? 1 : 0;
+                int channels = (trackFlags & 0x2000) ? 2 : 1;
+
+                if (g_binkLog) {
+                    fprintf(g_binkLog, "  track %u: flags=0x%x, sr=%u, ch=%d, dct=%d\n",
+                        i, trackFlags, sampleRate, channels, useDct);
+                    fflush(g_binkLog);
+                }
+                BINKAUDIO* audio = (BINKAUDIO*)bink_malloc(sizeof(BINKAUDIO));
+                if (audio) {
+                    bink_audio_init(audio, sampleRate, channels, useDct);
+                    int blockSize = bink_audio_get_block_size(audio);
+                    u32 bufSize = blockSize * channels * sizeof(s16);
+                    s16* buf = (s16*)bink_malloc(bufSize);
+                    memset(buf, 0, bufSize);
+                    g_audioState[si].decoders[i] = audio;
+                    g_audioState[si].buffers[i] = buf;
+                    g_audioState[si].bufSize = bufSize;
+                }
             }
         }
     }
@@ -188,7 +358,8 @@ HBINK __stdcall BinkOpenWithOptions(const char* filename, u32 flags, void* unuse
 }
 
 void __stdcall BinkClose(HBINK bink) { LOG_ORD(16);
-    if (g_binkLog) { fprintf(g_binkLog, "BinkClose(%p) called\n", bink); fflush(g_binkLog); }
+    if (g_binkLog) { fprintf(g_binkLog, "BinkClose(%p) NumTracks=%u AudioDecoders=%p\n",
+        bink, bink ? bink->NumTracks : 0, bink ? (void*)bink->AudioDecoders : NULL); fflush(g_binkLog); }
     if (!bink) { return; }
 
     BinkPause(bink, 1);
@@ -198,10 +369,8 @@ void __stdcall BinkClose(HBINK bink) { LOG_ORD(16);
         while (!bink->BackgroundThread) Sleep(1);
     }
 
-    if (bink->AudioTrackOpened != -1) {
-        bink_free(bink->AudioDecoders);
-        bink->AudioDecoders = NULL;
-    }
+    // Free audio from global state
+    audio_state_remove(bink);
 
     bink_container_close(bink);
 
@@ -215,6 +384,9 @@ void __stdcall BinkClose(HBINK bink) { LOG_ORD(16);
         bink->VideoDecoder = NULL;
     }
 
+    // Close waveOut
+    bink_audio_output_close();
+
     memset(bink, 0, 0x3A0);
     bink_free(bink);
 }
@@ -227,6 +399,10 @@ s32 __stdcall BinkDoFrame(HBINK bink) { LOG_ORD(20);
     if (!bink) return 0;
 
     BINKVIDEODECODER* dec = (BINKVIDEODECODER*)bink->VideoDecoder;
+    if (g_binkLog) {
+        fprintf(g_binkLog, "DF:%p F=%d N=%u\n", dec, bink->FrameNum, bink->NumFrames);
+        fflush(g_binkLog);
+    }
     if (dec) {
         if (bink->FileHandle && bink->FrameOffsets && bink->FrameNum < (s32)bink->NumFrames) {
             u32 frameOffset = bink->FrameOffsets[bink->FrameNum] & 0xFFFFFFFE;
@@ -264,12 +440,68 @@ s32 __stdcall BinkDoFrame(HBINK bink) { LOG_ORD(20);
 
                         u8* videoData = frameBuf;
                         u32 videoSize = frameSize;
-                        for (u32 t = 0; t < bink->NumTracks; t++) {
+                        int si = audio_state_find(bink);
+                        u32 numAudioTracks = (si >= 0) ? g_audioState[si].numTracks : 0;
+                        if (numAudioTracks > 0 && g_binkLog) {
+                            fprintf(g_binkLog, "  AUDIO: si=%d tracks=%u g_waveOut=%p frame=%u\n",
+                                si, numAudioTracks, (void*)(uintptr_t)g_waveOut, bink->FrameNum);
+                            fflush(g_binkLog);
+                        }
+                        for (u32 t = 0; t < numAudioTracks; t++) {
                             if (videoSize < 4) break;
                             u32 audioSize = *(u32*)videoData;
                             videoData += 4;
                             videoSize -= 4;
                             if (audioSize > videoSize) break;
+                            // Decode audio track from global state
+                            if (g_audioState[si].decoders && g_audioState[si].decoders[t]) {
+                                BINKAUDIO* audio = (BINKAUDIO*)g_audioState[si].decoders[t];
+                                if (g_binkLog && bink->FrameNum == 0) {
+                                    fprintf(g_binkLog, "  audio track %d: size=%u, sr=%d, ch=%d\n",
+                                        t, audioSize, audio->sampleRate, audio->channels);
+                                    fflush(g_binkLog);
+                                }
+                                bink_audio_decode(audio, videoData, audioSize);
+                                // Initialize waveOut on first audio decode
+                                if (!g_waveOut) {
+                                    bink_audio_output_init(audio->sampleRate, audio->channels);
+                                }
+                                // Output decoded audio to waveOut
+                                if (g_waveOut) {
+                                    int samplesPerChannel = bink_audio_get_block_size(audio);
+                                    int channels = audio->channels;
+                                    int totalSamples = samplesPerChannel * channels;
+                                    s16* pcmBuf = (s16*)bink_malloc(totalSamples * sizeof(s16));
+                                    if (pcmBuf) {
+                                        for (int s = 0; s < samplesPerChannel; s++) {
+                                            for (int ch = 0; ch < channels; ch++) {
+                                                float* plane = bink_audio_get_output(audio, ch);
+                                                float sample = plane[s];
+                                                if (sample > 32767.0f) sample = 32767.0f;
+                                                if (sample < -32768.0f) sample = -32768.0f;
+                                                pcmBuf[s * channels + ch] = (s16)sample;
+                                            }
+                                        }
+                                        bink_audio_output_write(pcmBuf, samplesPerChannel);
+                                        bink_free(pcmBuf);
+                                    }
+                                }
+                                // Also copy to AudioBuffer for BinkGetTrackData
+                                if (g_audioState[si].buffers && g_audioState[si].buffers[t]) {
+                                    int samplesPerChannel = bink_audio_get_block_size(audio);
+                                    int channels = audio->channels;
+                                    s16* out = (s16*)g_audioState[si].buffers[t];
+                                    for (int s = 0; s < samplesPerChannel; s++) {
+                                        for (int ch = 0; ch < channels; ch++) {
+                                            float* plane = bink_audio_get_output(audio, ch);
+                                            float sample = plane[s];
+                                            if (sample > 32767.0f) sample = 32767.0f;
+                                            if (sample < -32768.0f) sample = -32768.0f;
+                                            out[s * channels + ch] = (s16)sample;
+                                        }
+                                    }
+                                }
+                            }
                             videoData += audioSize;
                             videoSize -= audioSize;
                         }
@@ -449,7 +681,12 @@ s32 __stdcall BinkRegisterFrameBuffers(HBINK bink, void* buffers) {
 static u8 g_logoData[64] = {0};
 s32 __stdcall BinkLogoAddress(void) { return (s32)(uintptr_t)g_logoData; }
 void __stdcall BinkFreeGlobals(void) {
-    if (g_binkLog) { fclose(g_binkLog); g_binkLog = NULL; }
+    if (g_binkLog) {
+        fprintf(g_binkLog, "BinkFreeGlobals called!\n");
+        fflush(g_binkLog);
+        fclose(g_binkLog);
+        g_binkLog = NULL;
+    }
 }
 
 void __stdcall BinkGetPlatformInfo(void* info) {
@@ -475,18 +712,6 @@ s32 __stdcall BinkOpenTrack(HBINK bink, s32 track) { LOG_ORD(37);
 
 void __stdcall BinkCloseTrack(HBINK bink) { LOG_ORD(17);
     if (!bink) return;
-    if (bink->AudioTrackOpened >= 0 && bink->AudioTrackOpened < (s32)bink->NumTracks) {
-        s32 track = bink->AudioTrackOpened;
-        if (bink->AudioDecoders && bink->AudioDecoders[track]) {
-            bink_audio_free((BINKAUDIO*)bink->AudioDecoders[track]);
-            bink_free(bink->AudioDecoders[track]);
-            bink->AudioDecoders[track] = NULL;
-        }
-        if (bink->AudioBuffers && bink->AudioBuffers[track]) {
-            bink_free(bink->AudioBuffers[track]);
-            bink->AudioBuffers[track] = NULL;
-        }
-    }
     bink->AudioTrackOpened = -1;
 }
 

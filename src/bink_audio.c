@@ -11,6 +11,7 @@
 #include <string.h>
 #include <math.h>
 
+// bink_malloc and bink_free are defined in binkw32.c
 extern void* bink_malloc(unsigned int size);
 extern void bink_free(void* ptr);
 #include <string.h>

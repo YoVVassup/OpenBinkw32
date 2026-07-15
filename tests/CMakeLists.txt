@@ -50,7 +50,7 @@ target_compile_definitions(openbinkw32_tests PRIVATE
     BINK_STATIC_BUILD
 )
 target_compile_options(openbinkw32_tests PRIVATE /W3 /WX-)
-target_link_libraries(openbinkw32_tests PRIVATE GTest::gtest_main kernel32 user32)
+target_link_libraries(openbinkw32_tests PRIVATE GTest::gtest_main kernel32 user32 winmm)
 
 add_test(NAME openbinkw32_tests COMMAND openbinkw32_tests)
 
