@@ -16,8 +16,8 @@
 // Simple waveOut audio output
 // ============================================================================
 
-#define BINK_AUDIO_BUFFERS 4
-#define BINK_AUDIO_BUFFER_SAMPLES 2048
+#define BINK_AUDIO_BUFFERS 32
+#define BINK_AUDIO_BUFFER_SAMPLES 4096
 
 // Forward declarations for memory and log functions (defined later)
 void* bink_malloc(unsigned int size);
@@ -67,22 +67,6 @@ static void bink_audio_output_init(int sampleRate, int channels) {
 }
 
 static void bink_audio_output_write(const s16* samples, int numSamples) {
-    static int writeCount = 0;
-    writeCount++;
-    if (g_binkLog && writeCount <= 5) {
-        int nonzero = 0;
-        int total = numSamples * g_waveChannels;
-        for (int i = 0; i < total; i++) {
-            if (samples[i] != 0) nonzero++;
-        }
-        fprintf(g_binkLog, "  audio_output_write #%d: samples=%d, nonzero=%d/%d\n",
-            writeCount, numSamples, nonzero, total);
-        fflush(g_binkLog);
-    }
-    if (g_binkLog && writeCount == 100) {
-        fprintf(g_binkLog, "  audio_output_write #100 reached\n");
-        fflush(g_binkLog);
-    }
     if (!g_waveOut) return;
 
     int copySamples = numSamples;
@@ -92,14 +76,7 @@ static void bink_audio_output_write(const s16* samples, int numSamples) {
     memcpy(g_waveData[g_waveHead], samples, copySamples * g_waveChannels * sizeof(s16));
     g_waveHdr[g_waveHead].dwBytesRecorded = copySamples * g_waveChannels * sizeof(s16);
     g_waveHdr[g_waveHead].dwFlags &= ~(WHDR_DONE | WHDR_INQUEUE);
-    MMRESULT res = waveOutWrite(g_waveOut, &g_waveHdr[g_waveHead], sizeof(WAVEHDR));
-
-    if (g_binkLog && writeCount <= 3) {
-        fprintf(g_binkLog, "  waveOutWrite #%d: samples=%d, res=%u, flags=0x%x\n",
-            writeCount, copySamples, res, g_waveHdr[g_waveHead].dwFlags);
-        fflush(g_binkLog);
-    }
-
+    waveOutWrite(g_waveOut, &g_waveHdr[g_waveHead], sizeof(WAVEHDR));
     g_waveHead = (g_waveHead + 1) % BINK_AUDIO_BUFFERS;
 }
 
@@ -502,22 +479,7 @@ s32 __stdcall BinkDoFrame(HBINK bink) { LOG_ORD(20);
                                             bink_free(pcmBuf);
                                         }
                                     }
-                                    // Also copy to AudioBuffer for BinkGetTrackData
-                                    if (g_audioState[si].buffers && g_audioState[si].buffers[t]) {
-                                        int samplesPerChannel = bink_audio_get_block_size(audio);
-                                        int channels = audio->channels;
-                                        s16* out = (s16*)g_audioState[si].buffers[t];
-                                        for (int s = 0; s < samplesPerChannel; s++) {
-                                            for (int ch = 0; ch < channels; ch++) {
-                                                float* plane = bink_audio_get_output(audio, ch);
-                                                float sample = plane[s] * 32768.0f;
-                                                if (sample > 32767.0f) sample = 32767.0f;
-                                                if (sample < -32768.0f) sample = -32768.0f;
-                                                out[s * channels + ch] = (s16)sample;
-                                            }
-                                        }
-                                    }
-                                } // if audioSize >= 8
+                                }
                             }
                             videoData += audioSize;
                             videoSize -= audioSize;
