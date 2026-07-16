@@ -14,6 +14,7 @@
 // bink_malloc and bink_free are defined in binkw32.c
 extern void* bink_malloc(unsigned int size);
 extern void bink_free(void* ptr);
+extern FILE* g_binkLog;
 #include <string.h>
 #include <math.h>
 
@@ -201,7 +202,6 @@ int bink_audio_init(BINKAUDIO* audio, int sampleRate, int channels, int useDct) 
     if (!audio) return 0;
 
     memset(audio, 0, sizeof(BINKAUDIO));
-    audio->sampleRate = sampleRate;
     audio->channels = channels;
     audio->useDct = useDct;
     audio->first = 1;
@@ -215,9 +215,12 @@ int bink_audio_init(BINKAUDIO* audio, int sampleRate, int channels, int useDct) 
     else
         frameLenBits = 11;
 
-    if (!useDct && channels > 1)
+    if (!useDct && channels > 1) {
         frameLenBits += 1;  // log2(channels) for RDFT
+        sampleRate *= channels;  // Match FFmpeg: RDFT interleaves channels
+    }
 
+    audio->sampleRate = sampleRate;
     audio->frameLen = 1 << frameLenBits;
     audio->overlapLen = audio->frameLen / 16;
     audio->blockSize = (audio->frameLen - audio->overlapLen);
