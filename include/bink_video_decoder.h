@@ -148,7 +148,7 @@ typedef struct {
 // ============================================================================
 
 int bink_video_decoder_init(BINKVIDEODECODER* dec, int width, int height);
-int bink_video_decoder_decode_frame(BINKVIDEODECODER* dec, BINKBITSTREAM* bs);
+int bink_video_decoder_decode_frame(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int keyframe);
 void bink_video_decoder_free(BINKVIDEODECODER* dec);
 
 // Internal functions (exposed for testing/comparison)

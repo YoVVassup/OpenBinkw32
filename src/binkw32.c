@@ -402,9 +402,9 @@ s32 __stdcall BinkDoFrame(HBINK bink) { LOG_ORD(20);
                 bink->YPlane = (u8*)bink_malloc(yS * bink->Height + 4096);
                 bink->UPlane = (u8*)bink_malloc(uvS * uvH + 4096);
                 bink->VPlane = (u8*)bink_malloc(uvS * uvH + 4096);
-                if (bink->YPlane) memset(bink->YPlane, 0, yS * bink->Height);
-                if (bink->UPlane) memset(bink->UPlane, 0, uvS * uvH);
-                if (bink->VPlane) memset(bink->VPlane, 0, uvS * uvH);
+                if (bink->YPlane) memset(bink->YPlane, 128, yS * bink->Height);
+                if (bink->UPlane) memset(bink->UPlane, 128, uvS * uvH);
+                if (bink->VPlane) memset(bink->VPlane, 128, uvS * uvH);
             }
 
             if (absOffset > 0) {
@@ -488,7 +488,8 @@ s32 __stdcall BinkDoFrame(HBINK bink) { LOG_ORD(20);
                         BINKBITSTREAM bs = {0};
                         bs.buffer = videoData;
                         bs.bufferRemaining = videoSize;
-                        bink_video_decoder_decode_frame(dec, &bs);
+                        int isKeyframe = bink->FrameOffsets ? (bink->FrameOffsets[bink->FrameNum] & 1) : 1;
+                        bink_video_decoder_decode_frame(dec, &bs, isKeyframe);
 
                         int W = bink->Width;
                         int H = bink->Height;
@@ -508,24 +509,6 @@ s32 __stdcall BinkDoFrame(HBINK bink) { LOG_ORD(20);
                 }
             }
 
-            // Gray fallback if Y is still all zeros
-            if (bink->YPlane && bink->Width > 0 && bink->Height > 0) {
-                int yS = bink->yStride ? bink->yStride : bink->Width;
-                int nonzero = 0;
-                for (u32 i = 0; i < bink->Width && i < 100; i++)
-                    if (bink->YPlane[i]) nonzero++;
-                if (nonzero == 0) {
-                    for (u32 row = 0; row < bink->Height; row++)
-                        memset(bink->YPlane + row * yS, 128, bink->Width);
-                    int uvS = bink->uvStride ? bink->uvStride : (bink->Width / 2);
-                    int uvW = bink->Width / 2;
-                    int uvH = bink->Height / 2;
-                    for (u32 row = 0; row < (u32)uvH; row++) {
-                        memset(bink->UPlane + row * uvS, 128, uvW);
-                        memset(bink->VPlane + row * uvS, 128, uvW);
-                    }
-                }
-            }
         }
     } else {
         bink_video_decode_frame(bink);

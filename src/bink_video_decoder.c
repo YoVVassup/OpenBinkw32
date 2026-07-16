@@ -1142,8 +1142,10 @@ static void bink_idct_add(uint8_t* dst, int stride, int32_t block[64])
     for (i = 0; i < 8; i++, dst += stride, block += 8) {
         int row[8];
         bink_idct_transform(row, 0,1,2,3,4,5,6,7, 0,1,2,3,4,5,6,7, &temp[8*i]);
-        for (j = 0; j < 8; j++)
-            dst[j] += (uint8_t)((row[j] + 0x7F) >> 8);
+        for (j = 0; j < 8; j++) {
+            int sum = dst[j] + ((row[j] + 0x7F) >> 8);
+            dst[j] = (uint8_t)(sum < 0 ? 0 : (sum > 255 ? 255 : sum));
+        }
     }
 }
 
@@ -1377,7 +1379,7 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
     }
 
     ref_start = prev ? prev : dst;
-    ref_end   = ref_start + (bw - 1 + stride * (bh - 1)) * 8;
+    ref_end   = ref_start + 8 * bw - 1 + stride * (8 * bh - 1);
 
     for (i = 0; i < 64; i++)
         coordmap[i] = (i & 7) + (i >> 3) * stride;
@@ -1551,7 +1553,7 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                     int xoff = get_value(dec, BINK_SRC_X_OFF);
                     int yoff = get_value(dec, BINK_SRC_Y_OFF);
                     uint8_t* ref = row_prev + xoff + yoff * stride;
-                    if (ref >= ref_start && ref + 7 * stride <= ref_end) {
+                    if (ref >= ref_start && ref + 7 * stride + 7 <= ref_end) {
                         memcpy(row_dst, ref, 8);
                         memcpy(row_dst + stride, ref + stride, 8);
                         memcpy(row_dst + 2 * stride, ref + 2 * stride, 8);
@@ -1587,7 +1589,7 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                     int xoff = get_value(dec, BINK_SRC_X_OFF);
                     int yoff = get_value(dec, BINK_SRC_Y_OFF);
                     uint8_t* ref = row_prev + xoff + yoff * stride;
-                    if (ref >= ref_start && ref + 7 * stride <= ref_end) {
+                    if (ref >= ref_start && ref + 7 * stride + 7 <= ref_end) {
                         memcpy(row_dst, ref, 8);
                         memcpy(row_dst + stride, ref + stride, 8);
                         memcpy(row_dst + 2 * stride, ref + 2 * stride, 8);
@@ -1602,8 +1604,10 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                 v = bink_bs_read_bits(bs, 7);
                 read_residue(bs, block, v);
                 for (i = 0; i < 8; i++)
-                    for (j = 0; j < 8; j++)
-                        row_dst[i * stride + j] = (uint8_t)(row_dst[i * stride + j] + block[i * 8 + j]);
+                    for (j = 0; j < 8; j++) {
+                        int sum = row_dst[i * stride + j] + block[i * 8 + j];
+                        row_dst[i * stride + j] = (uint8_t)(sum < 0 ? 0 : (sum > 255 ? 255 : sum));
+                    }
                 break;
             case BINK_INTRA:
                 memset(dctblock, 0, sizeof(dctblock));
@@ -1623,7 +1627,7 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                     int xoff = get_value(dec, BINK_SRC_X_OFF);
                     int yoff = get_value(dec, BINK_SRC_Y_OFF);
                     uint8_t* ref = row_prev + xoff + yoff * stride;
-                    if (ref >= ref_start && ref + 7 * stride <= ref_end) {
+                    if (ref >= ref_start && ref + 7 * stride + 7 <= ref_end) {
                         memcpy(row_dst, ref, 8);
                         memcpy(row_dst + stride, ref + stride, 8);
                         memcpy(row_dst + 2 * stride, ref + 2 * stride, 8);
@@ -1714,12 +1718,12 @@ int bink_video_decoder_init(BINKVIDEODECODER* dec, int width, int height) {
         bink_video_decoder_free(dec);
         return 0;
     }
-    memset(dec->yPlane, 0, ySize);
-    memset(dec->uPlane, 0, uvSize);
-    memset(dec->vPlane, 0, uvSize);
-    memset(dec->refY, 0, ySize);
-    memset(dec->refU, 0, uvSize);
-    memset(dec->refV, 0, uvSize);
+    memset(dec->yPlane, 128, ySize);
+    memset(dec->uPlane, 128, uvSize);
+    memset(dec->vPlane, 128, uvSize);
+    memset(dec->refY, 128, ySize);
+    memset(dec->refU, 128, uvSize);
+    memset(dec->refV, 128, uvSize);
 
     // Initialize VLC tables
     bink_vlc_init();
@@ -1754,10 +1758,17 @@ int bink_video_decoder_init(BINKVIDEODECODER* dec, int width, int height) {
 // bink_video_decoder_decode_frame — decode one video frame
 // ============================================================================
 
-int bink_video_decoder_decode_frame(BINKVIDEODECODER* dec, BINKBITSTREAM* bs) {
+int bink_video_decoder_decode_frame(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int keyframe) {
     if (!dec || !bs) return 0;
 
     int plane_idx;
+
+    // On keyframe, clear reference buffers to prevent stale data in MOTION/SKIP blocks
+    if (keyframe) {
+        memset(dec->refY, 128, dec->yStride * dec->height);
+        memset(dec->refU, 128, dec->uvStride * (dec->height / 2));
+        memset(dec->refV, 128, dec->uvStride * (dec->height / 2));
+    }
 
     // Swap current and reference planes (ping-pong)
     uint8_t* tmpY = dec->refY;
@@ -1820,14 +1831,9 @@ int bink_video_decoder_decode_frame(BINKVIDEODECODER* dec, BINKBITSTREAM* bs) {
         if (decResult < 0) {
             fprintf(g_binkLog, "  Plane %d DECODE FAILED (ret=%d) — filling with zeros\n", plane_idx, decResult);
             fflush(g_binkLog);
-            // Error decoding plane — fill with neutral color for chroma, 0 for luma
-            if (isChroma) {
-                for (int y = 0; y < planeH; y++)
-                    memset(dst + y * stride, 128, planeW);
-            } else {
-                for (int y = 0; y < planeH; y++)
-                    memset(dst + y * stride, 0, planeW);
-            }
+            // Error decoding plane — fill with neutral color
+            for (int y = 0; y < planeH; y++)
+                memset(dst + y * stride, 128, planeW);
         }
 
         fprintf(g_binkLog, "  Plane %d done at pos=%d bits, left=%d\n", plane_idx, bink_bs_bits_read(bs), bink_bs_bits_left(bs));
