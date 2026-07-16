@@ -167,7 +167,6 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
         bink->TrackSizes = (u32*)bink_malloc(bink->NumTracks * sizeof(u32));
         bink->TrackTypes = (u32*)bink_malloc(bink->NumTracks * sizeof(u32));
         bink->TrackIDs = (u32*)bink_malloc(bink->NumTracks * sizeof(u32));
-        
 
         for (u32 i = 0; i < bink->NumTracks; i++) {
             if (!read_bytes(hFile, trackInfo, 12)) {
@@ -175,8 +174,14 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
                 if (!useHandle) CloseHandle(hFile);
                 return 0;
             }
-            bink->TrackSizes[i] = *(u16*)(trackInfo + 2);
-            bink->TrackTypes[i] = *(u16*)(trackInfo + 6);
+            // Layout per 12-byte block:
+            // [0-3]: max_decoded_size (u32)
+            // [4-5]: sample_rate (u16)
+            // [6-7]: flags (u16) — bit 12=DCT, bit 13=stereo
+            // [8-11]: track_id (u32)
+            u16 sampleRate = *(u16*)(trackInfo + 4);
+            u16 flags = *(u16*)(trackInfo + 6);
+            bink->TrackSizes[i] = (u32)sampleRate << 16 | flags;
             bink->TrackIDs[i] = *(u32*)(trackInfo + 8);
         }
     }

@@ -70,13 +70,13 @@ static void bink_audio_output_write(const s16* samples, int numSamples) {
     static int writeCount = 0;
     writeCount++;
     if (g_binkLog && writeCount <= 3) {
-        // Check if samples are non-zero
         int nonzero = 0;
-        for (int i = 0; i < numSamples * g_waveChannels && i < 100; i++) {
+        int total = numSamples * g_waveChannels;
+        for (int i = 0; i < total; i++) {
             if (samples[i] != 0) nonzero++;
         }
         fprintf(g_binkLog, "  audio_output_write #%d: samples=%d, nonzero=%d/%d\n",
-            writeCount, numSamples, nonzero, numSamples * g_waveChannels);
+            writeCount, numSamples, nonzero, total);
         fflush(g_binkLog);
     }
     if (!g_waveOut) return;
@@ -87,7 +87,7 @@ static void bink_audio_output_write(const s16* samples, int numSamples) {
 
     memcpy(g_waveData[g_waveHead], samples, copySamples * g_waveChannels * sizeof(s16));
     g_waveHdr[g_waveHead].dwBytesRecorded = copySamples * g_waveChannels * sizeof(s16);
-    g_waveHdr[g_waveHead].dwFlags = 0;
+    g_waveHdr[g_waveHead].dwFlags &= ~(WHDR_DONE | WHDR_INQUEUE);
     MMRESULT res = waveOutWrite(g_waveOut, &g_waveHdr[g_waveHead], sizeof(WAVEHDR));
 
     if (g_binkLog && writeCount <= 3) {
@@ -216,7 +216,7 @@ void bink_log_init(void) {
         char* lastSlash = strrchr(path, '\\');
         if (lastSlash) {
             strcpy_s(lastSlash + 1, MAX_PATH - (lastSlash + 1 - path), "bink.log");
-            fopen_s(&g_binkLog, path, "a");
+            fopen_s(&g_binkLog, path, "w");
         }
     }
     if (!g_binkLog) {
@@ -311,14 +311,17 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
             }
 
             for (u32 i = 0; i < bink->NumTracks; i++) {
-                u32 sampleRate = 22050;
-                u32 trackFlags = bink->TrackTypes ? bink->TrackTypes[i] : 0;
+                // TrackSizes packs: upper 16 bits = sample rate, lower 16 bits = flags
+                u32 packed = bink->TrackSizes ? bink->TrackSizes[i] : 0;
+                u32 sampleRate = packed >> 16;
+                u32 trackFlags = packed & 0xFFFF;
+                if (sampleRate == 0) sampleRate = 22050;
                 int useDct = (trackFlags & 0x1000) ? 1 : 0;
                 int channels = (trackFlags & 0x2000) ? 2 : 1;
 
                 if (g_binkLog) {
-                    fprintf(g_binkLog, "  track %u: flags=0x%x, sr=%u, ch=%d, dct=%d\n",
-                        i, trackFlags, sampleRate, channels, useDct);
+                    fprintf(g_binkLog, "  track %u: packed=0x%08x flags=0x%x sr=%u ch=%d dct=%d\n",
+                        i, packed, trackFlags, sampleRate, channels, useDct);
                     fflush(g_binkLog);
                 }
                 BINKAUDIO* audio = (BINKAUDIO*)bink_malloc(sizeof(BINKAUDIO));
@@ -457,14 +460,18 @@ s32 __stdcall BinkDoFrame(HBINK bink) { LOG_ORD(20);
                             if (g_audioState[si].decoders && g_audioState[si].decoders[t]) {
                                 BINKAUDIO* audio = (BINKAUDIO*)g_audioState[si].decoders[t];
                                 if (g_binkLog && bink->FrameNum == 0) {
-                                    fprintf(g_binkLog, "  audio track %d: size=%u, sr=%d, ch=%d\n",
-                                        t, audioSize, audio->sampleRate, audio->channels);
+                                    fprintf(g_binkLog, "  audio[%d]: size=%u first16=", t, audioSize);
+                                    for (int j = 0; j < 16 && j < (int)audioSize; j++)
+                                        fprintf(g_binkLog, "%02x", videoData[j]);
+                                    fprintf(g_binkLog, " sr=%d ch=%d dct=%d\n",
+                                        audio->sampleRate, audio->channels, audio->useDct);
                                     fflush(g_binkLog);
                                 }
-                                bink_audio_decode(audio, videoData, audioSize);
+                                bink_audio_decode(audio, videoData + 4, audioSize - 4);
                                 // Initialize waveOut on first audio decode
                                 if (!g_waveOut) {
-                                    bink_audio_output_init(audio->sampleRate, audio->channels);
+                                    int outputRate = audio->useDct ? audio->sampleRate : (audio->sampleRate / audio->channels);
+                                    bink_audio_output_init(outputRate, audio->channels);
                                 }
                                 // Output decoded audio to waveOut
                                 if (g_waveOut) {
@@ -476,7 +483,7 @@ s32 __stdcall BinkDoFrame(HBINK bink) { LOG_ORD(20);
                                         for (int s = 0; s < samplesPerChannel; s++) {
                                             for (int ch = 0; ch < channels; ch++) {
                                                 float* plane = bink_audio_get_output(audio, ch);
-                                                float sample = plane[s];
+                                                float sample = plane[s] * 32768.0f;
                                                 if (sample > 32767.0f) sample = 32767.0f;
                                                 if (sample < -32768.0f) sample = -32768.0f;
                                                 pcmBuf[s * channels + ch] = (s16)sample;
@@ -494,7 +501,7 @@ s32 __stdcall BinkDoFrame(HBINK bink) { LOG_ORD(20);
                                     for (int s = 0; s < samplesPerChannel; s++) {
                                         for (int ch = 0; ch < channels; ch++) {
                                             float* plane = bink_audio_get_output(audio, ch);
-                                            float sample = plane[s];
+                                            float sample = plane[s] * 32768.0f;
                                             if (sample > 32767.0f) sample = 32767.0f;
                                             if (sample < -32768.0f) sample = -32768.0f;
                                             out[s * channels + ch] = (s16)sample;

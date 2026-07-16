@@ -14,6 +14,7 @@
 // bink_malloc and bink_free are defined in binkw32.c
 extern void* bink_malloc(unsigned int size);
 extern void bink_free(void* ptr);
+#include <stdio.h>
 extern FILE* g_binkLog;
 #include <string.h>
 #include <math.h>
@@ -126,28 +127,21 @@ static void fft_radix2(cmplx_f* data, int n, int inverse) {
 // ============================================================================
 
 static void inverse_rdft(float* out, const float* in, int N) {
-    cmplx_f* buf = (cmplx_f*)malloc(N * sizeof(cmplx_f));
+    cmplx_f* buf = (cmplx_f*)bink_malloc(N * sizeof(cmplx_f));
 
-    // Copy positive frequencies: in has N/2+1 complex pairs (N+2 floats)
     for (int k = 0; k <= N / 2; k++) {
         buf[k].re = in[2 * k];
         buf[k].im = in[2 * k + 1];
     }
-
-    // Mirror: X[N-k] = X[k]* for k = 1..N/2-1
     for (int k = 1; k < N / 2; k++) {
         buf[N - k].re = buf[k].re;
         buf[N - k].im = -buf[k].im;
     }
 
-    // Inverse FFT (our implementation divides by N)
     fft_radix2(buf, N, 1);
 
-    // Apply FFmpeg's scale factor: 0.5 * N / N = 0.5
-    // Our IFFT gives (1/N) * sum, we want 0.5 * sum, so multiply by N/2
-    float scale = (float)N / 2.0f;
     for (int i = 0; i < N; i++) {
-        out[i] = buf[i].re * scale;
+        out[i] = buf[i].re * ((float)N / 2.0f);
     }
 
     bink_free(buf);
@@ -224,6 +218,8 @@ int bink_audio_init(BINKAUDIO* audio, int sampleRate, int channels, int useDct) 
     audio->frameLen = 1 << frameLenBits;
     audio->overlapLen = audio->frameLen / 16;
     audio->blockSize = (audio->frameLen - audio->overlapLen);
+    if (!useDct && channels > 1)
+        audio->blockSize /= channels;
 
     // Root normalization
     float sqrtN = sqrtf((float)audio->frameLen);
@@ -295,8 +291,8 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
     if (useDct) {
         channelsToDecode = audio->channels;
     } else {
-        // RDFT: decode up to 2 channels at a time
-        channelsToDecode = 2;
+        // RDFT: always 1 virtual channel (output is interleaved stereo)
+        channelsToDecode = 1;
     }
 
     if (useDct) {
@@ -307,6 +303,8 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
     float quant[25];
 
     for (int ch = 0; ch < channelsToDecode; ch++) {
+        int bitsBefore = bink_bs_bits_read(&bs);
+
         // Read first 2 coefficients
         if (audio->version == 'b') {
             uint32_t raw0 = bink_bs_read_u32(&bs);
@@ -329,6 +327,7 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
         int i = 2;
 
         // Decode coefficients
+        // RLE decode coefficients
         while (i < frameLen) {
             int j;
 
@@ -370,6 +369,15 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
             }
         }
 
+        if (g_binkLog && audio->first) {
+            int nonzero = 0;
+            for (int x = 0; x < frameLen; x++)
+                if (coeffs[x] != 0.0f) nonzero++;
+            fprintf(g_binkLog, "  CH%d RLE done: coeff0=%.6f coeff1=%.6f bits=%d/%d nonzero=%d/%d bs_err=%d\n",
+                ch, coeffs[0], coeffs[1], bink_bs_bits_read(&bs), dataSize * 8, nonzero, frameLen, bs.error);
+            fflush(g_binkLog);
+        }
+
         // Transform
         if (useDct) {
             coeffs[0] /= 0.5f;
@@ -382,6 +390,26 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
             coeffs[frameLen + 1] = 0.0f;
             coeffs[1] = 0.0f;
             inverse_rdft(audio->output + ch * BINK_AUDIO_MAX_FRAME_LEN, coeffs, frameLen);
+        }
+
+        if (g_binkLog && audio->first) {
+            float* outp = audio->output + ch * BINK_AUDIO_MAX_FRAME_LEN;
+            int outNonzero = 0;
+            float outMin = 1e30f, outMax = -1e30f;
+            for (int x = 0; x < frameLen; x++) {
+                if (outp[x] != 0.0f) outNonzero++;
+                if (outp[x] < outMin) outMin = outp[x];
+                if (outp[x] > outMax) outMax = outp[x];
+            }
+            fprintf(g_binkLog, "  CH%d output: nonzero=%d/%d min=%.6f max=%.6f bs_error=%d\n",
+                ch, outNonzero, frameLen, outMin, outMax, bs.error);
+            fflush(g_binkLog);
+        }
+
+        if (bs.error && g_binkLog) {
+            fprintf(g_binkLog, "  AUDIO CH%d: bitstream exhausted at bit %d of %d (frameLen=%d)\n",
+                ch, bink_bs_bits_read(&bs), dataSize * 8, frameLen);
+            fflush(g_binkLog);
         }
     }
 
@@ -403,6 +431,19 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
     }
 
     audio->first = 0;
+
+    // For RDFT stereo: deinterleave output into planar channels
+    // The inverse_rdft output is interleaved stereo [L0,R0,L1,R1,...]
+    // We need to split into plane[0]=L, plane[1]=R for waveOut output code
+    if (!useDct && audio->channels > 1) {
+        int usableLen = frameLen - audio->overlapLen;
+        // Use coeffs as scratch (no longer needed)
+        memcpy(audio->coeffs, audio->output, usableLen * sizeof(float));
+        for (int i = 0; i < usableLen / 2; i++) {
+            audio->output[i] = audio->coeffs[2 * i];
+            audio->output[BINK_AUDIO_MAX_FRAME_LEN + i] = audio->coeffs[2 * i + 1];
+        }
+    }
 
     // Align to 32-bit boundary
     int bitsRead = bink_bs_bits_read(&bs);
