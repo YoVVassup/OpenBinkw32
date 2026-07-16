@@ -69,7 +69,7 @@ static void bink_audio_output_init(int sampleRate, int channels) {
 static void bink_audio_output_write(const s16* samples, int numSamples) {
     static int writeCount = 0;
     writeCount++;
-    if (g_binkLog && writeCount <= 3) {
+    if (g_binkLog && writeCount <= 5) {
         int nonzero = 0;
         int total = numSamples * g_waveChannels;
         for (int i = 0; i < total; i++) {
@@ -77,6 +77,10 @@ static void bink_audio_output_write(const s16* samples, int numSamples) {
         }
         fprintf(g_binkLog, "  audio_output_write #%d: samples=%d, nonzero=%d/%d\n",
             writeCount, numSamples, nonzero, total);
+        fflush(g_binkLog);
+    }
+    if (g_binkLog && writeCount == 100) {
+        fprintf(g_binkLog, "  audio_output_write #100 reached\n");
         fflush(g_binkLog);
     }
     if (!g_waveOut) return;
@@ -456,58 +460,64 @@ s32 __stdcall BinkDoFrame(HBINK bink) { LOG_ORD(20);
                             videoData += 4;
                             videoSize -= 4;
                             if (audioSize > videoSize) break;
+                            if (g_binkLog && bink->FrameNum < 5) {
+                                fprintf(g_binkLog, "  frame=%u audioSize=%u videoSize=%u\n", bink->FrameNum, audioSize, videoSize);
+                                fflush(g_binkLog);
+                            }
                             // Decode audio track from global state
                             if (g_audioState[si].decoders && g_audioState[si].decoders[t]) {
                                 BINKAUDIO* audio = (BINKAUDIO*)g_audioState[si].decoders[t];
-                                if (g_binkLog && bink->FrameNum == 0) {
-                                    fprintf(g_binkLog, "  audio[%d]: size=%u first16=", t, audioSize);
+                                if (g_binkLog && audioSize > 0 && bink->FrameNum < 20) {
+                                    fprintf(g_binkLog, "  audio[%d]: frame=%u size=%u first16=", t, bink->FrameNum, audioSize);
                                     for (int j = 0; j < 16 && j < (int)audioSize; j++)
                                         fprintf(g_binkLog, "%02x", videoData[j]);
                                     fprintf(g_binkLog, " sr=%d ch=%d dct=%d\n",
                                         audio->sampleRate, audio->channels, audio->useDct);
                                     fflush(g_binkLog);
                                 }
-                                bink_audio_decode(audio, videoData + 4, audioSize - 4);
-                                // Initialize waveOut on first audio decode
-                                if (!g_waveOut) {
-                                    int outputRate = audio->useDct ? audio->sampleRate : (audio->sampleRate / audio->channels);
-                                    bink_audio_output_init(outputRate, audio->channels);
-                                }
-                                // Output decoded audio to waveOut
-                                if (g_waveOut) {
-                                    int samplesPerChannel = bink_audio_get_block_size(audio);
-                                    int channels = audio->channels;
-                                    int totalSamples = samplesPerChannel * channels;
-                                    s16* pcmBuf = (s16*)bink_malloc(totalSamples * sizeof(s16));
-                                    if (pcmBuf) {
+                                if (audioSize >= 8) {
+                                    bink_audio_decode(audio, videoData + 4, audioSize - 4);
+                                    // Initialize waveOut on first audio decode
+                                    if (!g_waveOut) {
+                                        int outputRate = audio->useDct ? audio->sampleRate : (audio->sampleRate / audio->channels);
+                                        bink_audio_output_init(outputRate, audio->channels);
+                                    }
+                                    // Output decoded audio to waveOut
+                                    if (g_waveOut) {
+                                        int samplesPerChannel = bink_audio_get_block_size(audio);
+                                        int channels = audio->channels;
+                                        int totalSamples = samplesPerChannel * channels;
+                                        s16* pcmBuf = (s16*)bink_malloc(totalSamples * sizeof(s16));
+                                        if (pcmBuf) {
+                                            for (int s = 0; s < samplesPerChannel; s++) {
+                                                for (int ch = 0; ch < channels; ch++) {
+                                                    float* plane = bink_audio_get_output(audio, ch);
+                                                    float sample = plane[s] * 32768.0f;
+                                                    if (sample > 32767.0f) sample = 32767.0f;
+                                                    if (sample < -32768.0f) sample = -32768.0f;
+                                                    pcmBuf[s * channels + ch] = (s16)sample;
+                                                }
+                                            }
+                                            bink_audio_output_write(pcmBuf, samplesPerChannel);
+                                            bink_free(pcmBuf);
+                                        }
+                                    }
+                                    // Also copy to AudioBuffer for BinkGetTrackData
+                                    if (g_audioState[si].buffers && g_audioState[si].buffers[t]) {
+                                        int samplesPerChannel = bink_audio_get_block_size(audio);
+                                        int channels = audio->channels;
+                                        s16* out = (s16*)g_audioState[si].buffers[t];
                                         for (int s = 0; s < samplesPerChannel; s++) {
                                             for (int ch = 0; ch < channels; ch++) {
                                                 float* plane = bink_audio_get_output(audio, ch);
                                                 float sample = plane[s] * 32768.0f;
                                                 if (sample > 32767.0f) sample = 32767.0f;
                                                 if (sample < -32768.0f) sample = -32768.0f;
-                                                pcmBuf[s * channels + ch] = (s16)sample;
+                                                out[s * channels + ch] = (s16)sample;
                                             }
                                         }
-                                        bink_audio_output_write(pcmBuf, samplesPerChannel);
-                                        bink_free(pcmBuf);
                                     }
-                                }
-                                // Also copy to AudioBuffer for BinkGetTrackData
-                                if (g_audioState[si].buffers && g_audioState[si].buffers[t]) {
-                                    int samplesPerChannel = bink_audio_get_block_size(audio);
-                                    int channels = audio->channels;
-                                    s16* out = (s16*)g_audioState[si].buffers[t];
-                                    for (int s = 0; s < samplesPerChannel; s++) {
-                                        for (int ch = 0; ch < channels; ch++) {
-                                            float* plane = bink_audio_get_output(audio, ch);
-                                            float sample = plane[s] * 32768.0f;
-                                            if (sample > 32767.0f) sample = 32767.0f;
-                                            if (sample < -32768.0f) sample = -32768.0f;
-                                            out[s * channels + ch] = (s16)sample;
-                                        }
-                                    }
-                                }
+                                } // if audioSize >= 8
                             }
                             videoData += audioSize;
                             videoSize -= audioSize;
