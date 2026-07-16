@@ -17,7 +17,7 @@
 // ============================================================================
 
 #define BINK_AUDIO_BUFFERS 32
-#define BINK_AUDIO_BUFFER_SAMPLES 4096
+#define BINK_AUDIO_BUFFER_SAMPLES 1920
 
 // Forward declarations for memory and log functions (defined later)
 void* bink_malloc(unsigned int size);
