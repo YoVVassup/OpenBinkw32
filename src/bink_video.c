@@ -28,7 +28,8 @@
 // ============================================================================
 
 static u32 get_tick_ms(void) {
-    return GetTickCount();
+    extern s32 __stdcall RADTimerRead(void);
+    return (u32)RADTimerRead();
 }
 
 // ============================================================================
