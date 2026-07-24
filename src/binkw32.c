@@ -5,12 +5,13 @@
 #include "binkw32.h"
 #include "bink_audio.h"
 #include "bink_video_decoder.h"
+#include "bink_config.h"
 #include <windows.h>
 #include <mmreg.h>
 #include <mmsystem.h>
+#include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 
 // ============================================================================
 // Simple waveOut audio output
@@ -214,9 +215,15 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
     switch (reason) {
     case DLL_PROCESS_ATTACH:
         g_hModule = hModule;
-        g_waveOut = NULL;  // Reset on fresh load
+        g_waveOut = NULL;
         bink_log_init();
-        if (g_binkLog) { fprintf(g_binkLog, "=== DLL_PROCESS_ATTACH ===\n"); fflush(g_binkLog); }
+        {
+            char iniPath[MAX_PATH];
+            GetModuleFileNameA(hModule, iniPath, MAX_PATH);
+            char* slash = strrchr(iniPath, '\\');
+            if (slash) { strcpy(slash + 1, "binkw32.ini"); bink_config_load(&g_binkConfig, iniPath); }
+        }
+        if (g_binkLog) { fprintf(g_binkLog, "=== DLL_PROCESS_ATTACH === deblocking=%d passes=%d thresh=%d\n", g_binkConfig.deblocking, g_binkConfig.deblock_passes, g_binkConfig.deblock_thresh); fflush(g_binkLog); }
         break;
     case DLL_PROCESS_DETACH:
         break;
@@ -379,6 +386,44 @@ void __stdcall BinkClose(HBINK bink) { LOG_ORD(16);
 // Core API: Video decoding
 // ============================================================================
 
+// ============================================================================
+// Deblocking filter — smooth 8x8 block boundaries in YUV planes
+// ============================================================================
+
+static void deblock_plane(uint8_t* plane, int stride, int width, int height) {
+    int pass, bx, by;
+    int passes = g_binkConfig.deblock_passes;
+    int base = g_binkConfig.deblock_thresh;
+    for (pass = 0; pass < passes; pass++) {
+        int thresh = base - pass * (base / passes);
+        if (thresh < 3) thresh = 3;
+        for (by = 0; by < height; by++) {
+            for (bx = 8; bx < width; bx += 8) {
+                int left  = plane[by * stride + bx - 1];
+                int right = plane[by * stride + bx];
+                int diff = right - left;
+                if (diff < -thresh || diff > thresh) continue;
+                int a = (left * 3 + right + 2) >> 2;
+                int b = (left + right * 3 + 2) >> 2;
+                plane[by * stride + bx - 1] = (uint8_t)a;
+                plane[by * stride + bx]     = (uint8_t)b;
+            }
+        }
+        for (by = 8; by < height; by += 8) {
+            for (bx = 0; bx < width; bx++) {
+                int top    = plane[(by - 1) * stride + bx];
+                int bottom = plane[by * stride + bx];
+                int diff = bottom - top;
+                if (diff < -thresh || diff > thresh) continue;
+                int a = (top * 3 + bottom + 2) >> 2;
+                int b = (top + bottom * 3 + 2) >> 2;
+                plane[(by - 1) * stride + bx] = (uint8_t)a;
+                plane[by * stride + bx]       = (uint8_t)b;
+            }
+        }
+    }
+}
+
 s32 __stdcall BinkDoFrame(HBINK bink) { LOG_ORD(20);
     if (!bink) return 0;
 
@@ -502,6 +547,12 @@ s32 __stdcall BinkDoFrame(HBINK bink) { LOG_ORD(20);
                         for (int y = 0; y < uvH; y++) {
                             memcpy(bink->UPlane + y * uvS, dec->uPlane + y * uvS, uvW);
                             memcpy(bink->VPlane + y * uvS, dec->vPlane + y * uvS, uvW);
+                        }
+
+                        if (g_binkConfig.deblocking) {
+                            deblock_plane(bink->YPlane, yS, W, H);
+                            deblock_plane(bink->UPlane, uvS, uvW, uvH);
+                            deblock_plane(bink->VPlane, uvS, uvW, uvH);
                         }
 
                         bink_free(frameBuf);
@@ -736,6 +787,12 @@ void __stdcall BinkPause(HBINK bink, s32 pause) { LOG_ORD(39);
     if (!bink) return;
     g_pauseState = pause;
     ((s32*)bink)[252/4] = pause;
+    if (g_waveOut) {
+        if (pause)
+            waveOutPause(g_waveOut);
+        else
+            waveOutRestart(g_waveOut);
+    }
 }
 void __stdcall BinkSetWillLoop(HBINK bink, s32 loop) {
     if (!bink) return;

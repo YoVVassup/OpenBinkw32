@@ -229,7 +229,7 @@ static const uint8_t bink_rlelens[4] = { 4, 8, 12, 32 };
 // Quantization tables (from FFmpeg binkdata.h)
 // ============================================================================
 
-static const int32_t intra_quant[16][64] = {
+static const uint32_t intra_quant[16][64] = {
 {
  0x010000, 0x016315, 0x01E83D, 0x02A535, 0x014E7B, 0x016577, 0x02F1E6, 0x02724C,
  0x010000, 0x00EEDA, 0x024102, 0x017F9B, 0x00BE80, 0x00611E, 0x01083C, 0x00A552,
@@ -392,7 +392,7 @@ static const int32_t intra_quant[16][64] = {
 },
 };
 
-static const int32_t inter_quant[16][64] = {
+static const uint32_t inter_quant[16][64] = {
 {
  0x010000, 0x017946, 0x01A5A9, 0x0248DC, 0x016363, 0x0152A7, 0x0243EC, 0x0209EA,
  0x012000, 0x00E248, 0x01BBDA, 0x015CBC, 0x00A486, 0x0053E0, 0x00F036, 0x008095,
@@ -750,7 +750,7 @@ int read_block_types(BINKBITSTREAM* bs, BinkBundle* b) {
 
 // ============================================================================
 // read_colors — decode color bundle
-// (matches FFmpeg's read_colors(), no version < 'i' transform)
+// (matches FFmpeg's read_colors, no version < 'i' transform)
 // ============================================================================
 
 static int read_colors(BINKBITSTREAM* bs, BinkBundle* b, BINKVIDEODECODER* dec) {
@@ -758,13 +758,6 @@ static int read_colors(BINKBITSTREAM* bs, BinkBundle* b, BINKVIDEODECODER* dec) 
     const uint8_t* dec_end;
 
     CHECK_READ_VAL(bs, b, t);
-    {
-        static int _clrLog = -1;
-        if (_clrLog < 0) _clrLog = (getenv("BINK_CLR_LOG") != NULL) ? 1 : 0;
-        if (_clrLog) {
-            
-        }
-    }
     dec_end = b->cur_dec + t;
     if (dec_end > b->data_end) return -1;
     if (bink_bs_bits_left(bs) < 1) return -1;
@@ -772,13 +765,6 @@ static int read_colors(BINKBITSTREAM* bs, BinkBundle* b, BINKVIDEODECODER* dec) 
         dec->colLastVal = GET_HUFF(bs, dec->colHigh[dec->colLastVal]);
         v = GET_HUFF(bs, b->tree);
         v = (dec->colLastVal << 4) | v;
-        {
-            static int _traceChroma = 0;
-            if (dec->currentFrame == 0 && v != 128 && _traceChroma < 20) {
-                fprintf(g_binkLog, "  CLR single: t=%d v=%d pos=%d (colH=%d low=%d)\n", t, v, bink_bs_bits_read(bs), dec->colLastVal, v & 0xF);
-                _traceChroma++;
-            }
-        }
         memset(b->cur_dec, (uint8_t)v, t);
         b->cur_dec += t;
     } else {
@@ -787,13 +773,6 @@ static int read_colors(BINKBITSTREAM* bs, BinkBundle* b, BINKVIDEODECODER* dec) 
             dec->colLastVal = GET_HUFF(bs, dec->colHigh[dec->colLastVal]);
             v = GET_HUFF(bs, b->tree);
             v = (dec->colLastVal << 4) | v;
-            if (v != 128) {
-                static int _traceIndiv = 0;
-                if (_traceIndiv < 10) {
-                    fprintf(g_binkLog, "  CLR indiv: v=%d pos=%d (colH=%d low=%d)\n", v, bink_bs_bits_read(bs), dec->colLastVal, v & 0xF);
-                    _traceIndiv++;
-                }
-            }
             *b->cur_dec++ = (uint8_t)v;
         }
     }
@@ -1055,14 +1034,14 @@ static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t blo
 // (matches FFmpeg's unquantize_dct_coeffs())
 // ============================================================================
 
-static void unquantize_dct_coeffs(int32_t block[64], const int32_t quant[64],
+static void unquantize_dct_coeffs(int32_t block[64], const uint32_t quant[64],
                                    int coef_count, int coef_idx[64],
                                    const uint8_t* scan) {
     int i;
-    block[0] = (int)((int64_t)block[0] * quant[0] >> 11);
+    block[0] = (int)((unsigned)block[0] * quant[0]) >> 11;
     for (i = 0; i < coef_count; i++) {
         int idx = coef_idx[i];
-        block[scan[idx]] = (int)((int64_t)block[scan[idx]] * quant[idx] >> 11);
+        block[scan[idx]] = (int)((unsigned)block[scan[idx]] * quant[idx]) >> 11;
     }
 }
 
@@ -1125,9 +1104,7 @@ static void bink_idct_put(uint8_t* dst, int stride, int32_t block[64])
         int j;
         bink_idct_transform(row, 0,1,2,3,4,5,6,7, 0,1,2,3,4,5,6,7, &temp[8*i]);
         for (j = 0; j < 8; j++) {
-            int val = (row[j] + 0x7F) >> 8;
-            val = val < 0 ? 0 : (val > 255 ? 255 : val);
-            dst[i * stride + j] = (uint8_t)val;
+            dst[i * stride + j] = (uint8_t)((row[j] + 0x7F) >> 8);
         }
     }
 }
@@ -1143,8 +1120,7 @@ static void bink_idct_add(uint8_t* dst, int stride, int32_t block[64])
         int row[8];
         bink_idct_transform(row, 0,1,2,3,4,5,6,7, 0,1,2,3,4,5,6,7, &temp[8*i]);
         for (j = 0; j < 8; j++) {
-            int sum = dst[j] + ((row[j] + 0x7F) >> 8);
-            dst[j] = (uint8_t)(sum < 0 ? 0 : (sum > 255 ? 255 : sum));
+            dst[j] += (uint8_t)((row[j] + 0x7F) >> 8);
         }
     }
 }
@@ -1605,8 +1581,7 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                 read_residue(bs, block, v);
                 for (i = 0; i < 8; i++)
                     for (j = 0; j < 8; j++) {
-                        int sum = row_dst[i * stride + j] + block[i * 8 + j];
-                        row_dst[i * stride + j] = (uint8_t)(sum < 0 ? 0 : (sum > 255 ? 255 : sum));
+                        row_dst[i * stride + j] += (uint8_t)block[i * 8 + j];
                     }
                 break;
             case BINK_INTRA:
@@ -1838,10 +1813,12 @@ int bink_video_decoder_decode_frame(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, in
 
         fprintf(g_binkLog, "  Plane %d done at pos=%d bits, left=%d\n", plane_idx, bink_bs_bits_read(bs), bink_bs_bits_left(bs));
 
-        // Align to 32-bit boundary between planes
-        int bits_read = bink_bs_bits_read(bs);
-        if (bits_read & 0x1F) {
-            bink_bs_skip(bs, 32 - (bits_read & 0x1F));
+        // Align to 32-bit boundary between planes (except after last plane)
+        if (plane_idx < 2) {
+            int bits_read = bink_bs_bits_read(bs);
+            if (bits_read & 0x1F) {
+                bink_bs_skip(bs, 32 - (bits_read & 0x1F));
+            }
         }
     }
 

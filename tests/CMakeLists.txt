@@ -36,6 +36,7 @@ set(UNIT_TEST_IMPL_SOURCES
     ${CMAKE_SOURCE_DIR}/src/bink_huffman.c
     ${CMAKE_SOURCE_DIR}/src/bink_video_decoder.c
     ${CMAKE_SOURCE_DIR}/src/bink_vlc.c
+    ${CMAKE_SOURCE_DIR}/src/bink_config.c
     ${CMAKE_SOURCE_DIR}/src/binkw32.c
 )
 

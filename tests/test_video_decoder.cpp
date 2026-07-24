@@ -62,29 +62,37 @@ TEST(VideoDecoder, DecodeFrameType0) {
     bs.buffer = data;
     bs.bufferRemaining = 4;
 
-    int result = bink_video_decoder_decode_frame(&dec, &bs);
+    int result = bink_video_decoder_decode_frame(&dec, &bs, 1);
     EXPECT_EQ(result, 1);
 
     bink_video_decoder_free(&dec);
 }
 
-TEST(VideoDecoder, DecodeFrameType2) {
+TEST(VideoDecoder, KeyframeClearsReference) {
     BINKVIDEODECODER dec;
     bink_video_decoder_init(&dec, 64, 64);
 
-    // Type 2 = fill: read fillY, fillU, fillV from bitstream
-    // {0x02, 0x00, 0x00, 0x00} → frame_type=2, fillY=0, fillU=0, fillV=0
-    uint8_t data[8] = {0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    // Fill refY with known pattern
+    memset(dec.refY, 200, dec.yStride * 64);
+
+    // Keyframe should clear ref buffers to 128 before swap
+    uint8_t data[4] = {0x00, 0x00, 0x00, 0x00};
     BINKBITSTREAM bs = {0};
     bs.buffer = data;
-    bs.bufferRemaining = sizeof(data);
+    bs.bufferRemaining = 4;
 
-    int result = bink_video_decoder_decode_frame(&dec, &bs);
+    int result = bink_video_decoder_decode_frame(&dec, &bs, 1); // keyframe=1
     EXPECT_EQ(result, 1);
 
-    // Frame type 2 fills Y plane with fillY value (0x00 from bitstream)
-    int ySize = dec.yStride * 64;
-    EXPECT_EQ(dec.yPlane[0], 0);
+    // After swap + keyframe clear: old refY (200) → new yPlane, then cleared to 128
+    // Actually: keyframe clears refY BEFORE swap, so:
+    // refY cleared to 128 → swap → yPlane = old refY (was 200, but cleared before swap? No.)
+    // Let me trace: keyframe memset refY to 128, THEN swap: yPlane = tmpY (old refY=200)
+    // Wait - the swap happens AFTER the keyframe clear. So:
+    // 1. keyframe: memset(refY, 128) → refY is now 128
+    // 2. swap: tmpY = refY (128), refY = yPlane, yPlane = tmpY (128)
+    // So yPlane after decode = 128 (from cleared refY)
+    EXPECT_EQ(dec.yPlane[0], 128);
 
     bink_video_decoder_free(&dec);
 }
@@ -102,7 +110,7 @@ TEST(VideoDecoder, DecodeFrameType3) {
     bs.buffer = data;
     bs.bufferRemaining = 4;
 
-    int result = bink_video_decoder_decode_frame(&dec, &bs);
+    int result = bink_video_decoder_decode_frame(&dec, &bs, 0);
     EXPECT_EQ(result, 1);
 
     // Without frame type handling, decoder always runs — result depends on decode
@@ -120,7 +128,7 @@ TEST(VideoDecoder, DecodeMultipleFrames) {
         bs.buffer = data;
         bs.bufferRemaining = 4;
 
-        int result = bink_video_decoder_decode_frame(&dec, &bs);
+        int result = bink_video_decoder_decode_frame(&dec, &bs, i == 0);
         EXPECT_EQ(result, 1);
         EXPECT_EQ(dec.currentFrame, i + 1);
     }
@@ -133,7 +141,7 @@ TEST(VideoDecoder, FreeNull) {
 }
 
 TEST(VideoDecoder, DecodeNull) {
-    int result = bink_video_decoder_decode_frame(NULL, NULL);
+    int result = bink_video_decoder_decode_frame(NULL, NULL, 0);
     EXPECT_EQ(result, 0);
 }
 

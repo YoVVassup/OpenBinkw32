@@ -17,13 +17,15 @@ static inline int clamp(int v) {
 }
 
 static inline void yuv_to_rgb(int y, int u, int v, int* r, int* g, int* b) {
-    // Full-range BT.601: Y 0-255, U/V centered at 128
-    int c = y;
-    int d = u - 128;
-    int e = v - 128;
-    *r = clamp(c + ((359 * e) >> 8));
-    *g = clamp(c - ((88 * d) >> 8) - ((183 * e) >> 8));
-    *b = clamp(c + ((454 * d) >> 8));
+    float fy = (float)y;
+    float fu = (float)(u - 128);
+    float fv = (float)(v - 128);
+    int ri = (int)(fy + 1.402f * fv);
+    int gi = (int)(fy - 0.344136f * fu - 0.714136f * fv);
+    int bi = (int)(fy + 1.772f * fu);
+    *r = clamp(ri);
+    *g = clamp(gi);
+    *b = clamp(bi);
 }
 
 // ============================================================================
