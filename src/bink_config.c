@@ -4,11 +4,12 @@
 #include <stdlib.h>
 
 BinkConfig g_binkConfig = {
-    .deblocking = 1,
+    .deblocking = 0,
     .deblock_passes = 2,
     .deblock_thresh = 12,
     .use_ffmpeg = 0,
-    .ffmpeg_codec = ""
+    .ffmpeg_codec = "",
+    .format = "auto"
 };
 
 static char* trim(char* s) {
@@ -35,6 +36,7 @@ void bink_config_load(BinkConfig* cfg, const char* path) {
         else if (strcmp(key, "deblock_thresh") == 0) cfg->deblock_thresh = atoi(val);
         else if (strcmp(key, "use_ffmpeg") == 0) cfg->use_ffmpeg = atoi(val);
         else if (strcmp(key, "ffmpeg_codec") == 0) strncpy(cfg->ffmpeg_codec, val, sizeof(cfg->ffmpeg_codec) - 1);
+        else if (strcmp(key, "format") == 0) strncpy(cfg->format, val, sizeof(cfg->format) - 1);
     }
     fclose(f);
 }

@@ -68,7 +68,7 @@ TEST(BinkBlit, Rgb565ViaCopyToBuffer) {
     ASSERT_NE(buffer, (u8*)NULL);
 
     s32 result = BinkCopyToBuffer(bink, buffer, pitch, 4, 0, 0, BINKSURFACE565);
-    EXPECT_EQ(result, 1);
+    EXPECT_EQ(result, 0);
 
     // Buffer should have been written to (not all zeros for gray fill)
     u16* pixels = (u16*)buffer;
@@ -98,7 +98,7 @@ TEST(BinkBlit, Rgb24ViaCopyToBuffer) {
     u8* buffer = (u8*)calloc(1, pitch * 4);
 
     s32 result = BinkCopyToBuffer(bink, buffer, pitch, 4, 0, 0, BINKSURFACE24);
-    EXPECT_EQ(result, 1);
+    EXPECT_EQ(result, 0);
 
     free(buffer);
     BinkClose(bink);
@@ -119,7 +119,7 @@ TEST(BinkBlit, Rgb32ViaCopyToBuffer) {
     u8* buffer = (u8*)calloc(1, pitch * 4);
 
     s32 result = BinkCopyToBuffer(bink, buffer, pitch, 4, 0, 0, BINKSURFACE32);
-    EXPECT_EQ(result, 1);
+    EXPECT_EQ(result, 0);
 
     free(buffer);
     BinkClose(bink);

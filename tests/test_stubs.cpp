@@ -373,9 +373,11 @@ TEST_F(StubsTest, BinkGetRealtime_FillsFields) {
     BINKSUMMARY summary;
     memset(&summary, 0, sizeof(summary));
     fn(bink, &summary, 100);
-    EXPECT_EQ(summary.Width, 320);
-    EXPECT_EQ(summary.Height, 240);
-    EXPECT_EQ(summary.TotalFrames, 10);
+    EXPECT_EQ(summary.Width, -1);
+    EXPECT_EQ(summary.Height, 30);
+    EXPECT_EQ(summary.TotalTime, 30);
+    EXPECT_EQ(summary.FileFrameRate, 1);
+    EXPECT_EQ(summary.FileFrameRateDiv, 0);
 }
 
 // ============================================================================
@@ -451,6 +453,104 @@ TEST_F(StubsTest, BinkGetRects_ReturnsZero) {
     ASSERT_NE(fn, (fn_t)NULL);
     EXPECT_EQ(fn(bink, 0), 0);
     EXPECT_EQ(fn(bink, 1), 0);
+}
+
+TEST_F(StubsTest, BinkGetRects_AfterDecodeAndGoto) {
+    HMODULE h = LoadBink();
+    typedef s32 (__stdcall *rects_fn)(HBINK, s32);
+    typedef s32 (__stdcall *doframe_fn)(HBINK);
+    typedef s32 (__stdcall *goto_fn)(HBINK, s32, s32);
+    rects_fn pRects = (rects_fn)GetProcAddress(h, "_BinkGetRects@8");
+    doframe_fn pDoFrame = (doframe_fn)GetProcAddress(h, "_BinkDoFrame@4");
+    goto_fn pGoto = (goto_fn)GetProcAddress(h, "_BinkGoto@12");
+    ASSERT_NE(pRects, (rects_fn)NULL);
+    ASSERT_NE(pDoFrame, (doframe_fn)NULL);
+    ASSERT_NE(pGoto, (goto_fn)NULL);
+    EXPECT_EQ(pRects(bink, 0), 0);
+    pDoFrame(bink);
+    // Dataless synthetic frames have no payload: the native path skips the
+    // decode and does not set LastDecoded (real files -> 1, see BinkRealBik).
+    EXPECT_EQ(pRects(bink, 0), 0);
+    EXPECT_EQ(pRects(bink, 0x800), 0);
+    EXPECT_EQ(pGoto(bink, 3, 0), 0);
+    EXPECT_EQ(pRects(bink, 0), 0);
+    EXPECT_EQ(pGoto(bink, 3, 0), 10);   // repeat target -> NumFrames (synthetic = 10)
+}
+
+TEST_F(StubsTest, BinkGetKeyFrame_NoKeyframes) {
+    typedef s32 (__stdcall *fn_t)(HBINK, s32, s32);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkGetKeyFrame@12");
+    ASSERT_NE(fn, (fn_t)NULL);
+    // Synthetic BIK has no keyframe flags set anywhere
+    EXPECT_EQ(fn(bink, 5, 0), -1);   // PREV, none
+    EXPECT_EQ(fn(bink, 5, 1), 0);    // NEXT, none
+    EXPECT_EQ(fn(bink, 5, 128), -1); // PREV|NOTEQUAL, input not keyframe -> plain PREV, none
+    EXPECT_EQ(fn(bink, 5, 2), -1);   // CLOSEST, none
+}
+
+TEST(BinkRealBik, GetKeyFrameGotoGetRects) {
+    const char* path = "K:\\Git\\openbinkw32\\third-party\\ra2mdre00.bik";
+    if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
+        GTEST_SKIP() << "ra2mdre00.bik not present";
+    HMODULE h = LoadLibraryA("binkw32.dll");
+    ASSERT_NE(h, (HMODULE)NULL);
+    typedef HBINK (__stdcall *open_fn)(const char*, u32);
+    typedef void (__stdcall *close_fn)(HBINK);
+    typedef s32 (__stdcall *gkf_fn)(HBINK, s32, s32);
+    typedef s32 (__stdcall *goto_fn)(HBINK, s32, s32);
+    typedef s32 (__stdcall *rects_fn)(HBINK, s32);
+    open_fn pOpen = (open_fn)GetProcAddress(h, "_BinkOpen@8");
+    close_fn pClose = (close_fn)GetProcAddress(h, "_BinkClose@4");
+    gkf_fn pGKF = (gkf_fn)GetProcAddress(h, "_BinkGetKeyFrame@12");
+    goto_fn pGoto = (goto_fn)GetProcAddress(h, "_BinkGoto@12");
+    rects_fn pRects = (rects_fn)GetProcAddress(h, "_BinkGetRects@8");
+    ASSERT_NE(pOpen, (open_fn)NULL);
+    ASSERT_NE(pGKF, (gkf_fn)NULL);
+    ASSERT_NE(pGoto, (goto_fn)NULL);
+    ASSERT_NE(pRects, (rects_fn)NULL);
+    HBINK b = pOpen(path, 0);
+    ASSERT_NE(b, (HBINK)NULL);
+    u32* u = (u32*)b;
+    // GetKeyFrame table — measured against the original DLL (getkey_probe):
+    // only keyframe = frame 0; 1-based in, 1-based out.
+    EXPECT_EQ(pGKF(b, 0, 0), -1);
+    EXPECT_EQ(pGKF(b, 0, 1), 1);
+    EXPECT_EQ(pGKF(b, 0, 2), 1);
+    EXPECT_EQ(pGKF(b, 0, 128), -1);
+    EXPECT_EQ(pGKF(b, 0, 129), 1);
+    EXPECT_EQ(pGKF(b, 1, 0), 1);
+    EXPECT_EQ(pGKF(b, 1, 1), 1);
+    EXPECT_EQ(pGKF(b, 1, 2), 1);
+    EXPECT_EQ(pGKF(b, 1, 128), 0);
+    EXPECT_EQ(pGKF(b, 1, 129), 0);
+    EXPECT_EQ(pGKF(b, 2, 0), 1);
+    EXPECT_EQ(pGKF(b, 2, 1), 0);
+    EXPECT_EQ(pGKF(b, 100, 0), 1);
+    EXPECT_EQ(pGKF(b, 100, 1), 0);
+    EXPECT_EQ(pGKF(b, 100, 2), 1);
+    EXPECT_EQ(pGKF(b, 3579, 0), 1);
+    EXPECT_EQ(pGKF(b, 3579, 1), 0);
+    EXPECT_EQ(pGKF(b, 3580, 0), 1);
+    EXPECT_EQ(pGKF(b, 3580, 1), 0);
+    EXPECT_EQ(pGKF(b, 3580, 2), 1);
+    // GetRects: 0 before the first decode
+    EXPECT_EQ(pRects(b, 0), 0);
+    // Goto: catch-up return 0, repeat -> NumFrames, LastFrameNum on entry,
+    // quick = position only, clamp at NumFrames (quick avoids the heavy catch-up)
+    EXPECT_EQ(pGoto(b, 3, 0), 0);
+    EXPECT_EQ(u[3], 2u);              // FrameNum = target (0-based)
+    EXPECT_EQ(pRects(b, 0), 1);       // catch-up decoded frames
+    EXPECT_EQ(pGoto(b, 3, 0), 3579);  // repeat target -> NumFrames
+    EXPECT_EQ(pGoto(b, 1, 0), 0);     // rewind to keyframe, zero-iteration loop
+    EXPECT_EQ(u[3], 0u);
+    EXPECT_EQ(u[4], 3u);              // LastFrameNum = old FrameNum + 1 (2 + 1)
+    EXPECT_EQ(pGoto(b, 99999, 1), 0); // QUICK + clamp: no catch-up
+    EXPECT_EQ(u[3], 3578u);           // FrameNum = NumFrames - 1
+    EXPECT_EQ(u[4], 1u);              // LastFrameNum = old FrameNum + 1 (0 + 1)
+    EXPECT_EQ(pGoto(b, 3579, 0), 3579); // clamped target already positioned -> repeat
+    EXPECT_EQ(pGoto(b, 5, 1), 0);     // quick backwards
+    EXPECT_EQ(u[3], 4u);
+    pClose(b);
 }
 
 // ============================================================================

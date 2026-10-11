@@ -12,19 +12,35 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 # Build:
 #   cmake -B build -G "Visual Studio 18 2026" -A Win32
 #   cmake --build build --config Release
+#
+# With FFmpeg support:
+#   cmake -B build -DUSE_FFMPEG=ON -DFFMPEG_DIR=D:/Git/openbinkw32/ffmpeg-install -G "Visual Studio 18 2026" -A Win32
 # ============================================================================
 
-add_library(openbinkw32 SHARED
+option(USE_FFMPEG "Enable FFmpeg decoder for non-Bink formats" OFF)
+set(FFMPEG_DIR "" CACHE PATH "Path to FFmpeg installation (contains bin/, include/, lib/)")
+
+set(SOURCES
     src/binkw32.c
     src/bink_container.c
     src/bink_video.c
     src/bink_audio.c
+    src/bink_rdft.c
     src/bink_blit.c
     src/bink_bitstream.c
     src/bink_huffman.c
     src/bink_video_decoder.c
     src/bink_vlc.c
     src/bink_config.c
+)
+
+if(USE_FFMPEG AND FFMPEG_DIR)
+    list(APPEND SOURCES src/bink_ffmpeg.c)
+    message(STATUS "FFmpeg support enabled: ${FFMPEG_DIR}")
+endif()
+
+add_library(openbinkw32 SHARED
+    ${SOURCES}
     src/exports.def
     src/version_info.rc
 )
@@ -37,6 +53,15 @@ target_compile_definitions(openbinkw32 PRIVATE
 )
 target_compile_options(openbinkw32 PRIVATE /W3 /WX-)
 target_link_libraries(openbinkw32 PRIVATE kernel32 user32 winmm)
+
+if(USE_FFMPEG AND FFMPEG_DIR)
+    target_include_directories(openbinkw32 PRIVATE ${FFMPEG_DIR}/include)
+    target_compile_definitions(openbinkw32 PRIVATE USE_FFMPEG)
+    target_link_directories(openbinkw32 PRIVATE ${FFMPEG_DIR}/lib)
+    target_link_libraries(openbinkw32 PRIVATE
+        avformat avcodec avutil swscale swresample avfilter
+    )
+endif()
 
 set_target_properties(openbinkw32 PROPERTIES
     OUTPUT_NAME "binkw32"

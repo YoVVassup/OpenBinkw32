@@ -6,35 +6,51 @@
 #include "bink_audio.h"
 #include "bink_video_decoder.h"
 #include "bink_config.h"
+#include "bink_log.h"
+#ifdef USE_FFMPEG
+#include "bink_ffmpeg.h"
+#endif
 #include <windows.h>
 #include <mmreg.h>
 #include <mmsystem.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 
 // ============================================================================
 // Simple waveOut audio output
 // ============================================================================
 
-#define BINK_AUDIO_BUFFERS 32
+#define BINK_AUDIO_BUFFERS 4
 #define BINK_AUDIO_BUFFER_SAMPLES 1920
+#define PENDING_AUDIO_MAX_SAMPLES (1920 * 4)  // Max 4 frames of pending audio
 
 // Forward declarations for memory and log functions (defined later)
 void* bink_malloc(unsigned int size);
 void bink_free(void* ptr);
-extern FILE* g_binkLog;
-
 static HWAVEOUT g_waveOut = NULL;
 static WAVEHDR g_waveHdr[BINK_AUDIO_BUFFERS];
 static s16* g_waveData[BINK_AUDIO_BUFFERS];
 static int g_waveHead = 0;
 static int g_waveSampleRate = 0;
 static int g_waveChannels = 0;
+static s32 g_videoOnOff = 1;
+static s32 g_soundOnOff = 1;
+
+// Pending audio buffer — stores decoded audio between BinkDoFrame and BinkCopyToBuffer
+static s16* g_pendingAudio = NULL;
+static int g_pendingAudioCap = 0;   // capacity in samples (grows as needed)
+static int g_pendingAudioWrite = 0;
+static int g_pendingAudioRead = 0;
+
+// Set while BinkGoto catch-up decodes intermediate frames — audio is decoded
+// (to advance decoder state) but not written to the pending buffer
+static int g_gotoAudioSuppress = 0;
 
 static void bink_audio_output_init(int sampleRate, int channels) {
-    if (g_binkLog) { fprintf(g_binkLog, "  bink_audio_output_init ENTER: sr=%d ch=%d g_waveOut=%p\n",
-        sampleRate, channels, (void*)(uintptr_t)g_waveOut); fflush(g_binkLog); }
+    if (g_binkLog) { BINK_LOG( "  bink_audio_output_init ENTER: sr=%d ch=%d g_waveOut=%p\n",
+        sampleRate, channels, (void*)(uintptr_t)g_waveOut); BINK_FFLUSH(); }
     if (g_waveOut) return;
     g_waveSampleRate = sampleRate;
     g_waveChannels = channels;
@@ -49,10 +65,10 @@ static void bink_audio_output_init(int sampleRate, int channels) {
 
     if (waveOutOpen(&g_waveOut, WAVE_MAPPER, (WAVEFORMATEX*)&wfx, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
         g_waveOut = NULL;
-        if (g_binkLog) { fprintf(g_binkLog, "  waveOutOpen FAILED\n"); fflush(g_binkLog); }
+        if (g_binkLog) { BINK_LOG( "  waveOutOpen FAILED\n"); BINK_FFLUSH(); }
         return;
     }
-    if (g_binkLog) { fprintf(g_binkLog, "  waveOutOpen OK: g_waveOut=%p\n", (void*)(uintptr_t)g_waveOut); fflush(g_binkLog); }
+    if (g_binkLog) { BINK_LOG( "  waveOutOpen OK: g_waveOut=%p\n", (void*)(uintptr_t)g_waveOut); BINK_FFLUSH(); }
 
     for (int i = 0; i < BINK_AUDIO_BUFFERS; i++) {
         g_waveData[i] = (s16*)bink_malloc(BINK_AUDIO_BUFFER_SAMPLES * channels * sizeof(s16));
@@ -64,25 +80,51 @@ static void bink_audio_output_init(int sampleRate, int channels) {
         waveOutPrepareHeader(g_waveOut, &g_waveHdr[i], sizeof(WAVEHDR));
     }
     g_waveHead = 0;
-    if (g_binkLog) { fprintf(g_binkLog, "  waveOut OK: %dHz %dch\n", sampleRate, channels); fflush(g_binkLog); }
+    if (g_binkLog) { BINK_LOG( "  waveOut OK: %dHz %dch\n", sampleRate, channels); BINK_FFLUSH(); }
 }
 
 static void bink_audio_output_write(const s16* samples, int numSamples) {
     if (!g_waveOut) return;
+    if (!g_soundOnOff) {
+        if (g_binkLog) { BINK_LOG( "  MUTE: drop %d samples\n", numSamples); BINK_FFLUSH(); }
+        return;
+    }
 
-    int copySamples = numSamples;
-    if (copySamples > BINK_AUDIO_BUFFER_SAMPLES)
-        copySamples = BINK_AUDIO_BUFFER_SAMPLES;
+    // A frame's burst can exceed one waveOut buffer (frame0 = many blocks);
+    // loop over the full buffer so no samples are dropped.
+    int off = 0;
+    while (off < numSamples) {
+        // Wait for a free buffer (skip any still queued)
+        int tries = 0;
+        while ((g_waveHdr[g_waveHead].dwFlags & (WHDR_DONE | WHDR_INQUEUE)) == 0 && tries < 64) {
+            Sleep(1); tries++;
+        }
+        int chunk = numSamples - off;
+        if (chunk > BINK_AUDIO_BUFFER_SAMPLES)
+            chunk = BINK_AUDIO_BUFFER_SAMPLES;
 
-    memcpy(g_waveData[g_waveHead], samples, copySamples * g_waveChannels * sizeof(s16));
-    g_waveHdr[g_waveHead].dwBytesRecorded = copySamples * g_waveChannels * sizeof(s16);
-    g_waveHdr[g_waveHead].dwFlags &= ~(WHDR_DONE | WHDR_INQUEUE);
-    waveOutWrite(g_waveOut, &g_waveHdr[g_waveHead], sizeof(WAVEHDR));
-    g_waveHead = (g_waveHead + 1) % BINK_AUDIO_BUFFERS;
+        memcpy(g_waveData[g_waveHead], samples + off * g_waveChannels,
+               chunk * g_waveChannels * sizeof(s16));
+        g_waveHdr[g_waveHead].dwBytesRecorded = chunk * g_waveChannels * sizeof(s16);
+        g_waveHdr[g_waveHead].dwFlags &= ~(WHDR_DONE | WHDR_INQUEUE);
+        waveOutWrite(g_waveOut, &g_waveHdr[g_waveHead], sizeof(WAVEHDR));
+        if (g_binkLog) { BINK_LOG( "  waveOutWrite: %d samples (head=%d off=%d/%d)\n",
+            chunk, g_waveHead, off, numSamples); BINK_FFLUSH(); }
+        g_waveHead = (g_waveHead + 1) % BINK_AUDIO_BUFFERS;
+        off += chunk;
+    }
 }
 
 static void bink_audio_output_close(void) {
     if (!g_waveOut) return;
+    // Flush any remaining pending tail (partial final chunk) before reset,
+    // otherwise the last < BINK_AUDIO_BUFFER_SAMPLES samples are lost.
+    if (g_pendingAudio && g_pendingAudioWrite > g_pendingAudioRead) {
+        int tail = g_pendingAudioWrite - g_pendingAudioRead;
+        if (tail > 0)
+            bink_audio_output_write(g_pendingAudio + g_pendingAudioRead * g_waveChannels, tail);
+        g_pendingAudioRead = g_pendingAudioWrite;
+    }
     waveOutReset(g_waveOut);
     for (int i = 0; i < BINK_AUDIO_BUFFERS; i++) {
         waveOutUnprepareHeader(g_waveOut, &g_waveHdr[i], sizeof(WAVEHDR));
@@ -90,6 +132,61 @@ static void bink_audio_output_close(void) {
     }
     waveOutClose(g_waveOut);
     g_waveOut = NULL;
+    if (g_pendingAudio) { bink_free(g_pendingAudio); g_pendingAudio = NULL; }
+    g_pendingAudioCap = 0;
+    g_pendingAudioWrite = 0;
+    g_pendingAudioRead = 0;
+}
+
+// Write decoded audio samples to pending buffer (called from BinkDoFrame)
+static void bink_audio_pending_write(const s16* samples, int numSamples) {
+    if (numSamples <= 0) return;
+    if (!g_pendingAudio) {
+        g_pendingAudioCap = PENDING_AUDIO_MAX_SAMPLES;
+        g_pendingAudio = (s16*)bink_malloc(g_pendingAudioCap * g_waveChannels * sizeof(s16));
+        g_pendingAudioWrite = 0;
+        g_pendingAudioRead = 0;
+    }
+    // Grow if this frame's burst exceeds capacity (frame0 can emit many
+    // blocks at once; dropping here would truncate playback).
+    int needed = g_pendingAudioWrite + numSamples;
+    if (needed > g_pendingAudioCap) {
+        int newCap = g_pendingAudioCap;
+        while (newCap < needed) newCap *= 2;
+        s16* nb = (s16*)bink_malloc(newCap * g_waveChannels * sizeof(s16));
+        if (nb) {
+            memcpy(nb, g_pendingAudio, g_pendingAudioWrite * g_waveChannels * sizeof(s16));
+            bink_free(g_pendingAudio);
+            g_pendingAudio = nb;
+            g_pendingAudioCap = newCap;
+        } else {
+            // OOM: drop excess (should not happen)
+            numSamples = g_pendingAudioCap - g_pendingAudioWrite;
+        }
+    }
+    if (numSamples > 0) {
+        memcpy(g_pendingAudio + g_pendingAudioWrite * g_waveChannels, samples,
+               numSamples * g_waveChannels * sizeof(s16));
+        g_pendingAudioWrite += numSamples;
+    }
+}
+
+// Flush pending audio to waveOut (called from BinkCopyToBuffer)
+static void bink_audio_pending_flush(void) {
+    if (!g_pendingAudio || g_pendingAudioWrite <= 0) return;
+    int avail = g_pendingAudioWrite - g_pendingAudioRead;
+    while (avail >= BINK_AUDIO_BUFFER_SAMPLES) {
+        bink_audio_output_write(g_pendingAudio + g_pendingAudioRead * g_waveChannels, BINK_AUDIO_BUFFER_SAMPLES);
+        g_pendingAudioRead += BINK_AUDIO_BUFFER_SAMPLES;
+        avail -= BINK_AUDIO_BUFFER_SAMPLES;
+    }
+    // Shift remaining samples to start of buffer
+    if (g_pendingAudioRead > 0 && avail > 0) {
+        memmove(g_pendingAudio, g_pendingAudio + g_pendingAudioRead * g_waveChannels,
+                avail * g_waveChannels * sizeof(s16));
+    }
+    g_pendingAudioWrite = avail;
+    g_pendingAudioRead = 0;
 }
 
 // ============================================================================
@@ -120,6 +217,10 @@ typedef struct {
     void** buffers;
     u32 numTracks;
     u32 bufSize;
+    u32* trackBytes;   // valid PCM bytes per track (last DoFrame decode)
+    u32* trackCaps;    // per-track buffer capacity (bytes)
+    u32* trackOut;     // cumulative samples output per track (for duration cap)
+    u32* trackTotal;   // per-track duration cap in samples (0 = no cap)
 } AudioState;
 static AudioState g_audioState[MAX_BINK_HANDLES];
 static int g_audioStateCount = 0;
@@ -137,6 +238,10 @@ static int audio_state_add(void* bink) {
     g_audioState[g_audioStateCount].buffers = NULL;
     g_audioState[g_audioStateCount].numTracks = 0;
     g_audioState[g_audioStateCount].bufSize = 0;
+    g_audioState[g_audioStateCount].trackBytes = NULL;
+    g_audioState[g_audioStateCount].trackCaps = NULL;
+    g_audioState[g_audioStateCount].trackOut = NULL;
+    g_audioState[g_audioStateCount].trackTotal = NULL;
     return g_audioStateCount++;
 }
 
@@ -158,6 +263,10 @@ static void audio_state_remove(void* bink) {
         }
         bink_free(g_audioState[idx].buffers);
     }
+    if (g_audioState[idx].trackBytes) bink_free(g_audioState[idx].trackBytes);
+    if (g_audioState[idx].trackCaps) bink_free(g_audioState[idx].trackCaps);
+    if (g_audioState[idx].trackOut) bink_free(g_audioState[idx].trackOut);
+    if (g_audioState[idx].trackTotal) bink_free(g_audioState[idx].trackTotal);
     g_audioState[idx] = g_audioState[g_audioStateCount - 1];
     g_audioStateCount--;
 }
@@ -169,8 +278,6 @@ static int g_lastOrd = 0;
 static void* g_soundOpenFunc = NULL;
 static void* g_soundParam = NULL;
 static s32 g_soundTrack = 0;
-static s32 g_videoOnOff = 1;
-static s32 g_soundOnOff = 1;
 static s32 g_pauseState = 0;
 #define LOG_ORD(n) do { g_lastFunc = #n; g_lastOrd = n; \
      } while(0)
@@ -193,6 +300,17 @@ void bink_free(void* ptr) {
 
 void bink_log_init(void) {
     if (g_binkLog) return;
+    /* Logging is OFF by default. Orig DLL has no log file; our ~124 fprintf
+     * sites (many per-block/per-row) produced ~752K lines and dominated
+     * decode time (decompT 4-14x orig). Enable with BINK_LOG=1 env var.
+     * When off, g_binkLog stays NULL — BINK_LOG/BINK_FFLUSH macros
+     * compile to a single NULL check, zero formatting cost. */
+    char envBuf[8];
+    DWORD n = GetEnvironmentVariableA("BINK_LOG", envBuf, sizeof(envBuf));
+    if (n == 0 || envBuf[0] == '0') {
+        g_binkLog = NULL;
+        return;
+    }
     char path[MAX_PATH];
     if (GetModuleFileNameA(NULL, path, MAX_PATH)) {
         char* lastSlash = strrchr(path, '\\');
@@ -213,17 +331,38 @@ void bink_log_init(void) {
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
     (void)reserved;
     switch (reason) {
-    case DLL_PROCESS_ATTACH:
+    case DLL_PROCESS_ATTACH: {
+        char modPath[128];
+        char sysDir[128];
+        size_t x;
+        int badInstall = 0;
+        GetModuleFileNameA(hModule, modPath, 128);
+        for (x = strlen(modPath); x != 0; x--) {
+            if (modPath[x] == ':') { break; }
+            if (modPath[x] == '\\') { modPath[x] = '\0'; break; }
+        }
+        GetWindowsDirectoryA(sysDir, 128);
+        if (_stricmp(modPath, sysDir) != 0) {
+            GetSystemDirectoryA(sysDir, 128);
+            if (_stricmp(modPath, sysDir) == 0) { badInstall = 1; }
+        } else {
+            badInstall = 1;
+        }
+        if (badInstall) {
+            MessageBoxA(NULL, "The BinkW32.DLL file is incorrectly installed in the Windows or Windows system directory.", "Bink Error", MB_ICONHAND | MB_OK);
+            return FALSE;
+        }
+    }
         g_hModule = hModule;
-        g_waveOut = NULL;
-        bink_log_init();
+    g_waveOut = NULL;
+    bink_log_init();
         {
             char iniPath[MAX_PATH];
             GetModuleFileNameA(hModule, iniPath, MAX_PATH);
             char* slash = strrchr(iniPath, '\\');
             if (slash) { strcpy(slash + 1, "binkw32.ini"); bink_config_load(&g_binkConfig, iniPath); }
         }
-        if (g_binkLog) { fprintf(g_binkLog, "=== DLL_PROCESS_ATTACH === deblocking=%d passes=%d thresh=%d\n", g_binkConfig.deblocking, g_binkConfig.deblock_passes, g_binkConfig.deblock_thresh); fflush(g_binkLog); }
+        if (g_binkLog) { BINK_LOG( "=== DLL_PROCESS_ATTACH === deblocking=%d passes=%d thresh=%d use_ffmpeg=%d format=%s\n", g_binkConfig.deblocking, g_binkConfig.deblock_passes, g_binkConfig.deblock_thresh, g_binkConfig.use_ffmpeg, g_binkConfig.format); BINK_FFLUSH(); }
         break;
     case DLL_PROCESS_DETACH:
         break;
@@ -274,6 +413,98 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
         return NULL;
     }
     memset(bink, 0, sizeof(BINKSTRUCT));
+    bink->LastDecoded = -1;  // nothing decoded yet (0 would mean frame 0)
+    bink->LastFrameNum = (u32)-1;
+    ((u32*)bink)[150] = 15;
+    u32 openT0 = (u32)RADTimerRead();
+
+#ifdef USE_FFMPEG
+    // Try FFmpeg — detect real format by reading magic bytes
+    if (g_binkConfig.use_ffmpeg) {
+        int use_ff = 0;
+        if (strcmp(g_binkConfig.format, "auto") == 0) {
+            use_ff = 1;
+        } else if (strcmp(g_binkConfig.format, "bink") != 0) {
+            use_ff = 1;
+        }
+        if (use_ff) {
+            unsigned char header[12] = {0};
+            int magic_ok = 0;
+            if (filename && !(flags & 0x800000)) {
+                // By name — safe to read
+                FILE* f = fopen(filename, "rb");
+                if (f) { fread(header, 1, 12, f); fclose(f); magic_ok = 1; }
+            } else if (flags & 0x800000) {
+                // BINKFILEHANDLE — save position, read, restore
+                HANDLE hFile = (HANDLE)(intptr_t)filename;
+                LARGE_INTEGER savedPos = {0};
+                SetFilePointerEx(hFile, (LARGE_INTEGER){0}, &savedPos, FILE_CURRENT);
+                DWORD bytesRead = 0;
+                if (ReadFile(hFile, header, 12, &bytesRead, NULL) && bytesRead >= 3) {
+                    magic_ok = 1;
+                }
+                // Restore position
+                SetFilePointerEx(hFile, savedPos, NULL, FILE_BEGIN);
+            }
+            if (magic_ok) {
+                int is_bink = bink_is_bik_format(header);
+                if (g_binkLog) { BINK_LOG( "BinkOpen: magic=%02x%02x%02x%02x is_bink=%d handle=%d\n",
+                    header[0], header[1], header[2], header[3], is_bink, !!(flags & 0x800000)); BINK_FFLUSH(); }
+                if (!is_bink) {
+                    int w = 0, h = 0;
+                    int handle = -1;
+                    if (flags & 0x800000) {
+                        // BINKFILEHANDLE — get temp file path
+                        char tempPath[MAX_PATH] = {0};
+                        DWORD pathLen = GetFinalPathNameByHandleA((HANDLE)(intptr_t)filename, tempPath, MAX_PATH, 0);
+                        if (pathLen > 0 && pathLen < MAX_PATH) {
+                            if (tempPath[0] == '\\' && tempPath[1] == '\\' && tempPath[2] == '?')
+                                memmove(tempPath, tempPath + 4, strlen(tempPath + 4) + 1);
+                            if (g_binkLog) { BINK_LOG( "BinkOpen: tempPath=%s\n", tempPath); BINK_FFLUSH(); }
+                            handle = bink_ffmpeg_open(tempPath, &w, &h);
+                        }
+                    } else {
+                        handle = bink_ffmpeg_open(filename, &w, &h);
+                    }
+                    if (handle > 0 && w > 0 && h > 0) {
+                        bink->Width = w;
+                        bink->Height = h;
+                        bink->NumFrames = bink_ffmpeg_get_frame_count(handle);
+                        bink->FrameNum = 0;
+                        int fps_num = 0, fps_den = 0;
+                        bink_ffmpeg_get_fps(handle, &fps_num, &fps_den);
+                        bink->FrameRate = fps_num;
+                        bink->FrameRateDiv = fps_den;
+                        bink->VideoDecoder = (void*)(intptr_t)handle;
+                        bink->useFFmpeg = 1;
+                        bink->FileHandle = (void*)1;
+                        bink->NumTracks = 0;
+                        bink->FrameOffsets = (u32*)bink_malloc(bink->NumFrames * sizeof(u32));
+                        if (bink->FrameOffsets) memset(bink->FrameOffsets, 0, bink->NumFrames * sizeof(u32));
+                        int yS = ((w + 15) & ~15);
+                        int uvS = (((w / 2) + 15) & ~15);
+                        int uvH = h / 2;
+                        bink->yStride = yS;
+                        bink->uvStride = uvS;
+                        bink->YPlane = (u8*)bink_malloc(yS * h + 4096);
+                        bink->UPlane = (u8*)bink_malloc(uvS * uvH + 4096);
+                        bink->VPlane = (u8*)bink_malloc(uvS * uvH + 4096);
+                        if (bink->YPlane) memset(bink->YPlane, 128, yS * h);
+                        if (bink->UPlane) memset(bink->UPlane, 128, uvS * uvH);
+                        if (bink->VPlane) memset(bink->VPlane, 128, uvS * uvH);
+                        if (g_binkLog) { BINK_LOG( "BinkOpen: FFmpeg mode %s %dx%d frames=%d fps=%d/%d\n",
+                            (flags & 0x800000) ? "(handle)" : filename, w, h, bink->NumFrames, fps_num, fps_den); BINK_FFLUSH(); }
+                        ((u32*)bink)[147] = bink->FrameRate;
+                        ((u32*)bink)[148] = bink->FrameRateDiv;
+                        ((u32*)bink)[146] = (u32)RADTimerRead() - openT0;
+                        return bink;
+                    }
+                    if (handle > 0) bink_ffmpeg_close(handle);
+                }
+            }
+        }
+    }
+#endif
     // Don't set offset 492 to -1 — let audio system work naturally
     if (!bink_container_open(bink, filename, flags)) {
         bink_free(bink);
@@ -294,8 +525,8 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
             memset(g_audioState[si].buffers, 0, bink->NumTracks * sizeof(u8*));
 
             if (g_binkLog) {
-                fprintf(g_binkLog, "BinkOpen: %u audio tracks found\n", bink->NumTracks);
-                fflush(g_binkLog);
+                BINK_LOG( "BinkOpen: %u audio tracks found\n", bink->NumTracks);
+                BINK_FFLUSH();
             }
 
             for (u32 i = 0; i < bink->NumTracks; i++) {
@@ -308,21 +539,62 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
                 int channels = (trackFlags & 0x2000) ? 2 : 1;
 
                 if (g_binkLog) {
-                    fprintf(g_binkLog, "  track %u: packed=0x%08x flags=0x%x sr=%u ch=%d dct=%d\n",
+                    BINK_LOG( "  track %u: packed=0x%08x flags=0x%x sr=%u ch=%d dct=%d\n",
                         i, packed, trackFlags, sampleRate, channels, useDct);
-                    fflush(g_binkLog);
+                    BINK_FFLUSH();
                 }
                 BINKAUDIO* audio = (BINKAUDIO*)bink_malloc(sizeof(BINKAUDIO));
                 if (audio) {
                     bink_audio_init(audio, sampleRate, channels, useDct);
                     int blockSize = bink_audio_get_block_size(audio);
-                    u32 bufSize = blockSize * channels * sizeof(s16);
+                    // Track buffer sized by header max_decoded_size (orig [3]=maxSize);
+                    // one video frame may decode to many blocks (frame0 of bik_1.0m:
+                    // 18 blocks = 34560 bytes). Fallback: at least one block.
+                    u32 bufSize = (bink->TrackMaxSizes && bink->TrackMaxSizes[i]) ?
+                        bink->TrackMaxSizes[i] : (u32)(blockSize * channels * sizeof(s16));
+                    if (bufSize < (u32)(blockSize * channels * sizeof(s16)))
+                        bufSize = blockSize * channels * sizeof(s16);
+                    if (bufSize > (1u << 22)) bufSize = 1u << 22;  // sanity cap 4MB
                     s16* buf = (s16*)bink_malloc(bufSize);
                     memset(buf, 0, bufSize);
                     g_audioState[si].decoders[i] = audio;
                     g_audioState[si].buffers[i] = buf;
-                    g_audioState[si].bufSize = bufSize;
+                    if (bufSize > g_audioState[si].bufSize)
+                        g_audioState[si].bufSize = bufSize;
                 }
+            }
+            g_audioState[si].trackBytes = (u32*)bink_malloc(bink->NumTracks * sizeof(u32));
+            memset(g_audioState[si].trackBytes, 0, bink->NumTracks * sizeof(u32));
+            g_audioState[si].trackCaps = (u32*)bink_malloc(bink->NumTracks * sizeof(u32));
+            memset(g_audioState[si].trackCaps, 0, bink->NumTracks * sizeof(u32));
+            g_audioState[si].trackOut = (u32*)bink_malloc(bink->NumTracks * sizeof(u32));
+            memset(g_audioState[si].trackOut, 0, bink->NumTracks * sizeof(u32));
+            g_audioState[si].trackTotal = (u32*)bink_malloc(bink->NumTracks * sizeof(u32));
+            memset(g_audioState[si].trackTotal, 0, bink->NumTracks * sizeof(u32));
+            // Track duration in samples = NumFrames * FrameRateDiv * sampleRate / FrameRate.
+            // Orig truncates the final block to this cap (bik_1.0m frame19:
+            // 900 samples instead of 960, total exactly 44100 = 30*22050/15).
+            for (u32 i = 0; i < bink->NumTracks; i++) {
+                if (bink->FrameRate > 0 && g_audioState[si].decoders[i]) {
+                    u32 sr = ((BINKAUDIO*)g_audioState[si].decoders[i])->sampleRate;
+                    // RDFT stereo: sampleRate was multiplied by channels in init;
+                    // recover real output rate. For DCT it is the true rate.
+                    int ch = ((BINKAUDIO*)g_audioState[si].decoders[i])->channels;
+                    int dct = ((BINKAUDIO*)g_audioState[si].decoders[i])->useDct;
+                    if (!dct && ch > 1) sr /= (u32)ch;
+                    unsigned long long total = ((unsigned long long)bink->NumFrames * bink->FrameRateDiv * sr) / bink->FrameRate;
+                    g_audioState[si].trackTotal[i] = (u32)total;
+                }
+            }
+            for (u32 i = 0; i < bink->NumTracks; i++) {
+                int blockSize = g_audioState[si].decoders[i] ?
+                    bink_audio_get_block_size((BINKAUDIO*)g_audioState[si].decoders[i]) : 0;
+                int ch = g_audioState[si].decoders[i] ?
+                    ((BINKAUDIO*)g_audioState[si].decoders[i])->channels : 1;
+                u32 minCap = (u32)(blockSize * ch * sizeof(s16));
+                u32 cap = (bink->TrackMaxSizes && bink->TrackMaxSizes[i]) ? bink->TrackMaxSizes[i] : minCap;
+                if (cap < minCap) cap = minCap;
+                g_audioState[si].trackCaps[i] = cap;
             }
         }
     }
@@ -331,7 +603,26 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
     BINKVIDEODECODER* dec = (BINKVIDEODECODER*)bink_malloc(sizeof(BINKVIDEODECODER));
     if (dec) {
         memset(dec, 0, sizeof(BINKVIDEODECODER));
-        if (bink_video_decoder_init(dec, bink->Width, bink->Height)) {
+        if (bink_video_decoder_init(dec, bink->Width, bink->Height, bink->FrameRate, bink->FrameRateDiv)) {
+            // Header Flags bit 0x100000 = alpha plane present (orig
+            // BINK+32 & 0x100000 -> alpha buffer alloc at :14496; FFmpeg
+            // BINK_FLAG_ALPHA). Alpha plane is full-resolution like Y.
+            dec->hasAlpha = !!(bink->BinkType & 0x100000);
+            if (dec->hasAlpha) {
+                int ySize = dec->yStride * ((dec->height + 7) & ~7) + 4096;
+                dec->aPlane = (u8*)bink_malloc(ySize);
+                dec->refA = (u8*)bink_malloc(ySize);
+                if (dec->aPlane && dec->refA) {
+                    memset(dec->aPlane, 128, ySize);
+                    memset(dec->refA, 128, ySize);
+                } else {
+                    bink_free(dec->aPlane);
+                    bink_free(dec->refA);
+                    dec->aPlane = NULL;
+                    dec->refA = NULL;
+                    dec->hasAlpha = 0;
+                }
+            }
             bink->VideoDecoder = dec;
             bink->yStride = dec->yStride;
             bink->uvStride = dec->uvStride;
@@ -340,6 +631,11 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
         }
     }
 
+    ((s32*)bink)[564/4] = 1;
+    ((s32*)bink)[560/4] = (bink->NumTracks > 0) ? 1 : 0;
+    g_videoOnOff = 1;
+    g_soundOnOff = 1;
+    ((u32*)bink)[146] = (u32)RADTimerRead() - openT0;
     return bink;
 }
 
@@ -349,8 +645,8 @@ HBINK __stdcall BinkOpenWithOptions(const char* filename, u32 flags, void* unuse
 }
 
 void __stdcall BinkClose(HBINK bink) { LOG_ORD(16);
-    if (g_binkLog) { fprintf(g_binkLog, "BinkClose(%p) NumTracks=%u AudioDecoders=%p\n",
-        bink, bink ? bink->NumTracks : 0, bink ? (void*)bink->AudioDecoders : NULL); fflush(g_binkLog); }
+    if (g_binkLog) { BINK_LOG( "BinkClose(%p) NumTracks=%u AudioDecoders=%p useFFmpeg=%d\n",
+        bink, bink ? bink->NumTracks : 0, bink ? (void*)bink->AudioDecoders : NULL, bink ? bink->useFFmpeg : 0); BINK_FFLUSH(); }
     if (!bink) { return; }
 
     BinkPause(bink, 1);
@@ -359,6 +655,13 @@ void __stdcall BinkClose(HBINK bink) { LOG_ORD(16);
         bink->BackgroundThread = 0;
         while (!bink->BackgroundThread) Sleep(1);
     }
+
+#ifdef USE_FFMPEG
+    if (bink->useFFmpeg && bink->VideoDecoder) {
+        bink_ffmpeg_close((int)(intptr_t)bink->VideoDecoder);
+        bink->VideoDecoder = NULL;
+    }
+#endif
 
     // Free audio from global state
     audio_state_remove(bink);
@@ -424,14 +727,58 @@ static void deblock_plane(uint8_t* plane, int stride, int width, int height) {
     }
 }
 
+static s32 bink_do_frame_impl(HBINK bink);
+
+static void bink_do_frame_stats(HBINK bink, u32 t0) {
+    u32* u = (u32*)bink;
+    bink->LastFrameNum = (u32)bink->LastDecoded + 1;
+    u[128] += 1;
+    if (u[128] == 1) u[129] = t0 ? t0 : 1;
+    (void)t0;
+}
+
 s32 __stdcall BinkDoFrame(HBINK bink) { LOG_ORD(20);
+    return bink_do_frame_impl(bink);
+}
+
+// Decode frame at bink->FrameNum (native path). Also used by BinkGoto
+// catch-up. Sets bink->LastDecoded on success.
+static s32 bink_do_frame_impl(HBINK bink) {
     if (!bink) return 0;
+    if (bink->LastDecoded == (s32)bink->FrameNum) return 0;
+    u32 t0 = (u32)RADTimerRead();
 
     BINKVIDEODECODER* dec = (BINKVIDEODECODER*)bink->VideoDecoder;
     if (g_binkLog) {
-        fprintf(g_binkLog, "DF:%p F=%d N=%u\n", dec, bink->FrameNum, bink->NumFrames);
-        fflush(g_binkLog);
+        BINK_LOG( "DF:%p F=%d N=%u useFFmpeg=%d\n", dec, bink->FrameNum, bink->NumFrames, bink->useFFmpeg);
+        BINK_FFLUSH();
     }
+#ifdef USE_FFMPEG
+    if (bink->useFFmpeg) {
+        // FFmpeg mode — decode frame via FFmpeg (runs even if dec is NULL)
+        if (!bink->YPlane && bink->Width > 0 && bink->Height > 0) {
+            int yS = ((bink->Width + 15) & ~15);
+            int uvS = (((bink->Width / 2) + 15) & ~15);
+            int uvH = bink->Height / 2;
+            bink->yStride = yS;
+            bink->uvStride = uvS;
+            bink->YPlane = (u8*)bink_malloc(yS * bink->Height + 4096);
+            bink->UPlane = (u8*)bink_malloc(uvS * uvH + 4096);
+            bink->VPlane = (u8*)bink_malloc(uvS * uvH + 4096);
+            if (bink->YPlane) memset(bink->YPlane, 128, yS * bink->Height);
+            if (bink->UPlane) memset(bink->UPlane, 128, uvS * uvH);
+            if (bink->VPlane) memset(bink->VPlane, 128, uvS * uvH);
+        }
+        int ffHandle = (int)(intptr_t)bink->VideoDecoder;
+        bink_ffmpeg_decode(ffHandle, bink->YPlane, bink->UPlane, bink->VPlane,
+                           bink->yStride, bink->uvStride, bink->Width, bink->Height);
+        bink->LastDecoded = (s32)bink->FrameNum;
+        bink->FrameNum++;
+        ((u32*)bink)[143] += (u32)RADTimerRead() - t0;
+        bink_do_frame_stats(bink, t0);
+        return 0;
+    }
+#endif
     if (dec) {
         if (bink->FileHandle && bink->FrameOffsets && bink->FrameNum < (s32)bink->NumFrames) {
             u32 frameOffset = bink->FrameOffsets[bink->FrameNum] & 0xFFFFFFFE;
@@ -472,57 +819,94 @@ s32 __stdcall BinkDoFrame(HBINK bink) { LOG_ORD(20);
                         int si = audio_state_find(bink);
                         u32 numAudioTracks = (si >= 0) ? g_audioState[si].numTracks : 0;
                         if (numAudioTracks > 0 && g_binkLog) {
-                            fprintf(g_binkLog, "  AUDIO: si=%d tracks=%u g_waveOut=%p frame=%u\n",
+                            BINK_LOG( "  AUDIO: si=%d tracks=%u g_waveOut=%p frame=%u\n",
                                 si, numAudioTracks, (void*)(uintptr_t)g_waveOut, bink->FrameNum);
-                            fflush(g_binkLog);
+                            BINK_FFLUSH();
                         }
                         for (u32 t = 0; t < numAudioTracks; t++) {
+                            if (g_audioState[si].trackBytes)
+                                g_audioState[si].trackBytes[t] = 0;  // reset each frame
                             if (videoSize < 4) break;
                             u32 audioSize = *(u32*)videoData;
                             videoData += 4;
                             videoSize -= 4;
                             if (audioSize > videoSize) break;
                             if (g_binkLog && bink->FrameNum < 5) {
-                                fprintf(g_binkLog, "  frame=%u audioSize=%u videoSize=%u\n", bink->FrameNum, audioSize, videoSize);
-                                fflush(g_binkLog);
+                                BINK_LOG( "  frame=%u audioSize=%u videoSize=%u\n", bink->FrameNum, audioSize, videoSize);
+                                BINK_FFLUSH();
                             }
                             // Decode audio track from global state
                             if (g_audioState[si].decoders && g_audioState[si].decoders[t]) {
                                 BINKAUDIO* audio = (BINKAUDIO*)g_audioState[si].decoders[t];
                                 if (g_binkLog && audioSize > 0 && bink->FrameNum < 20) {
-                                    fprintf(g_binkLog, "  audio[%d]: frame=%u size=%u first16=", t, bink->FrameNum, audioSize);
+                                    BINK_LOG( "  audio[%d]: frame=%u size=%u first16=", t, bink->FrameNum, audioSize);
                                     for (int j = 0; j < 16 && j < (int)audioSize; j++)
-                                        fprintf(g_binkLog, "%02x", videoData[j]);
-                                    fprintf(g_binkLog, " sr=%d ch=%d dct=%d\n",
+                                        BINK_LOG( "%02x", videoData[j]);
+                                    BINK_LOG( " sr=%d ch=%d dct=%d\n",
                                         audio->sampleRate, audio->channels, audio->useDct);
-                                    fflush(g_binkLog);
+                                    BINK_FFLUSH();
                                 }
                                 if (audioSize >= 8) {
-                                    bink_audio_decode(audio, videoData + 4, audioSize - 4);
+                                    int decoded = bink_audio_decode(audio, videoData + 4, audioSize - 4);
+                                    // Store decoded PCM for BinkGetTrackData —
+                                    // orig lazily decodes there (GetTrackData
+                                    // :16810, sub_100289B0 per block) but our
+                                    // decode is eager in DoFrame; the bytes
+                                    // must be available to both consumers.
+                                    // decoded = samples per channel (all blocks
+                                    // in the packet; orig frame0 emits 18).
+                                    int samplesPerChannel = decoded;
+                                    int channels = audio->channels;
+                                    s16* trackPcm = g_audioState[si].buffers ?
+                                        (s16*)g_audioState[si].buffers[t] : NULL;
+                                    u32 cap = g_audioState[si].trackCaps ?
+                                        g_audioState[si].trackCaps[t] : g_audioState[si].bufSize;
+                                    if (trackPcm) {
+                                        // Clamp to per-track buffer capacity
+                                        int maxSamples = (int)(cap / (channels * sizeof(s16)));
+                                        if (samplesPerChannel > maxSamples)
+                                            samplesPerChannel = maxSamples;
+                                        // Duration cap: orig truncates the final
+                                        // block so total PCM == track duration
+                                        // (bik_1.0m frame19: 900 not 960 samples).
+                                        if (g_audioState[si].trackTotal &&
+                                            g_audioState[si].trackTotal[t] > 0 &&
+                                            g_audioState[si].trackOut) {
+                                            u32 already = g_audioState[si].trackOut[t];
+                                            u32 total = g_audioState[si].trackTotal[t];
+                                            if (already >= total) {
+                                                samplesPerChannel = 0;
+                                            } else if (already + (u32)samplesPerChannel > total) {
+                                                samplesPerChannel = (int)(total - already);
+                                            }
+                                        }
+                                        for (int s = 0; s < samplesPerChannel; s++) {
+                                            for (int ch = 0; ch < channels; ch++) {
+                                                float* plane = bink_audio_get_output(audio, ch);
+                                                float sample = plane[s] * 32768.0f;
+                                                // round-to-nearest-even (lrintf uses
+                                                // the default FP rounding mode; orig
+                                                // matches this, not C truncation)
+                                                long r = lrintf(sample);
+                                                if (r > 32767) r = 32767;
+                                                if (r < -32768) r = -32768;
+                                                trackPcm[s * channels + ch] = (s16)r;
+                                            }
+                                        }
+                                        if (g_audioState[si].trackBytes)
+                                            g_audioState[si].trackBytes[t] = (u32)(samplesPerChannel * channels * sizeof(s16));
+                                        if (g_audioState[si].trackOut)
+                                            g_audioState[si].trackOut[t] += (u32)samplesPerChannel;
+                                    }
                                     // Initialize waveOut on first audio decode
                                     if (!g_waveOut) {
                                         int outputRate = audio->useDct ? audio->sampleRate : (audio->sampleRate / audio->channels);
                                         bink_audio_output_init(outputRate, audio->channels);
                                     }
-                                    // Output decoded audio to waveOut
-                                    if (g_waveOut) {
-                                        int samplesPerChannel = bink_audio_get_block_size(audio);
-                                        int channels = audio->channels;
-                                        int totalSamples = samplesPerChannel * channels;
-                                        s16* pcmBuf = (s16*)bink_malloc(totalSamples * sizeof(s16));
-                                        if (pcmBuf) {
-                                            for (int s = 0; s < samplesPerChannel; s++) {
-                                                for (int ch = 0; ch < channels; ch++) {
-                                                    float* plane = bink_audio_get_output(audio, ch);
-                                                    float sample = plane[s] * 32768.0f;
-                                                    if (sample > 32767.0f) sample = 32767.0f;
-                                                    if (sample < -32768.0f) sample = -32768.0f;
-                                                    pcmBuf[s * channels + ch] = (s16)sample;
-                                                }
-                                            }
-                                            bink_audio_output_write(pcmBuf, samplesPerChannel);
-                                            bink_free(pcmBuf);
-                                        }
+                                    // Output decoded audio to pending buffer
+                                    // (suppressed during BinkGoto catch-up)
+                                    if (g_waveOut && !g_gotoAudioSuppress && trackPcm) {
+                                        bink_audio_pending_write(trackPcm, samplesPerChannel);
                                     }
                                 }
                             }
@@ -534,7 +918,14 @@ s32 __stdcall BinkDoFrame(HBINK bink) { LOG_ORD(20);
                         bs.buffer = videoData;
                         bs.bufferRemaining = videoSize;
                         int isKeyframe = bink->FrameOffsets ? (bink->FrameOffsets[bink->FrameNum] & 1) : 1;
+                        /* Split timing: u[144] (+576) = audio, u[143] (+572)
+                         * = video — matches orig BinkDoFrame :15816-15819. */
+                        u32* u = (u32*)bink;
+                        u32 tAudio = (u32)RADTimerRead();
+                        u[144] += tAudio - t0;
                         bink_video_decoder_decode_frame(dec, &bs, isKeyframe);
+                        u32 tVideo = (u32)RADTimerRead();
+                        u[143] += tVideo - tAudio;
 
                         int W = bink->Width;
                         int H = bink->Height;
@@ -555,6 +946,7 @@ s32 __stdcall BinkDoFrame(HBINK bink) { LOG_ORD(20);
                             deblock_plane(bink->VPlane, uvS, uvW, uvH);
                         }
 
+                        bink->LastDecoded = (s32)bink->FrameNum;
                         bink_free(frameBuf);
                     }
                 }
@@ -563,8 +955,11 @@ s32 __stdcall BinkDoFrame(HBINK bink) { LOG_ORD(20);
         }
     } else {
         bink_video_decode_frame(bink);
+        bink->LastDecoded = (s32)bink->FrameNum;
+        ((u32*)bink)[143] += (u32)RADTimerRead() - t0;
     }
 
+    if (bink->LastDecoded == (s32)bink->FrameNum) bink_do_frame_stats(bink, t0);
     return 0;
 }
 
@@ -575,6 +970,7 @@ s32 __stdcall BinkDoFramePlane(HBINK bink, s32 plane) {
 
 void __stdcall BinkNextFrame(HBINK bink) { LOG_ORD(33);
     if (!bink) return;
+    bink->LastFrameNum = bink->FrameNum + 1;
     bink->FrameNum++;
     if (bink->FrameNum >= (s32)bink->NumFrames) {
         bink->FrameNum = 0;
@@ -586,20 +982,113 @@ s32 __stdcall BinkWait(HBINK bink) { LOG_ORD(53);
     return bink_video_should_skip(bink);
 }
 
-void __stdcall BinkGoto(HBINK bink, s32 frame, s32 flags) { LOG_ORD(30);
-    if (!bink) return;
-    (void)flags;
-    bink_video_goto(bink, frame);
+s32 __stdcall BinkGoto(HBINK bink, s32 frame, s32 flags) { LOG_ORD(30);
+    if (!bink) return 0;
+    // Original BinkGoto is 1-based: goto(N) positions so the next BinkDoFrame
+    // decodes frame N-1. Verified against the original DLL (probes 2026-09-28):
+    //   goto(1)->frame0, goto(2)->frame1; absolute (not relative), idempotent;
+    //   frame > NumFrames clamps to NumFrames; frame < 1 infinite-loops the
+    //   original (not replicated — we clamp to frame 0);
+    //   returns 0 after catch-up, NumFrames when FrameNum already equals the
+    //   target (repeat early-out, checked BEFORE the LastFrameNum write),
+    //   garbage after BINKGOTOQUICK (we return 0);
+    //   LastFrameNum (+16) = old FrameNum (+12) on entry otherwise;
+    //   BINKGOTOQUICK positions only — no keyframe re-sync, LastDecoded (+640)
+    //   stays stale (verified: +16 moved 10->1, +640 untouched).
+    s32 target = frame - 1;
+    if (target < 0) target = 0;
+    if (bink->NumFrames > 0 && target >= (s32)bink->NumFrames)
+        target = (s32)bink->NumFrames - 1;
+    if (flags & 1) {  // BINKGOTOQUICK: position only
+        bink->LastFrameNum = bink->FrameNum + 1;
+        bink->FrameNum = (u32)target;
+#ifdef USE_FFMPEG
+        if (bink->useFFmpeg && bink->LastDecoded != target) {
+            int ffHandle = (int)(intptr_t)bink->VideoDecoder;
+            if (ffHandle > 0)
+                bink_ffmpeg_seek(ffHandle, target);
+        }
+#endif
+        return 0;
+    }
+    if ((s32)bink->FrameNum == target) return (s32)bink->NumFrames;
+    bink->LastFrameNum = bink->FrameNum + 1;
+#ifdef USE_FFMPEG
+    if (bink->useFFmpeg) {
+        int ffHandle = (int)(intptr_t)bink->VideoDecoder;
+        if (ffHandle > 0)
+            bink_ffmpeg_seek(ffHandle, target);
+        if (target > 0) bink->LastDecoded = target - 1;
+        bink->FrameNum = (u32)target;
+        return 0;
+    }
+#endif
+    // Ensure decoder references hold frame target-1 so the next BinkDoFrame
+    // decodes target exactly once (rewind to keyframe when going backwards,
+    // when nothing was decoded yet, or when target is already decoded).
+    s32 ld = bink->LastDecoded;
+    if (ld != target - 1) {
+        s32 first;
+        if (ld >= 0 && ld < target - 1) {
+            first = ld + 1;  // continue forward from last decoded frame
+        } else {
+            first = target;  // rewind to nearest keyframe at or before target
+            if (bink->FrameOffsets) {
+                while (first > 0 && !(bink->FrameOffsets[first] & 1)) first--;
+            }
+        }
+        g_gotoAudioSuppress = 1;
+        for (s32 k = first; k <= target - 1; k++) {
+            bink->FrameNum = (u32)k;
+            bink_do_frame_impl(bink);
+        }
+        g_gotoAudioSuppress = 0;
+    }
+    bink->FrameNum = (u32)target;
+    return 0;
 }
 
-s32 __stdcall BinkGetKeyFrame(HBINK bink, s32 frame, s32 flags) { if (!bink) return 0;
-    (void)flags;
-    for (int i = frame; i >= 0; i--) {
-        if (bink->FrameOffsets && (bink->FrameOffsets[i] & 1)) {
-            return i;
-        }
+s32 __stdcall BinkGetKeyFrame(HBINK bink, s32 frame, s32 flags) {
+    if (!bink || !bink->FrameOffsets || bink->NumFrames == 0) return 0;
+    // Original: 1-based in, 1-based out (keyframe index+1). Measured against the
+    // original DLL (getkey_probe, ra2mdre00.bik — only keyframe = frame 0):
+    //   PREV(0) = keyframe <= frame-1, none -> -1
+    //   NEXT(1) = keyframe >= frame-1, none -> 0
+    //   CLOSEST(2) = nearest by |kf - (frame-1)|
+    //   NOTEQUAL(bit7) excludes the input frame when it IS a keyframe;
+    //   not-found on that path returns 0 (e.g. gkf(1,128) = 0, gkf(1,129) = 0)
+    //   gkf(0,0)=-1 gkf(0,1)=1 gkf(1,0)=1 gkf(2..,0)=1 gkf(2..,1)=0
+    //   gkf(*,CLOSEST)=1 gkf(3580,*): frame > NumFrames clamps the scan range.
+    s32 nf = (s32)bink->NumFrames;
+    s32 f0 = frame - 1;
+    s32 mode = flags & 3;
+    int exclude = (flags & 128) != 0 && f0 >= 0 && f0 < nf &&
+                  (bink->FrameOffsets[f0] & 1);
+    if (mode == 1) {  // NEXT: at-or-after f0
+        s32 start = exclude ? f0 + 1 : f0;
+        if (start < 0) start = 0;
+        for (s32 k = start; k < nf; k++)
+            if (bink->FrameOffsets[k] & 1) return k + 1;
+        return 0;
     }
-    return 0;
+    if (mode == 2) {  // CLOSEST
+        s32 best = -1, bestd = 0;
+        for (s32 k = 0; k < nf; k++) {
+            if (exclude && k == f0) continue;
+            if (!(bink->FrameOffsets[k] & 1)) continue;
+            s32 d = k - f0;
+            if (d < 0) d = -d;
+            if (best < 0 || d < bestd) { best = k; bestd = d; }
+        }
+        if (best >= 0) return best + 1;
+        return exclude ? 0 : -1;
+    }
+    // PREV (and undefined mode 3): at-or-before f0
+    s32 start = exclude ? f0 - 1 : f0;
+    if (start >= nf) start = nf - 1;
+    for (s32 k = start; k >= 0; k--)
+        if (bink->FrameOffsets[k] & 1) return k + 1;
+    return exclude ? 0 : -1;
 }
 
 // ============================================================================
@@ -610,8 +1099,14 @@ s32 __stdcall BinkCopyToBuffer(HBINK bink, void* buffer, s32 pitch,
     s32 height, s32 x, s32 y, s32 flags) {
     LOG_ORD(18);
     if (!bink || !buffer) return 0;
+    u32 bt0 = (u32)RADTimerRead();
     bink_blit_to_buffer(bink, buffer, pitch, height, x, y, flags);
-    return 1;
+    /* u[145] (+580, TotalBlitTime) — orig accumulates lazily via
+     * sub_1000A110 pending-timestamp model; direct accumulation is
+     * equivalent for the summary field. */
+    ((u32*)bink)[145] += (u32)RADTimerRead() - bt0;
+    bink_audio_pending_flush();  // Output audio AFTER video frame displayed
+    return 0;
 }
 
 s32 __stdcall BinkCopyToBufferRect(HBINK bink, void* buffer, s32 pitch,
@@ -619,14 +1114,20 @@ s32 __stdcall BinkCopyToBufferRect(HBINK bink, void* buffer, s32 pitch,
     s32 srcWidth, s32 srcHeight, s32 flags) {
     if (!bink || !buffer) return 0;
     (void)srcX; (void)srcY; (void)srcWidth; (void)srcHeight;
+    u32 bt0 = (u32)RADTimerRead();
     bink_blit_to_buffer(bink, buffer, pitch, height, x, y, flags);
-    return 1;
+    ((u32*)bink)[145] += (u32)RADTimerRead() - bt0;
+    bink_audio_pending_flush();
+    return 0;
 }
 
 s32 __stdcall BinkGetRects(HBINK bink, s32 flags) {
     if (!bink) return 0;
     (void)flags;
-    return 0;
+    // Measured vs original: 0 before the first decode, 1 after it (flags 0/1/
+    // 0x800 all return the same), still 1 after a BinkGoto — matches the
+    // original's (+640 != 0) rule where +640 = LastDecoded + 1.
+    return bink->LastDecoded >= 0 ? 1 : 0;
 }
 
 // ============================================================================
@@ -636,41 +1137,79 @@ s32 __stdcall BinkGetRects(HBINK bink, s32 flags) {
 void __stdcall BinkGetSummary(HBINK bink, BINKSUMMARY* summary) { if (!bink || !summary) return;
     memset(summary, 0, 0x7C);
     s32* b = (s32*)bink;
+    u32* u = (u32*)bink;
     s32* s = (s32*)summary;
-    s[0] = b[0];          // Width
-    s[1] = b[1];          // Height
-    s[3] = b[147];        // FrameRate
-    s[4] = b[148];        // FrameRateDiv
-    s[5] = b[5];          // FileFrameRate
-    s[6] = b[6];          // FileFrameRateDiv
-    s[7] = b[146];        // TotalFrames
-    s[8] = b[2];          // FrameCount
-    s[9] = b[128];        // FramesPlayed
-    s[11] = b[218];       // AudioLanguages
-    s[12] = b[219];       // SubtitleLanguages
-    s[13] = b[145];       // ReadErrorCount
-    s[14] = b[80];        // OpenFlags
-    s[15] = b[143];       // MaxFrameSize
-    s[16] = b[144];       // AverageFrameSize
-    s[17] = b[81];        // FrameRates
-    s[18] = b[82];        // FrameRatesDiv
-    s[19] = (b[77] > 0 && b[79] >= 0)
+    s[0] = b[0];                                  // Width
+    s[1] = b[1];                                  // Height
+    s[2] = (s32)((u32)RADTimerRead() - u[129]);   // TotalTime
+    s[3] = (s32)u[147];                           // FileFrameRate
+    s[4] = (s32)u[148];                           // FileFrameRateDiv
+    s[5] = b[5];                                  // FrameRate
+    s[6] = b[6];                                  // FrameRateDiv
+    s[7] = b[146];                                // TotalOpenTime
+    s[8] = b[2];                                  // TotalFrames
+    s[9] = b[128];                                // TotalPlayedFrames
+    s[11] = b[218];                               // SkippedBlits
+    s[12] = b[219];                               // SoundSkips
+    s[13] = b[145];                               // TotalBlitTime
+    s[14] = b[80];                                // TotalReadTime
+    s[15] = b[143];                               // TotalVideoDecompTime
+    s[16] = b[144];                               // TotalAudioDecompTime
+    s[17] = b[81];                                // TotalIdleReadTime
+    s[18] = b[82];                                // TotalBackReadTime
+    s[19] = b[77] > 0
         ? (s32)(1000ULL * (u32)b[77] / ((u32)b[79] + 1))
-        : b[0];           // ActualRate (computed)
-    s[20] = b[136];       // IFrameCount
-    s[21] = b[138];       // PFrameCount
-    s[22] = b[137];       // BFrameCount
-    s[23] = b[139];       // DroppedFrames
-    s[27] = b[83];        // VideoBitrate
-    s[28] = b[84];        // AudioBitrate
-    s[29] = b[61];        // SlowestFrame
-    s[30] = b[62] + 1;    // SlowestFrameNum
+        : 0;                                      // TotalReadSpeed
+    s[20] = b[136];                               // SlowestFrameTime
+    s[21] = b[138];                               // Slowest2FrameTime
+    s[22] = b[137];                               // SlowestFrameNum
+    s[23] = b[139];                               // Slowest2FrameNum
+    if (u[10] > 0 && u[2] > 0 && u[148] > 0 && bink->FrameOffsets) {
+        u32 v4 = u[10] - (bink->FrameOffsets[0] & 0xFFFFFFFE);
+        s[24] = (s32)((unsigned long long)u[147] * v4
+            / (unsigned int)(u[2] * u[148]));     // AverageDataRate
+        s[25] = (s32)(v4 / u[2]);                 // AverageFrameSize
+    }
+    s[26] = b[142];                               // HighestMemAmount
+    s[27] = b[83];                                // TotalIOMemory
+    s[28] = b[84];                                // HighestIOUsed
+    s[29] = b[61];                                // Highest1SecRate
+    s[30] = b[62] + 1;                            // Highest1SecFrame
 }
 
 void __stdcall BinkGetRealtime(HBINK bink, BINKSUMMARY* summary, s32 gran) {
     if (!bink || !summary) return;
-    BinkGetSummary(bink, summary);
-    (void)gran;
+    u32* u = (u32*)bink;
+    u32* s = (u32*)summary;
+    u32 v4 = (u32)gran;
+    if (v4 == 0 || v4 >= u[150]) v4 = u[150] - 1;
+    u32 v5 = u[3] + 1;
+    if (v4 > v5) {
+        v4 = v5 - 1;
+        if (v5 == 1) v4 = 1;
+    }
+    s[0] = u[4];
+    s[1] = u[5];
+    s[2] = u[5];
+    s[3] = v4;
+    s[4] = 0;
+    s[5] = 0;
+    s[6] = 0;
+    s[7] = 0;
+    s[8] = 0;
+    s[9] = 0;
+    s[10] = 0;
+    s[11] = u[85];
+    s[12] = u[86];
+    s[13] = 0;
+    if (bink->FrameOffsets && v4 > 0 && u[148] > 0) {
+        u32 i = u[3] + 1;
+        if (i >= v4 && i < u[2]) {
+            u32 d = bink->FrameOffsets[i] - bink->FrameOffsets[i - v4];
+            s[13] = (u32)((unsigned long long)u[147] * d
+                / ((unsigned long long)v4 * u[148]));
+        }
+    }
 }
 
 void __stdcall BinkGetPalette(HBINK bink) { (void)bink; }
@@ -695,8 +1234,8 @@ static u8 g_logoData[64] = {0};
 s32 __stdcall BinkLogoAddress(void) { return (s32)(uintptr_t)g_logoData; }
 void __stdcall BinkFreeGlobals(void) {
     if (g_binkLog) {
-        fprintf(g_binkLog, "BinkFreeGlobals called!\n");
-        fflush(g_binkLog);
+        BINK_LOG( "BinkFreeGlobals called!\n");
+        BINK_FFLUSH();
         fclose(g_binkLog);
         g_binkLog = NULL;
     }
@@ -717,22 +1256,75 @@ void __stdcall BinkOpenDirectSound(void* param) { LOG_ORD(35); (void)param; g_so
 void __stdcall BinkOpenWaveOut(void* param) { LOG_ORD(38); (void)param; }
 void __stdcall BinkOpenMiles(void* param) { LOG_ORD(36); (void)param; }
 
-s32 __stdcall BinkOpenTrack(HBINK bink, s32 track) { LOG_ORD(37);
-    if (!bink || track < 0 || (u32)track >= bink->NumTracks) return 0;
-    bink->AudioTrackOpened = track;
-    return 1;
+// Orig BinkOpenTrack (:16756) returns a 28-byte TRACK object
+// ([4]=parent bink, [5]=decoder, [6]=trackIndex); BinkGetTrackData
+// (:16810) and BinkCloseTrack take THAT object, not HBINK. We keep a
+// slot registry so CloseTrack/GetTrackData can validate the pointer
+// (tests pass arbitrary non-track pointers and expect no crash).
+#define MAX_TRACK_OBJS 32
+static struct { void* obj; void* bink; s32 track; } g_trackObjs[MAX_TRACK_OBJS];
+
+void* __stdcall BinkOpenTrack(HBINK bink, s32 track) { LOG_ORD(37);
+    if (!bink || track < 0 || (u32)track >= bink->NumTracks) return NULL;
+    // Orig BinkOpenTrack (:16756): TrackTypes[i] = (flags<<16)|rate from
+    // columnar header; requires bit 31 set = flags bit 15 (0x8000 present).
+    // Reject tracks without it (matches orig returning NULL + empty error).
+    if (!bink->TrackSizes || (bink->TrackSizes[track] & 0x8000) == 0) return NULL;
+    for (int i = 0; i < MAX_TRACK_OBJS; i++) {
+        if (!g_trackObjs[i].obj) {
+            void* obj = bink_malloc(8);
+            if (!obj) return NULL;
+            *(void**)obj = bink;
+            *((s32*)obj + 1) = track;
+            g_trackObjs[i].obj = obj;
+            g_trackObjs[i].bink = bink;
+            g_trackObjs[i].track = track;
+            return obj;
+        }
+    }
+    return NULL;
 }
 
-void __stdcall BinkCloseTrack(HBINK bink) { LOG_ORD(17);
-    if (!bink) return;
-    bink->AudioTrackOpened = -1;
+static int track_obj_lookup(void* obj, void** binkOut, s32* trackOut) {
+    for (int i = 0; i < MAX_TRACK_OBJS; i++) {
+        if (g_trackObjs[i].obj == obj) {
+            if (binkOut) *binkOut = g_trackObjs[i].bink;
+            if (trackOut) *trackOut = g_trackObjs[i].track;
+            return i;
+        }
+    }
+    return -1;
 }
 
-s32 __stdcall BinkGetTrackData(HBINK bink, s32 track) { LOG_ORD(26);
-    if (!bink || track < 0 || (u32)track >= bink->NumTracks) return 0;
-    if (!bink->AudioDecoders || !bink->AudioBuffers) return 0;
-    if (!bink->AudioDecoders[track]) return 0;
-    return (s32)(uintptr_t)bink->AudioBuffers[track];
+void __stdcall BinkCloseTrack(void* track) { LOG_ORD(17);
+    int i = track_obj_lookup(track, NULL, NULL);
+    if (i >= 0) {
+        bink_free(g_trackObjs[i].obj);
+        g_trackObjs[i].obj = NULL;
+    }
+}
+
+s32 __stdcall BinkGetTrackData(void* track, void* dest) { LOG_ORD(26);
+    // Orig (:16810): walks the parent's audio ring and decodes the current
+    // frame's audio into dest, returns bytes written. Our decode is eager
+    // in DoFrame — this copies the last decoded block of the track.
+    void* bink = NULL;
+    s32 t = 0;
+    if (!track || !dest) return 0;
+    if (track_obj_lookup(track, &bink, &t) < 0) return 0;
+    int si = audio_state_find(bink);
+    if (si < 0 || !g_audioState[si].buffers || !g_audioState[si].decoders) return 0;
+    if ((u32)t >= g_audioState[si].numTracks) return 0;
+    if (!g_audioState[si].decoders[t] || !g_audioState[si].buffers[t]) return 0;
+    // Return only the bytes decoded for the current frame (variable per
+    // frame: 34560 on frame0, 1920/3840 alternating, 0 on tail frames —
+    // matches orig per-frame GetTrackData sizes exactly).
+    u32 bytes = (g_audioState[si].trackBytes && (u32)t < g_audioState[si].numTracks) ?
+        g_audioState[si].trackBytes[t] : g_audioState[si].bufSize;
+    if (bytes > g_audioState[si].bufSize) bytes = g_audioState[si].bufSize;
+    if (bytes == 0) return 0;
+    memcpy(dest, g_audioState[si].buffers[t], bytes);
+    return (s32)bytes;
 }
 
 s32 __stdcall BinkGetTrackType(HBINK bink, s32 track) {
@@ -773,15 +1365,37 @@ s32 __stdcall BinkSetSoundTrack4(HBINK bink) {
     if (!bink) return 0;
     return 1;
 }
-void __stdcall BinkSetSoundOnOff(HBINK bink, s32 on) { LOG_ORD(48);
-    if (!bink) return;
-    g_soundOnOff = on;
-    ((s32*)bink)[564/4] = on;
+s32 __stdcall BinkSetSoundOnOff(HBINK bink, s32 on) { LOG_ORD(48);
+    if (!bink) return 0;
+    s32* raw = (s32*)bink;
+    if (raw[492/4] == -1) return 0;
+    s32 ret;
+    if (on == 1) {
+        if (!raw[560/4]) {
+            raw[560/4] = 1;
+            raw[528/4] = 0;
+            g_soundOnOff = 1;
+        }
+        ret = raw[560/4];
+    } else if (on) {
+        ret = raw[560/4];
+    } else {
+        if (raw[560/4]) {
+            raw[560/4] = 0;
+            g_soundOnOff = 0;
+            if (g_waveOut) waveOutReset(g_waveOut);
+        }
+        ret = raw[560/4];
+    }
+    if (g_binkLog) { BINK_LOG( "  SetSoundOnOff(%d) -> state=%d\n", on, ret); BINK_FFLUSH(); }
+    return ret;
 }
-void __stdcall BinkSetVideoOnOff(HBINK bink, s32 on) { LOG_ORD(51);
-    if (!bink) return;
-    g_videoOnOff = on;
-    ((s32*)bink)[564/4] = on;
+s32 __stdcall BinkSetVideoOnOff(HBINK bink, s32 on) { LOG_ORD(51);
+    if (bink) {
+        g_videoOnOff = on;
+        ((s32*)bink)[564/4] = on;
+    }
+    return on;
 }
 void __stdcall BinkPause(HBINK bink, s32 pause) { LOG_ORD(39);
     if (!bink) return;
@@ -796,7 +1410,7 @@ void __stdcall BinkPause(HBINK bink, s32 pause) { LOG_ORD(39);
 }
 void __stdcall BinkSetWillLoop(HBINK bink, s32 loop) {
     if (!bink) return;
-    ((s32*)bink)[560/4] = loop;
+    (void)loop;
 }
 void __stdcall BinkService(HBINK bink) { LOG_ORD(41);
     if (!bink) return;

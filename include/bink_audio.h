@@ -45,15 +45,32 @@ typedef struct {
     // Band boundaries
     unsigned int bands[26];
 
-    // Quantization table (96 entries, exp-based)
-    float quantTable[96];
+    // Quantization table (RDFT: 256 entries, (float)pow(10, i*0.0664) —
+    // orig builds it per-band without root; DCT: 96 entries expf()*root)
+    float quantTable[256];
 
     // Previous block data (for overlap-add) — heap-allocated
     float* previous;
+    // RDFT path: orig crossfades in s16 domain (sub_100289B0) — previous
+    // block tail stored as clamped int16 (a1+9348 in orig context).
+    int16_t* prevS16;
 
     // Work buffers — heap-allocated
     float* coeffs;
     float* output;
+
+    // Accumulated output of all blocks decoded in the last decode call
+    // (one packet may contain many blocks; see bink_audio_decode)
+    float* acc[BINK_AUDIO_MAX_CHANNELS];  // per-channel sample planes
+    int accCap;                           // per-channel capacity (samples)
+    int accLen;                           // per-channel samples (last call)
+
+    // Ooura RDFT state (bink_rdft.c). Tables built lazily (ip[0]==0).
+    // Sized for the max RDFT transform: frameLen <= 4096
+    // (w needs n/2+1 = 2049 floats, ip needs 2+sqrt(n/2) ~ 34 ints).
+    int rdftIp[48];
+    float rdftW[2056];
+    float rdftA[BINK_AUDIO_MAX_FRAME_LEN + 2];
 
     // State
     int first;

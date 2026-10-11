@@ -8,6 +8,7 @@ typedef struct {
     int deblock_thresh;
     int use_ffmpeg;
     char ffmpeg_codec[64];
+    char format[32];
 } BinkConfig;
 
 void bink_config_load(BinkConfig* cfg, const char* path);

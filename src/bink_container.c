@@ -13,6 +13,7 @@
 // ============================================================================
 
 #include "binkw32.h"
+#include "bink_log.h"
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,9 +21,6 @@
 
 extern void* bink_malloc(unsigned int size);
 extern void bink_free(void* ptr);
-
-extern FILE* g_binkLog;
-extern void bink_log_init(void);
 
 // ============================================================================
 // File I/O helpers
@@ -156,7 +154,17 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
     bink->NumTracks = hdr.NumTracks;
     bink->FileSize = hdr.Size + 8;
     bink->FrameNum = 0;
-    bink->LastFrameNum = 0;
+    bink->LastFrameNum = (u32)-1;
+    // File header Flags: 0x100000 = alpha (BINKALPHA), 0x20000 = grayscale
+    // (BINKGRAYSCALE — orig ExpandBink Hex-Rays :9119 skips U/V when set;
+    // confirmed by official RAD SDK bink.h:475 "BINKGRAYSCALE 0x00020000L"),
+    // 0x8000 = old frame format (BINKOLDFRAMEFORMAT, BIKf/g/h — no Y
+    // size-prefix jump), scaling bits 28-31.
+    // Orig stores hdr.Flags on the handle (+32); we repurpose the unused
+    // BinkType field (0x24) so the orig-RE'd offsets stay untouched.
+    bink->BinkType = hdr.Flags;
+    ((u32*)bink)[147] = hdr.FrameRate;
+    ((u32*)bink)[148] = hdr.FrameRateDiv;
 
     // Calculate header size
     headerSize = 4 + sizeof(BINKHDR) + bink->NumTracks * 12;
@@ -167,6 +175,7 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
         bink->TrackSizes = (u32*)bink_malloc(bink->NumTracks * sizeof(u32));
         bink->TrackTypes = (u32*)bink_malloc(bink->NumTracks * sizeof(u32));
         bink->TrackIDs = (u32*)bink_malloc(bink->NumTracks * sizeof(u32));
+        bink->TrackMaxSizes = (u32*)bink_malloc(bink->NumTracks * sizeof(u32));
 
         for (u32 i = 0; i < bink->NumTracks; i++) {
             if (!read_bytes(hFile, trackInfo, 12)) {
@@ -183,6 +192,7 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
             u16 flags = *(u16*)(trackInfo + 6);
             bink->TrackSizes[i] = (u32)sampleRate << 16 | flags;
             bink->TrackIDs[i] = *(u32*)(trackInfo + 8);
+            bink->TrackMaxSizes[i] = *(u32*)trackInfo;
         }
     }
 
@@ -235,6 +245,7 @@ void bink_container_close(BINKSTRUCT* bink) {
     if (bink->TrackSizes) bink_free(bink->TrackSizes);
     if (bink->TrackTypes) bink_free(bink->TrackTypes);
     if (bink->TrackIDs) bink_free(bink->TrackIDs);
+    if (bink->TrackMaxSizes) bink_free(bink->TrackMaxSizes);
     if (bink->TempBuffer) bink_free(bink->TempBuffer);
     if (bink->ReadBuffer) bink_free(bink->ReadBuffer);
     if (bink->FrameData) bink_free(bink->FrameData);

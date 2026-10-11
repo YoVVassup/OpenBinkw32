@@ -204,6 +204,16 @@ int bink_bs_read_bit(BINKBITSTREAM* bs) {
 
 uint32_t bink_bs_read_bits(BINKBITSTREAM* bs, int count) {
     uint32_t result = 0;
+    if (count <= 0) return 0;
+    // Fast path: read directly from accumulator when enough bits available
+    if (bs->bitCount >= count && !bs->error) {
+        result = bs->bits & ((1u << count) - 1);
+        bs->bits >>= count;
+        bs->bitCount -= count;
+        bs->totalBitsRead += count;
+        return result;
+    }
+    // Slow path: read bit by bit (handles refill)
     for (int i = 0; i < count; i++) {
         result |= (uint32_t)bink_bs_read_bit(bs) << i;
     }

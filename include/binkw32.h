@@ -110,21 +110,28 @@ typedef struct {
 #define BINKNOFRAMEBUFFERS  0x00400000
 
 // ============================================================================
-// Surface types (flags & 7 for BinkCopyToBuffer)
+// Surface types (flags & 0xF for BinkCopyToBuffer)
+// Official names from RAD bink.h v1.9x (via dimhotepus deps/bink/bink.h);
+// values verified against original BinkCopyToBuffer switch (Hex-Rays.txt:15212
+// masked, :15426 unmasked) - enum matches official header 1:1.
 // ============================================================================
 
-#define BINKSURFACE8P       0
-#define BINKSURFACE24       1
-#define BINKSURFACE24R      2
-#define BINKSURFACE32       3
-#define BINKSURFACE32A      4
-#define BINKSURFACE4444     5
-#define BINKSURFACE565      10
-#define BINKSURFACE555      11
-#define BINKSURFACE5551     12
-#define BINKSURFACEYV12     15
-#define BINKSURFACEUYVY     16
-#define BINKSURFACEYUY2     17
+#define BINKSURFACEP8       0   // switch default: no blit in CopyToBuffer
+#define BINKSURFACE24       1   // YUV_blit_24bpp
+#define BINKSURFACE24R      2   // YUV_blit_24rbpp (reversed)
+#define BINKSURFACE32       3   // 32bpp BGRx (YUV_blit_32bpp)
+#define BINKSURFACE32R      4   // 32bpp RGBx (YUV_blit_32rbpp)
+#define BINKSURFACE32A      5   // 32bpp BGRA (YUV_blit_32abpp when alpha)
+#define BINKSURFACE32RA     6   // 32bpp RGBA (YUV_blit_32rabpp when alpha)
+#define BINKSURFACE4444     7   // YUV_blit_16a4bpp when alpha
+#define BINKSURFACE5551     8   // YUV_blit_16a1bpp (1555) when alpha
+#define BINKSURFACE555      9   // plain 16bpp (YUV_blit_16bpp)
+#define BINKSURFACE565      10  // plain 16bpp (YUV_blit_16bpp)
+#define BINKSURFACE655      11  // plain 16bpp (YUV_blit_16bpp, shares case with 9/10/12)
+#define BINKSURFACE664      12  // plain 16bpp (YUV_blit_16bpp, shares case with 9/10/11)
+#define BINKSURFACEYUY2     13  // YUV_blit_YUY2
+#define BINKSURFACEUYVY     14  // YUV_blit_UYVY
+#define BINKSURFACEYV12     15  // YUV_blit_YV12
 #define BINKSURFACEMASK     0x000F
 
 // ============================================================================
@@ -132,8 +139,9 @@ typedef struct {
 // ============================================================================
 
 #define BINKALPHA           0x00100000
-#define BINKGRAYSCALE       0x00020000
-#define BINKNOSKIP          0x00000080
+#define BINKGRAYSCALE       0x00020000  // file is grayscale; orig ExpandBink skips U/V planes
+#define BINKNOSKIP          0x00080000
+#define BINKOLDFRAMEFORMAT  0x00008000  // BIKf/g/h: no per-plane size prefixes
 
 // Scaling flags (bits 28-31)
 #define BINKVIDEODOUBLING   0x10000000
@@ -176,7 +184,9 @@ typedef struct BINK {
     // Offset 0x20: Open flags
     u32 OpenFlags;
 
-    // Offset 0x24: Bink type / codec revision
+    // Offset 0x24: File header Flags (scaling/alpha/grayscale bits;
+    // 0x100000 = alpha). Orig keeps hdr.Flags at handle+32 — kept here so
+    // the RE'd offsets in the struct layout stay stable.
     u32 BinkType;
 
     // Offset 0x28: File size info
@@ -198,6 +208,7 @@ typedef struct BINK {
     u32* TrackSizes;
     u32* TrackTypes;
     u32* TrackIDs;
+    u32* TrackMaxSizes;   // per-track max decoded PCM size (trackInfo[0-3])
 
     // Audio decoders (one per track)
     void** AudioDecoders;    // BINKAUDIO* array (opaque to avoid header dependency)
@@ -207,6 +218,7 @@ typedef struct BINK {
 
     // Video decoder state
     void* VideoDecoder;
+    int useFFmpeg;  // 1 if using FFmpeg decoder instead of built-in Bink
 
     // Internal frame buffers
     u8* YPlane;
@@ -238,9 +250,13 @@ typedef struct BINK {
     u32 FrameDataSize;
 
     // Padding to match real Bink DLL struct (928 bytes total)
-    // Named fields end at offset 168, need 928-168=760 bytes padding
+    // Named fields end at offset 172, need 928-172=756 bytes padding
     // Game accesses fields at +492/+680/+692/+868 within this range
-    u8 _padding[760];
+    u8 _padding[756];
+
+    // Last frame actually decoded (0-based), -1 = nothing decoded yet.
+    // Appended after _padding so orig-RE'd offsets (<928) stay untouched.
+    s32 LastDecoded;
 } BINKSTRUCT;
 
 // ============================================================================
@@ -259,7 +275,7 @@ s32 BINKAPI BinkDoFrame(HBINK bink);
 s32 BINKAPI BinkDoFramePlane(HBINK bink, s32 plane);
 void BINKAPI BinkNextFrame(HBINK bink);
 s32 BINKAPI BinkWait(HBINK bink);
-void BINKAPI BinkGoto(HBINK bink, s32 frame, s32 flags);
+s32 BINKAPI BinkGoto(HBINK bink, s32 frame, s32 flags);
 s32 BINKAPI BinkGetKeyFrame(HBINK bink, s32 frame, s32 flags);
 
 // --- Copy to buffer ---
@@ -275,9 +291,11 @@ s32 BINKAPI BinkSetSoundSystem(void* func, s32 param);
 void BINKAPI BinkOpenDirectSound(void* param);
 void BINKAPI BinkOpenWaveOut(void* param);
 void BINKAPI BinkOpenMiles(void* param);
-s32 BINKAPI BinkOpenTrack(HBINK bink, s32 track);
-void BINKAPI BinkCloseTrack(HBINK bink);
-s32 BINKAPI BinkGetTrackData(HBINK bink, s32 track);
+// Orig semantics: BinkOpenTrack returns an opaque track object;
+// BinkGetTrackData/BinkCloseTrack consume it (not HBINK).
+void* BINKAPI BinkOpenTrack(HBINK bink, s32 track);
+void BINKAPI BinkCloseTrack(void* track);
+s32 BINKAPI BinkGetTrackData(void* track, void* dest);
 s32 BINKAPI BinkGetTrackType(HBINK bink, s32 track);
 s32 BINKAPI BinkGetTrackMaxSize(HBINK bink, s32 track);
 s32 BINKAPI BinkGetTrackID(HBINK bink, s32 track);
@@ -288,8 +306,8 @@ void BINKAPI BinkSetPan(HBINK bink, s32 pan);
 void BINKAPI BinkSetSpeakerVolumes(HBINK bink, s32* volumes, s32 numBins, s32* volumes2, s32 numBins2);
 s32 BINKAPI BinkSetSoundTrack8(HBINK bink, s32 track);
 s32 BINKAPI BinkSetSoundTrack4(HBINK bink);
-void BINKAPI BinkSetSoundOnOff(HBINK bink, s32 on);
-void BINKAPI BinkSetVideoOnOff(HBINK bink, s32 on);
+s32 BINKAPI BinkSetSoundOnOff(HBINK bink, s32 on);
+s32 BINKAPI BinkSetVideoOnOff(HBINK bink, s32 on);
 
 // --- Control ---
 void BINKAPI BinkPause(HBINK bink, s32 pause);

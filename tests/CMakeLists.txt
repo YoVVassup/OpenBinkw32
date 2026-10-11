@@ -31,6 +31,7 @@ set(UNIT_TEST_IMPL_SOURCES
     ${CMAKE_SOURCE_DIR}/src/bink_container.c
     ${CMAKE_SOURCE_DIR}/src/bink_video.c
     ${CMAKE_SOURCE_DIR}/src/bink_audio.c
+    ${CMAKE_SOURCE_DIR}/src/bink_rdft.c
     ${CMAKE_SOURCE_DIR}/src/bink_blit.c
     ${CMAKE_SOURCE_DIR}/src/bink_bitstream.c
     ${CMAKE_SOURCE_DIR}/src/bink_huffman.c

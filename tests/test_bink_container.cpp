@@ -69,6 +69,8 @@ TEST(BinkContainer, OpenValidBik) {
     EXPECT_EQ(summary.TotalFrames, 10);
     EXPECT_EQ(summary.FrameRate, 30);
     EXPECT_EQ(summary.FrameRateDiv, 1);
+    EXPECT_EQ(summary.FileFrameRate, 30);
+    EXPECT_EQ(summary.FileFrameRateDiv, 1);
 
     BinkClose(bink);
     DeleteFileA(path);

@@ -130,6 +130,9 @@ typedef struct {
     // Bundles for current plane
     BinkBundle bundle[BINK_NB_SRC];
 
+    // Active bitstream (for lazy bundle refill inside get_value)
+    BINKBITSTREAM* active_bs;
+
     // Bundle data storage
     uint8_t* bundleData;
 
@@ -147,7 +150,7 @@ typedef struct {
 // API
 // ============================================================================
 
-int bink_video_decoder_init(BINKVIDEODECODER* dec, int width, int height);
+int bink_video_decoder_init(BINKVIDEODECODER* dec, int width, int height, int fpsNum, int fpsDen);
 int bink_video_decoder_decode_frame(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int keyframe);
 void bink_video_decoder_free(BINKVIDEODECODER* dec);
 

@@ -1,74 +1,136 @@
 // ============================================================================
-// bink_blit.c — YUV to RGB blitting
-//
-// Converts decoded YUV planes to various RGB surface formats.
-// Supports: RGB565 (16-bit), RGB888 (24-bit), RGB8888 (32-bit)
+// bink_blit.c — YUV to RGB blitting with conditional scaling
 // ============================================================================
 
 #include "binkw32.h"
 #include <string.h>
-
-// ============================================================================
-// YUV to RGB conversion (BT.601)
-// ============================================================================
 
 static inline int clamp(int v) {
     return v < 0 ? 0 : (v > 255 ? 255 : v);
 }
 
 static inline void yuv_to_rgb(int y, int u, int v, int* r, int* g, int* b) {
-    float fy = (float)y;
-    float fu = (float)(u - 128);
-    float fv = (float)(v - 128);
-    int ri = (int)(fy + 1.402f * fv);
-    int gi = (int)(fy - 0.344136f * fu - 0.714136f * fv);
-    int bi = (int)(fy + 1.772f * fu);
-    *r = clamp(ri);
-    *g = clamp(gi);
-    *b = clamp(bi);
+    /* BT.601 studio-range; verified byte-exact against the original DLL.
+       yy is clamped ONLY at the low end (yy < 0 -> 0): the original does NOT
+       clamp the super-white region (Y > 235 keeps yy = y-16 up to 239; final
+       r/g/b clamp at 0..255 absorbs it). Proven on ra2mdre00.bik where the
+       old [0,219] clamp diverged at 3698 pixels (Y=237..242), while all
+       126 sampled Y<16 pixels require the low clamp (Agent.md f10/ra2 section). */
+    int yy = y - 16;
+    if (yy < 0) yy = 0;
+    int yr = (38154 * yy) >> 15;
+    int trv = (-6694272 + 52299 * v) / 32768;
+    int tgv = (3409792 - 26639 * v) / 32768;
+    int tgu = (1643136 - 12837 * u) / 32768;
+    int tbu = (-8460928 + 66101 * u) / 32768;
+    *r = clamp(yr + trv);
+    *g = clamp(yr + tgv + tgu);
+    *b = clamp(yr + tbu);
+}
+
+/* --- Table-driven fast blit, byte-exact by construction -------------------
+   Every entry is DERIVED from the verified-exact yuv_to_rgb() above, so the
+   lookup path cannot drift from the reference. yr depends only on luma Y; the
+   four chroma terms depend only on V or U. Per-pixel work is 4 table lookups
+   + 2 adds + clamp — no multiply or divide. */
+static int g_blit_yr[256];        /* yr indexed by raw Y (NO upper clamp, as yuv_to_rgb) */
+static int g_blit_trv[256], g_blit_tgv[256], g_blit_tgu[256], g_blit_tbu[256];
+static int g_blit_ready = 0;
+
+static void blit_init_tables(void) {
+    int i;
+    if (g_blit_ready) return;
+    for (i = 0; i < 256; ++i) {
+        /* yuv_to_rgb(i,128,128) clamps the result to 255, but yr itself must
+           stay unclamped (it can exceed 255 for Y>=236) so that a negative
+           chroma term added later lands in the same place as the reference. */
+        int yy = i - 16;
+        if (yy < 0) yy = 0;
+        g_blit_yr[i] = (38154 * yy) >> 15;
+        /* chroma terms from the exact C expressions (== yuv_to_rgb's) */
+        g_blit_trv[i] = (-6694272 + 52299 * i) / 32768;
+        g_blit_tgv[i] = ( 3409792 - 26639 * i) / 32768;
+        g_blit_tgu[i] = ( 1643136 - 12837 * i) / 32768;
+        g_blit_tbu[i] = (-8460928 + 66101 * i) / 32768;
+    }
+    g_blit_ready = 1;
+}
+
+typedef void (*blit565_row_fn)(const u8*, const u8*, const u8*, u16*, int, int, int);
+static void blit_row_565_tbl(const u8* yLine, const u8* u0, const u8* v0,
+    u16* dstLine, int x0, int outW, int dstW);
+
+/* Exact table-driven RGB565 row; no per-pixel div/mul. */
+static blit565_row_fn blit_get_565_row(void) {
+    blit_init_tables();
+    return blit_row_565_tbl;
+}
+
+static void blit_row_565_tbl(const u8* yLine, const u8* u0, const u8* v0,
+    u16* dstLine, int x0, int outW, int dstW) {
+    int col;
+    for (col = 0; col < outW; ++col) {
+        int dc = x0 + col;
+        if (dc < 0 || dc >= dstW) continue;
+        int yr = g_blit_yr[yLine[col]];
+        int ci = col >> 1;
+        int r = yr + g_blit_trv[v0[ci]];
+        int g = yr + g_blit_tgv[v0[ci]] + g_blit_tgu[u0[ci]];
+        int b = yr + g_blit_tbu[u0[ci]];
+        if (r < 0) r = 0; else if (r > 255) r = 255;
+        if (g < 0) g = 0; else if (g > 255) g = 255;
+        if (b < 0) b = 0; else if (b > 255) b = 255;
+        dstLine[dc] = (u16)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+    }
 }
 
 // ============================================================================
-// Blit YUV planes to RGB565 buffer
+// RGB565
 // ============================================================================
 
 static void blit_yuv_to_rgb565(BINKSTRUCT* bink, u8* dst, int pitch,
     int height, int x, int y) {
     int srcW = bink->Width;
     int srcH = bink->Height;
-    int dstW = pitch / 2; // 2 bytes per pixel for RGB565
+    int dstW = pitch / 2;
     int yS = bink->yStride;
     int uvS = bink->uvStride;
+    int needScale = (srcW > dstW || srcH > height);
+    int outW = needScale ? dstW : srcW;
+    int outH = needScale ? height : srcH;
+    int row, col;
+    blit565_row_fn rowfn = blit_get_565_row();
 
-    for (int row = 0; row < height && row < srcH - y; row++) {
-        int sy = y + row;
-        if (sy < 0) continue;
-
-        u16* dstLine = (u16*)(dst + row * pitch);
+    for (row = 0; row < outH; row++) {
+        int sy = needScale ? (row * srcH) / outH : row;
+        int dstRow = y + row;
+        if (sy < 0 || sy >= srcH || dstRow < 0 || dstRow >= height) continue;
+        u16* dstLine = (u16*)(dst + dstRow * pitch);
         const u8* yLine = bink->YPlane + sy * yS;
         if (!yLine) continue;
-        const u8* uLine = bink->UPlane + (sy / 2) * uvS;
-        const u8* vLine = bink->VPlane + (sy / 2) * uvS;
 
-        for (int col = 0; col < dstW - x && col < srcW - x; col++) {
-            int sx = x + col;
-            if (sx < 0) continue;
-
-            int yp = yLine[sx];
-            int up = uLine[sx / 2];
-            int vp = vLine[sx / 2];
-
-            int r, g, b;
-            yuv_to_rgb(yp, up, vp, &r, &g, &b);
-
-            // RGB565: RRRRRGGGGGGBBBBB
-            dstLine[col] = (u16)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+        if (!needScale) {
+            int uvRow = sy / 2;
+            const u8* u0 = bink->UPlane + uvRow * uvS;
+            const u8* v0 = bink->VPlane + uvRow * uvS;
+            rowfn(yLine, u0, v0, dstLine, x, outW, dstW);
+        } else {
+            const u8* uLine = bink->UPlane + (sy / 2) * uvS;
+            const u8* vLine = bink->VPlane + (sy / 2) * uvS;
+            for (col = 0; col < outW; col++) {
+                int sx = (col * srcW) / outW;
+                int dstCol = x + col;
+                if (sx < 0 || sx >= srcW || dstCol < 0 || dstCol >= dstW) continue;
+                int r, g, b;
+                yuv_to_rgb(yLine[sx], uLine[sx / 2], vLine[sx / 2], &r, &g, &b);
+                dstLine[dstCol] = (u16)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+            }
         }
     }
 }
 
 // ============================================================================
-// Blit YUV planes to RGB888 buffer
+// RGB888
 // ============================================================================
 
 static void blit_yuv_to_rgb888(BINKSTRUCT* bink, u8* dst, int pitch,
@@ -78,37 +140,49 @@ static void blit_yuv_to_rgb888(BINKSTRUCT* bink, u8* dst, int pitch,
     int dstW = pitch / 3;
     int yS = bink->yStride;
     int uvS = bink->uvStride;
+    int needScale = (srcW > dstW || srcH > height);
+    int outW = needScale ? dstW : srcW;
+    int outH = needScale ? height : srcH;
+    int row, col;
 
-    for (int row = 0; row < height && row < srcH - y; row++) {
-        int sy = y + row;
-        if (sy < 0) continue;
-
-        u8* dstLine = dst + row * pitch;
+    for (row = 0; row < outH; row++) {
+        int sy = needScale ? (row * srcH) / outH : row;
+        int dstRow = y + row;
+        if (sy < 0 || sy >= srcH || dstRow < 0 || dstRow >= height) continue;
+        u8* dstLine = dst + dstRow * pitch;
         const u8* yLine = bink->YPlane + sy * yS;
-        const u8* uLine = bink->UPlane + (sy / 2) * uvS;
-        const u8* vLine = bink->VPlane + (sy / 2) * uvS;
+        if (!yLine) continue;
 
-        for (int col = 0; col < dstW - x && col < srcW - x; col++) {
-            int sx = x + col;
-            if (sx < 0) continue;
-
-            int yp = yLine[sx];
-            int up = uLine[sx / 2];
-            int vp = vLine[sx / 2];
-
-            int r, g, b;
-            yuv_to_rgb(yp, up, vp, &r, &g, &b);
-
-            int offset = col * 3;
-            dstLine[offset + 0] = (u8)b;
-            dstLine[offset + 1] = (u8)g;
-            dstLine[offset + 2] = (u8)r;
+        if (!needScale) {
+            int uvRow = sy / 2;
+            const u8* u0 = bink->UPlane + uvRow * uvS;
+            const u8* v0 = bink->VPlane + uvRow * uvS;
+            for (col = 0; col < outW; col++) {
+                int dstCol = x + col;
+                if (dstCol < 0 || dstCol >= dstW) continue;
+                int r, g, b;
+                yuv_to_rgb(yLine[col], u0[col / 2], v0[col / 2], &r, &g, &b);
+                int off = dstCol * 3;
+                dstLine[off] = (u8)b; dstLine[off + 1] = (u8)g; dstLine[off + 2] = (u8)r;
+            }
+        } else {
+            const u8* uLine = bink->UPlane + (sy / 2) * uvS;
+            const u8* vLine = bink->VPlane + (sy / 2) * uvS;
+            for (col = 0; col < outW; col++) {
+                int sx = (col * srcW) / outW;
+                int dstCol = x + col;
+                if (sx < 0 || sx >= srcW || dstCol < 0 || dstCol >= dstW) continue;
+                int r, g, b;
+                yuv_to_rgb(yLine[sx], uLine[sx / 2], vLine[sx / 2], &r, &g, &b);
+                int off = dstCol * 3;
+                dstLine[off] = (u8)b; dstLine[off + 1] = (u8)g; dstLine[off + 2] = (u8)r;
+            }
         }
     }
 }
 
 // ============================================================================
-// Blit YUV planes to RGB8888 buffer
+// RGB8888
 // ============================================================================
 
 static void blit_yuv_to_rgb8888(BINKSTRUCT* bink, u8* dst, int pitch,
@@ -118,34 +192,72 @@ static void blit_yuv_to_rgb8888(BINKSTRUCT* bink, u8* dst, int pitch,
     int dstW = pitch / 4;
     int yS = bink->yStride;
     int uvS = bink->uvStride;
+    int needScale = (srcW > dstW || srcH > height);
+    int outW = needScale ? dstW : srcW;
+    int outH = needScale ? height : srcH;
+    int row, col;
 
-    for (int row = 0; row < height && row < srcH - y; row++) {
-        int sy = y + row;
-        if (sy < 0) continue;
-
-        u32* dstLine = (u32*)(dst + row * pitch);
+    for (row = 0; row < outH; row++) {
+        int sy = needScale ? (row * srcH) / outH : row;
+        int dstRow = y + row;
+        if (sy < 0 || sy >= srcH || dstRow < 0 || dstRow >= height) continue;
+        u32* dstLine = (u32*)(dst + dstRow * pitch);
         const u8* yLine = bink->YPlane + sy * yS;
-        const u8* uLine = bink->UPlane + (sy / 2) * uvS;
-        const u8* vLine = bink->VPlane + (sy / 2) * uvS;
+        if (!yLine) continue;
 
-        for (int col = 0; col < dstW - x && col < srcW - x; col++) {
-            int sx = x + col;
-            if (sx < 0) continue;
-
-            int yp = yLine[sx];
-            int up = uLine[sx / 2];
-            int vp = vLine[sx / 2];
-
-            int r, g, b;
-            yuv_to_rgb(yp, up, vp, &r, &g, &b);
-
-            dstLine[col] = (u32)(0xFF000000 | (r << 16) | (g << 8) | b);
+        if (!needScale) {
+            int uvRow = sy / 2;
+            const u8* u0 = bink->UPlane + uvRow * uvS;
+            const u8* v0 = bink->VPlane + uvRow * uvS;
+            for (col = 0; col < outW; col++) {
+                int dstCol = x + col;
+                if (dstCol < 0 || dstCol >= dstW) continue;
+                int r, g, b;
+                yuv_to_rgb(yLine[col], u0[col / 2], v0[col / 2], &r, &g, &b);
+                dstLine[dstCol] = (u32)((r << 16) | (g << 8) | b);
+            }
+        } else {
+            const u8* uLine = bink->UPlane + (sy / 2) * uvS;
+            const u8* vLine = bink->VPlane + (sy / 2) * uvS;
+            for (col = 0; col < outW; col++) {
+                int sx = (col * srcW) / outW;
+                int dstCol = x + col;
+                if (sx < 0 || sx >= srcW || dstCol < 0 || dstCol >= dstW) continue;
+                int r, g, b;
+                yuv_to_rgb(yLine[sx], uLine[sx / 2], vLine[sx / 2], &r, &g, &b);
+                dstLine[dstCol] = (u32)((r << 16) | (g << 8) | b);
+            }
         }
     }
 }
 
 // ============================================================================
-// Main blit dispatch
+// YV12 passthrough
+// ============================================================================
+
+static void blit_yuv_to_yv12(BINKSTRUCT* bink, u8* dst, int pitch, int height) {
+    int srcW = bink->Width;
+    int srcH = bink->Height;
+    int yS = bink->yStride;
+    int uvS = bink->uvStride;
+    int uvW = srcW / 2;
+    int uvH = srcH / 2;
+    int row;
+
+    for (row = 0; row < height && row < srcH; row++)
+        memcpy(dst + row * pitch, bink->YPlane + row * yS, srcW);
+
+    int vOff = pitch * height;
+    for (row = 0; row < uvH; row++)
+        memcpy(dst + vOff + row * (pitch / 2), bink->VPlane + row * uvS, uvW);
+
+    int uOff = vOff + (pitch / 2) * uvH;
+    for (row = 0; row < uvH; row++)
+        memcpy(dst + uOff + row * (pitch / 2), bink->UPlane + row * uvS, uvW);
+}
+
+// ============================================================================
+// Main dispatch
 // ============================================================================
 
 void bink_blit_to_buffer(BINKSTRUCT* bink, void* buffer, int pitch,
@@ -153,49 +265,11 @@ void bink_blit_to_buffer(BINKSTRUCT* bink, void* buffer, int pitch,
     if (!bink || !buffer) return;
     if (!bink->YPlane || !bink->UPlane || !bink->VPlane) return;
 
-    int surfaceType = flags & BINKSURFACEMASK;
-
-    switch (surfaceType) {
-    case BINKSURFACE565:
-        blit_yuv_to_rgb565(bink, (u8*)buffer, pitch, height, x, y);
-        break;
-    case BINKSURFACE24:
-        blit_yuv_to_rgb888(bink, (u8*)buffer, pitch, height, x, y);
-        break;
-    case BINKSURFACE32:
-        blit_yuv_to_rgb8888(bink, (u8*)buffer, pitch, height, x, y);
-        break;
-    case BINKSURFACEYV12: {
-        // YV12: Y plane, then V plane, then U plane (V before U!)
-        int srcW = bink->Width;
-        int srcH = bink->Height;
-        int yS = bink->yStride;
-        int uvS = bink->uvStride;
-        int uvW = srcW / 2;
-        int uvH = srcH / 2;
-
-        u8* dst8 = (u8*)buffer;
-        // Y plane
-        for (int row = 0; row < height && row < srcH; row++) {
-            memcpy(dst8 + row * pitch, bink->YPlane + row * yS, srcW);
-        }
-        // V plane (YV12 has V before U)
-        int vOffset = pitch * height;
-        for (int row = 0; row < uvH; row++) {
-            memcpy(dst8 + vOffset + row * (pitch / 2),
-                   bink->VPlane + row * uvS, uvW);
-        }
-        // U plane
-        int uOffset = vOffset + (pitch / 2) * uvH;
-        for (int row = 0; row < uvH; row++) {
-            memcpy(dst8 + uOffset + row * (pitch / 2),
-                   bink->UPlane + row * uvS, uvW);
-        }
-        break;
-    }
-    default:
-        // Default to RGB565
-        blit_yuv_to_rgb565(bink, (u8*)buffer, pitch, height, x, y);
-        break;
+    switch (flags & BINKSURFACEMASK) {
+    case BINKSURFACE565:  blit_yuv_to_rgb565(bink, (u8*)buffer, pitch, height, x, y); break;
+    case BINKSURFACE24:   blit_yuv_to_rgb888(bink, (u8*)buffer, pitch, height, x, y); break;
+    case BINKSURFACE32:   blit_yuv_to_rgb8888(bink, (u8*)buffer, pitch, height, x, y); break;
+    case BINKSURFACEYV12: blit_yuv_to_yv12(bink, (u8*)buffer, pitch, height); break;
+    default:              blit_yuv_to_rgb565(bink, (u8*)buffer, pitch, height, x, y); break;
     }
 }

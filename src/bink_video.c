@@ -98,12 +98,12 @@ void bink_video_goto(BINKSTRUCT* bink, int frame) {
 
 int bink_video_should_skip(BINKSTRUCT* bink) {
     if (!bink) return 0;
-    // Simple frame timing
     static u32 lastTime = 0;
-    u32 now = get_tick_ms();
+    u32 now = (u32)RADTimerRead();
     u32 frameTime = 1000 * bink->FrameRateDiv / bink->FrameRate;
+    if (frameTime == 0) frameTime = 33;
     if (now - lastTime < frameTime) {
-        return 1; // skip
+        return 1;
     }
     lastTime = now;
     return 0;

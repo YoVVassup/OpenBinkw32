@@ -12,7 +12,7 @@
 
 TEST(VideoDecoder, InitSmall) {
     BINKVIDEODECODER dec;
-    int result = bink_video_decoder_init(&dec, 320, 240);
+    int result = bink_video_decoder_init(&dec, 320, 240, 30, 1);
     EXPECT_EQ(result, 1);
     EXPECT_EQ(dec.width, 320);
     EXPECT_EQ(dec.height, 240);
@@ -28,7 +28,7 @@ TEST(VideoDecoder, InitSmall) {
 
 TEST(VideoDecoder, InitLarge) {
     BINKVIDEODECODER dec;
-    int result = bink_video_decoder_init(&dec, 1920, 1080);
+    int result = bink_video_decoder_init(&dec, 1920, 1080, 30, 1);
     EXPECT_EQ(result, 1);
     EXPECT_EQ(dec.width, 1920);
     EXPECT_EQ(dec.height, 1080);
@@ -37,7 +37,7 @@ TEST(VideoDecoder, InitLarge) {
 
 TEST(VideoDecoder, InitOddDimensions) {
     BINKVIDEODECODER dec;
-    int result = bink_video_decoder_init(&dec, 1400, 1080);
+    int result = bink_video_decoder_init(&dec, 1400, 1080, 30, 1);
     EXPECT_EQ(result, 1);
     EXPECT_EQ(dec.width, 1400);
     EXPECT_EQ(dec.height, 1080);
@@ -50,7 +50,7 @@ TEST(VideoDecoder, InitOddDimensions) {
 
 TEST(VideoDecoder, DecodeFrameType0) {
     BINKVIDEODECODER dec;
-    bink_video_decoder_init(&dec, 64, 64);
+    bink_video_decoder_init(&dec, 64, 64, 30, 1);
 
     // Fill reference plane with known pattern
     memset(dec.refY, 128, dec.yStride * 64);
@@ -70,7 +70,7 @@ TEST(VideoDecoder, DecodeFrameType0) {
 
 TEST(VideoDecoder, KeyframeClearsReference) {
     BINKVIDEODECODER dec;
-    bink_video_decoder_init(&dec, 64, 64);
+    bink_video_decoder_init(&dec, 64, 64, 30, 1);
 
     // Fill refY with known pattern
     memset(dec.refY, 200, dec.yStride * 64);
@@ -99,7 +99,7 @@ TEST(VideoDecoder, KeyframeClearsReference) {
 
 TEST(VideoDecoder, DecodeFrameType3) {
     BINKVIDEODECODER dec;
-    bink_video_decoder_init(&dec, 64, 64);
+    bink_video_decoder_init(&dec, 64, 64, 30, 1);
 
     // Fill reference plane
     memset(dec.refY, 200, dec.yStride * 64);
@@ -119,7 +119,7 @@ TEST(VideoDecoder, DecodeFrameType3) {
 
 TEST(VideoDecoder, DecodeMultipleFrames) {
     BINKVIDEODECODER dec;
-    bink_video_decoder_init(&dec, 64, 64);
+    bink_video_decoder_init(&dec, 64, 64, 30, 1);
 
     // Decode several frames
     for (int i = 0; i < 5; i++) {
@@ -151,7 +151,7 @@ TEST(VideoDecoder, DecodeNull) {
 
 TEST(VideoDecoder, StrideAligned16) {
     BINKVIDEODECODER dec;
-    bink_video_decoder_init(&dec, 1400, 1080);
+    bink_video_decoder_init(&dec, 1400, 1080, 30, 1);
 
     // Y stride should be 16-byte aligned
     EXPECT_EQ(dec.yStride % 16, 0);
