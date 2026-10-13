@@ -45,19 +45,27 @@ typedef struct {
     // Band boundaries
     unsigned int bands[26];
 
-    // Quantization table (RDFT: 256 entries, (float)pow(10, i*0.0664) —
-    // orig builds it per-band without root; DCT: 96 entries expf()*root)
+    // Quantization table: 256 entries, (float)pow(10, i*0.0664), no root.
+    // (DCT instead indexes the 96-entry bink_Undecibel_table, clamped to 95,
+    //  see binkacd.cpp read_channel_data — identical values.)
     float quantTable[256];
 
-    // Previous block data (for overlap-add) — heap-allocated
+    // Previous block data (for overlap-add) — heap-allocated.
+    // Both paths crossfade in the s16 domain, so the previous tail is kept
+    // as clamped int16. Sized overlapLen * channels (DCT stereo stores the
+    // interleaved window, i.e. 2 * overlapLen samples).
     float* previous;
-    // RDFT path: orig crossfades in s16 domain (sub_100289B0) — previous
-    // block tail stored as clamped int16 (a1+9348 in orig context).
     int16_t* prevS16;
 
     // Work buffers — heap-allocated
     float* coeffs;
     float* output;
+
+    // DCT-III (radfft_idct) work state — heap-allocated, DCT only.
+    //   dctTwiddle: frameLen complex, exp(i*pi*m/(2*frameLen))
+    //   dctScratch: 2*frameLen complex (the 2N-point inverse DFT workspace)
+    float* dctTwiddle;
+    float* dctScratch;
 
     // Accumulated output of all blocks decoded in the last decode call
     // (one packet may contain many blocks; see bink_audio_decode)

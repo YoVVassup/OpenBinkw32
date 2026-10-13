@@ -52,6 +52,13 @@ target_compile_definitions(openbinkw32_tests PRIVATE
     BINK_STATIC_BUILD
 )
 target_compile_options(openbinkw32_tests PRIVATE /W3 /WX-)
+# Match the DLL: audio sources keep orig's x87 float semantics (see top-level
+# CMakeLists) so unit tests and the shipped DLL agree bit-for-bit.
+set_source_files_properties(
+    ${CMAKE_SOURCE_DIR}/src/bink_rdft.c
+    ${CMAKE_SOURCE_DIR}/src/bink_audio.c
+    PROPERTIES COMPILE_OPTIONS "/arch:IA32"
+)
 target_link_libraries(openbinkw32_tests PRIVATE GTest::gtest_main kernel32 user32 winmm)
 
 add_test(NAME openbinkw32_tests COMMAND openbinkw32_tests)

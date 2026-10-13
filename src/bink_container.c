@@ -26,9 +26,16 @@ extern void bink_free(void* ptr);
 // File I/O helpers
 // ============================================================================
 
-static int read_bytes(void* handle, void* buf, u32 size) {
+static int read_bytes(HBINK bink, void* handle, void* buf, u32 size) {
     DWORD read = 0;
-    return ReadFile(handle, buf, size, &read, NULL) && read == size;
+    u32 rt0 = (u32)RADTimerRead();
+    BOOL ok = ReadFile(handle, buf, size, &read, NULL) && read == size;
+    // account total bytes/time read -> TotalReadSpeed (s[19]): +308 / +316
+    if (bink) {
+        ((u32*)bink)[77] += read;
+        ((u32*)bink)[79] += (u32)RADTimerRead() - rt0;
+    }
+    return ok;
 }
 
 static int seek_set(void* handle, u32 offset) {
@@ -123,7 +130,7 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
 
     // Read BIK marker from current position (game already positioned the handle)
     u32 marker = 0;
-    read_bytes(hFile, &marker, 4);
+    read_bytes(bink, hFile, &marker, 4);
     
 
     if (marker != 0x664B4942 && marker != 0x674B4942 &&
@@ -135,7 +142,7 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
     }
 
     // Read 40-byte BINKHDR (after the 4-byte marker)
-    if (!read_bytes(hFile, &hdr, sizeof(BINKHDR))) {
+    if (!read_bytes(bink, hFile, &hdr, sizeof(BINKHDR))) {
         
         BinkSetError("Error reading Bink header.");
         if (!useHandle) CloseHandle(hFile);
@@ -178,7 +185,7 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
         bink->TrackMaxSizes = (u32*)bink_malloc(bink->NumTracks * sizeof(u32));
 
         for (u32 i = 0; i < bink->NumTracks; i++) {
-            if (!read_bytes(hFile, trackInfo, 12)) {
+            if (!read_bytes(bink, hFile, trackInfo, 12)) {
                 BinkSetError("Error reading audio track info.");
                 if (!useHandle) CloseHandle(hFile);
                 return 0;
@@ -211,7 +218,10 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
 
     DWORD bytesToRead = indexSize;
     DWORD bytesRead = 0;
+    u32 rt0 = (u32)RADTimerRead();
     BOOL readOk = ReadFile(hFile, bink->FrameOffsets, bytesToRead, &bytesRead, NULL);
+    ((u32*)bink)[77] += bytesRead;                 // +308 bytes
+    ((u32*)bink)[79] += (u32)RADTimerRead() - rt0;  // +316 time
     
     if (!readOk || bytesRead != bytesToRead) {
         

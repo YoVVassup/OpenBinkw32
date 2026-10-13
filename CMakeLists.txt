@@ -52,6 +52,16 @@ target_compile_definitions(openbinkw32 PRIVATE
     BINK_STATIC_BUILD
 )
 target_compile_options(openbinkw32 PRIVATE /W3 /WX-)
+# Audio must match orig's x87 float semantics (binkw32 1.0q era). MSVC's
+# default for Win32 is /arch:SSE2, which rounds every float operation to
+# single precision, while orig kept 80-bit intermediates and rounded only
+# at stores — that ~1 ULP drift is enough to flip RDFT output across the
+# .5 boundary of the float->s16 quantisation (acrc mismatch).
+set_source_files_properties(
+    src/bink_rdft.c
+    src/bink_audio.c
+    PROPERTIES COMPILE_OPTIONS "/arch:IA32"
+)
 target_link_libraries(openbinkw32 PRIVATE kernel32 user32 winmm)
 
 if(USE_FFMPEG AND FFMPEG_DIR)

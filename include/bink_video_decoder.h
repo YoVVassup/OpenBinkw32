@@ -127,6 +127,10 @@ typedef struct {
     // Alpha support
     int hasAlpha;
 
+    // Grayscale: file encodes only Y; orig ExpandBink Hex-Rays :9119 skips
+    // U/V decode when (a13 & 0x20000) (BINKGRAYSCALE).
+    int isGrayscale;
+
     // Bundles for current plane
     BinkBundle bundle[BINK_NB_SRC];
 

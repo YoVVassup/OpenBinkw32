@@ -33,6 +33,12 @@ static const uint8_t rle_length_tab[16] = {
     2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 32, 64
 };
 
+// Debug: BINK_QDBG=1 dumps the exact pre-rounding product of the RDFT
+// float->s16 quantisation, so boundary-rounding differences vs orig can
+// be localised. Off by default (one getenv, once).
+static int qdbg = -1;
+static unsigned qpkt = 0;
+
 // ============================================================================
 // Helper: read a float from bitstream (non-version-b)
 // 5-bit power + 23-bit mantissa + sign
@@ -137,44 +143,76 @@ static void inverse_rdft(BINKAUDIO* audio, float* out, const float* in, int N) {
 }
 
 // ============================================================================
-// DCT-II: Type-II Discrete Cosine Transform for Bink audio
-//
-// DCT-II[k] = sum_{n=0}^{N-1} x[n] * cos(pi*k*(2n+1)/(2N))
-//
-// Implemented via FFT:
-//   1. Reorder input: even-indexed samples in first half, odd in second (reversed)
-//   2. Apply FFT
-//   3. Multiply by twiddle factors
+// Bink "Undecibel" table (binkacd.cpp / undeci.inc) - 96 entries.
+// read_channel_data uses it for BOTH the RDFT and the DCT variant; the index
+// is clamped to 95 (j > 95 is the inaudible range).
 // ============================================================================
 
-static void dct_ii(float* out, const float* in, int n) {
-    cmplx_f* buf = (cmplx_f*)bink_malloc(n * sizeof(cmplx_f));
+static const float bink_undecibel[96] = {
+  1.000000000000000000F, 1.165198683738708500F, 1.357688069343566900F, 1.581976413726806600F,
+  1.843316912651062000F, 2.147830486297607400F, 2.502649307250976600F, 2.916083812713623000F,
+  3.397817134857177700F, 3.959132194519043000F, 4.613175868988037100F, 5.375266551971435500F,
+  6.263253688812255900F, 7.297935009002685500F, 8.503544807434082000F, 9.908319473266601600F,
+  11.54516124725341800F, 13.45240688323974600F, 15.67472743988037100F, 18.26417160034179700F,
+  21.28139114379882800F, 24.79704856872558600F, 28.89348983764648400F, 33.66665649414062500F,
+  39.22834777832031200F, 45.70882034301757800F, 53.25985717773437500F, 62.05831909179687500F,
+  72.31027221679687500F, 84.25583648681640600F, 98.17479705810546900F, 114.3931427001953100F,
+  133.2907409667968700F, 155.3102111816406200F, 180.9672546386718700F, 210.8628082275390600F,
+  245.6970825195312500F, 286.2859191894531200F, 333.5799865722656200F, 388.6869812011718700F,
+  452.8975830078125000F, 527.7156982421875000F, 614.8936157226562500F, 716.4732666015625000F,
+  834.8337402343750000F, 972.7472534179687500F, 1133.443847656250000F, 1320.687255859375000F,
+  1538.863159179687500F, 1793.081420898437500F, 2089.296142578125000F, 2434.445068359375000F,
+  2836.612304687500000F, 3305.217285156250000F, 3851.234863281250000F, 4487.454101562500000F,
+  5228.775390625000000F, 6092.562500000000000F, 7099.046386718750000F, 8271.799804687500000F,
+  9638.290039062500000F, 11230.52343750000000F, 13085.79199218750000F, 15247.54785156250000F,
+  17766.42382812500000F, 20701.41406250000000F, 24121.25976562500000F, 28106.06250000000000F,
+  32749.14843750000000F, 38159.26562500000000F, 44463.12500000000000F, 51808.37890625000000F,
+  60367.05468750000000F, 70339.61718750000000F, 81959.63281250000000F, 95499.25781250000000F,
+  111275.617187500000F, 129658.203125000000F, 151077.578125000000F, 176035.390625000000F,
+  205116.218750000000F, 239001.156250000000F, 278483.843750000000F, 324489.031250000000F,
+  378094.187500000000F, 440554.875000000000F, 513333.968750000000F, 598136.062500000000F,
+  696947.375000000000F, 812082.187500000000F, 946237.187500000000F, 1102554.3750000000F,
+  1284694.8750000000F, 1496924.8750000000F, 1744214.8750000000F, 2032357.0000000000F
+};
 
-    // Step 1: Reorder input for DCT via FFT
-    // Place even-indexed samples in first half, odd-indexed in second half (reversed)
-    for (int i = 0; i < n / 2; i++) {
-        buf[i].re = in[2 * i];
-        buf[n / 2 + i].re = in[2 * (n / 2 - 1 - i) + 1];
+// ============================================================================
+// DCT-III (radfft_idct) - the Bink DCT variant transform
+//
+//   out[k] = sum_{n=0}^{N-1} in[n] * cos(pi * n * (k + 0.5) / N)
+//
+// radfft.h: "DCT-III ... note that this is using the standard normalization
+// which means it's only *almost* an inverse of dct".  Coefficient 0 carries
+// FULL weight here, so the decoder must NOT pre-scale it (radfft's dct3_mod
+// doubles it only to undo rifft's own 0.5 factor on the DC bin).
+//
+// Evaluated as the real part of a 2N-point inverse complex DFT, because
+//   cos(pi*n*(k+0.5)/N) = Re( exp(i*pi*n/(2N)) * exp(i*2*pi*n*k/(2N)) ):
+//   a[n] = in[n] * exp(i*pi*n/(2N))  for n < N,  0 otherwise
+//   out[k] = Re( sum_n a[n] * exp(i*2*pi*n*k/(2N)) )
+//
+// The pre-twiddles live in audio->dctTwiddle (built once in bink_audio_init);
+// the 2N-point scratch buffer is audio->dctScratch. No per-call malloc.
+// ============================================================================
+
+static void idct3(BINKAUDIO* audio, float* out, const float* in, int n) {
+    cmplx_f* a = (cmplx_f*)audio->dctScratch;
+    const cmplx_f* tw = (const cmplx_f*)audio->dctTwiddle;
+    int m;
+
+    for (m = 0; m < n; m++) {
+        a[m].re = in[m] * tw[m].re;
+        a[m].im = in[m] * tw[m].im;
     }
-    // All imaginary parts are zero
+    memset(a + n, 0, (size_t)n * sizeof(cmplx_f));
 
-    // Step 2: Forward FFT
-    fft_radix2(buf, n, 0);
-
-    // Step 3: Multiply by twiddle factors to get DCT-II
-    // twiddle[k] = 2 * cos(pi * k / (2*n)) - i * 2 * sin(pi * k / (2*n))
-    // = 2 * exp(-i * pi * k / (2*n))
-    for (int k = 0; k < n; k++) {
-        float angle = 3.14159265358979323846f * k / (2.0f * n);
-        float cos_a = cosf(angle);
-        float sin_a = sinf(angle);
-        // Multiply: result = buf[k] * (cos_a - i*sin_a) * 2
-        float re = 2.0f * (buf[k].re * cos_a + buf[k].im * sin_a);
-        float im = 2.0f * (buf[k].im * cos_a - buf[k].re * sin_a);
-        out[k] = re;  // DCT-II output is real
+    // Unnormalized inverse DFT of length 2N.  fft_radix2(inverse=1) divides by
+    // 2N, a power of two, so the rescale below is exact (no extra rounding).
+    fft_radix2(a, 2 * n, 1);
+    {
+        float scale = (float)(2 * n);
+        for (m = 0; m < n; m++)
+            out[m] = a[m].re * scale;
     }
-
-    bink_free(buf);
 }
 
 // ============================================================================
@@ -211,18 +249,24 @@ int bink_audio_init(BINKAUDIO* audio, int sampleRate, int channels, int useDct) 
         audio->blockSize /= channels;
 
     // Root normalization.
-    // DCT: root folded into coeffs/quant as before.
-    // RDFT: orig (sub_10028890/sub_10028EB0) keeps quant/root unscaled and
-    // applies root = (float)(2.0/sqrt(N)) to the RDFT output in DOUBLE
-    // precision right before the int conversion — replicate that exactly.
-    float sqrtN = sqrtf((float)audio->frameLen);
+    // binkacd.cpp: transform_size_root = 2/sqrt(transform_size) for BOTH the
+    // DCT variant (radfft_idct_to_S16) and the RDFT variant (rifft +
+    // ClampToS16).  The quantization tables carry NO root factor — it is
+    // applied once, in double precision, to the transform output right before
+    // the float->s16 conversion (orig sub_10028EB0 / scalar_dct_merge_s16).
+    audio->root = (float)(2.0 / sqrt((double)audio->frameLen));
+    BINK_LOG("  AUDIO init: sr=%d ch=%d useDct=%d frameLenBits=%d frameLen=%d overlap=%d blockSize=%d root=%.9g\n",
+             sampleRate, channels, useDct, frameLenBits, audio->frameLen,
+             audio->overlapLen, audio->blockSize, (double)audio->root);
+
     if (useDct) {
-        audio->root = audio->frameLen / (sqrtN * 32768.0f);
+        // DCT indexes the 96-entry bink_Undecibel_table (clamped to 95);
+        // the DCT transform output is scaled by root in the decode loop.
+        // Built here for symmetry with the RDFT path (values unused for DCT).
         for (int i = 0; i < 96; i++) {
-            audio->quantTable[i] = expf(i * 0.15289164787221953823f) * audio->root;
+            audio->quantTable[i] = (float)pow(10.0, (double)i * 0.066399999);
         }
     } else {
-        audio->root = (float)(2.0 / sqrt((double)audio->frameLen));
         // Orig: (float)pow(10.0, (double)i * 0.066399999), computed in
         // double then stored to float (no root factor).
         for (int i = 0; i < 256; i++) {
@@ -250,22 +294,37 @@ int bink_audio_init(BINKAUDIO* audio, int sampleRate, int channels, int useDct) 
     int prevSize = BINK_AUDIO_MAX_CHANNELS * audio->overlapLen;
     int coeffsSize = audio->frameLen + 2;
     int outputSize = BINK_AUDIO_MAX_CHANNELS * audio->frameLen;
+    // The s16 overlap window is buffer_size/16 bytes = frameLen/16 samples
+    // per decoded channel (DCT stereo blends the interleaved stream, i.e.
+    // 2*frameLen/16 samples stored across the channels).
+    int prevS16Size = BINK_AUDIO_MAX_CHANNELS * audio->overlapLen;
     audio->previous = (float*)bink_malloc(prevSize * sizeof(float));
-    audio->prevS16 = (int16_t*)bink_malloc(audio->overlapLen * sizeof(int16_t));
+    audio->prevS16 = (int16_t*)bink_malloc(prevS16Size * sizeof(int16_t));
     audio->coeffs = (float*)bink_malloc(coeffsSize * sizeof(float));
     audio->output = (float*)bink_malloc(outputSize * sizeof(float));
-    if (!audio->previous || !audio->prevS16 || !audio->coeffs || !audio->output) {
+    if (useDct) {
+        audio->dctTwiddle = (float*)bink_malloc(2 * audio->frameLen * sizeof(float));
+        audio->dctScratch = (float*)bink_malloc(4 * audio->frameLen * sizeof(float));
+    }
+    if (!audio->previous || !audio->prevS16 || !audio->coeffs || !audio->output ||
+        (useDct && (!audio->dctTwiddle || !audio->dctScratch))) {
         bink_audio_free(audio);
         return 0;
     }
     memset(audio->previous, 0, prevSize * sizeof(float));
-    memset(audio->prevS16, 0, audio->overlapLen * sizeof(int16_t));
+    memset(audio->prevS16, 0, prevS16Size * sizeof(int16_t));
     memset(audio->coeffs, 0, coeffsSize * sizeof(float));
     memset(audio->output, 0, outputSize * sizeof(float));
 
-    if (!audio->previous || !audio->prevS16 || !audio->coeffs || !audio->output) {
-        bink_audio_free(audio);
-        return 0;
+    if (useDct) {
+        // Pre-twiddles for idct3: exp(i*pi*m/(2*frameLen))
+        cmplx_f* tw = (cmplx_f*)audio->dctTwiddle;
+        for (int m = 0; m < audio->frameLen; m++) {
+            double ang = 3.14159265358979323846 * (double)m / (2.0 * (double)audio->frameLen);
+            tw[m].re = (float)cos(ang);
+            tw[m].im = (float)sin(ang);
+        }
+        memset(audio->dctScratch, 0, 4 * audio->frameLen * sizeof(float));
     }
 
     return 1;
@@ -322,8 +381,12 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
 
     audio->accLen = 0;
 
+    if (qdbg < 0) qdbg = getenv("BINK_QDBG") != NULL;
+    unsigned qPkt = qpkt++;
+
     int maxBlocks = 256;
-    for (int block = 0; block < maxBlocks; block++) {
+    int block;
+    for (block = 0; block < maxBlocks; block++) {
         if (useDct) {
             bink_bs_skip(&bs, 2);  // skip 2 bits per block for DCT variant
         }
@@ -338,32 +401,27 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
                 break;
             }
 
-            // Read first 2 coefficients
+            // Read first 2 coefficients.
+            // binkacd.cpp read_channel_data: these come in unscaled (fxptof /
+            // raw float); root is applied to the transform output, not here.
             if (audio->version == 'b') {
                 uint32_t raw0 = bink_bs_read_u32(&bs);
                 uint32_t raw1 = bink_bs_read_u32(&bs);
                 coeffs[0] = *(float*)&raw0;
                 coeffs[1] = *(float*)&raw1;
-                if (useDct) {
-                    coeffs[0] *= audio->root;
-                    coeffs[1] *= audio->root;
-                }
             } else {
                 coeffs[0] = get_float(&bs);
                 coeffs[1] = get_float(&bs);
-                if (useDct) {
-                    coeffs[0] *= audio->root;
-                    coeffs[1] *= audio->root;
-                }
             }
 
             // Read quantization values for each band
             for (int i = 0; i < numBands; i++) {
                 int value = bink_bs_read_bits(&bs, 8);
+                // DCT: bink_Undecibel_table (96 entries), index clamped to 95.
                 // RDFT: orig indexes the 256-entry table directly with the
-                // raw byte (no clamp). DCT: legacy 96-entry expf table.
+                // raw byte (no clamp).
                 if (useDct)
-                    quant[i] = audio->quantTable[value < 96 ? value : 95];
+                    quant[i] = bink_undecibel[value < 96 ? value : 95];
                 else
                     quant[i] = audio->quantTable[value];
             }
@@ -424,9 +482,12 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
             }
 
             // Transform
+            float* outp = audio->output + ch * BINK_AUDIO_MAX_FRAME_LEN;
             if (useDct) {
-                coeffs[0] /= 0.5f;
-                dct_ii(audio->output + ch * BINK_AUDIO_MAX_FRAME_LEN, coeffs, frameLen);
+                // binkacd.cpp: radfft_idct_to_S16(buf, transform_size_root,
+                // f, decoded_coeffs, transform_size) — a plain DCT-III with
+                // full weight on coefficient 0 (no pre-scaling of coeffs[0]).
+                idct3(audio, outp, coeffs, frameLen);
             } else {
                 // RDFT: negate imaginary parts at odd positions, set special values
                 for (int idx = 2; idx < frameLen; idx += 2)
@@ -434,18 +495,29 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
                 coeffs[frameLen] = coeffs[1];
                 coeffs[frameLen + 1] = 0.0f;
                 coeffs[1] = 0.0f;
-                inverse_rdft(audio, audio->output + ch * BINK_AUDIO_MAX_FRAME_LEN, coeffs, frameLen);
-                // Orig sub_10028EB0: (int)((double)out * root) — one double
-                // multiply, x87 fistp RNE, clamp to int16 — then the s16 is
-                // scaled back to float (/32768) so the downstream lrintf(*32768)
-                // and the s16 crossfade operate on the exact quantized values.
-                float* outp = audio->output + ch * BINK_AUDIO_MAX_FRAME_LEN;
-                for (int x = 0; x < frameLen; x++) {
-                    long r = lrint((double)outp[x] * (double)audio->root);
-                    if (r > 32767) r = 32767;
-                    if (r < -32768) r = -32768;
-                    outp[x] = (float)r / 32768.0f;
+                inverse_rdft(audio, outp, coeffs, frameLen);
+            }
+
+            // Transform output -> root -> clamped s16 -> float.
+            // The s16 is stored back as float (/32768) so the downstream
+            // lrintf(*32768) and the s16 crossfade operate on the exact
+            // quantized values.
+            //   RDFT: orig sub_10028EB0 does (int)((double)out * root) — one
+            //         double multiply, x87 fistp RNE, then clamp.
+            //   DCT : radfft scalar_dct_merge_s16 / sse_dct_merge_s16 do
+            //         out*scale, _mm_cvtps_epi32 (RNE), packs_epi32 saturate.
+            for (int x = 0; x < frameLen; x++) {
+                double prod = (double)outp[x] * (double)audio->root;
+                long r = lrint(prod);
+                if (qdbg) {
+                    union { float f; unsigned u; } bits;
+                    bits.f = outp[x];
+                    BINK_LOG("QDBG p%u b%d x%d in=%08X prod=%.17g r=%ld\n",
+                        qPkt, block, x, bits.u, prod, r);
                 }
+                if (r > 32767) r = 32767;
+                if (r < -32768) r = -32768;
+                outp[x] = (float)r / 32768.0f;
             }
 
             if (g_binkLog && audio->first && block == 0) {
@@ -474,18 +546,23 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
         }
         if (bs.error) break;  // keep blocks decoded so far
 
-        // Overlap-add with previous block
+        // Overlap-add with previous block — BOTH paths blend in the s16
+        // domain and store the previous tail as clamped int16.
         //
-        // RDFT path (orig sub_100289B0): the crossfade runs in the s16
-        // domain AFTER float->s16 conversion, with integer truncating
-        // division; the previous tail is stored as clamped int16:
+        // RDFT path (orig sub_100289B0): orig 1.0q uses two truncating
+        // divisions of the two's-complement products (xor edx,edx; div ecx):
         //   out[i] = i * out[i] / N + prev[i] * (N - i) / N
         // Indices walk interleaved samples (stereo L/R of one frame get
         // weights i/N and (i+1)/N). The tail is saved unconditionally
         // (also after the first block, whose blend is skipped).
         //
-        // DCT path: no matching orig reference (no corpus files) — keep
-        // the float blend.
+        // DCT path — no orig reference exists (orig 1.0q cannot decode DCT at
+        // all, see trk_orig_graydct), so follow the official crsfade.inl
+        // CrossFadeSSE2/CrossFadeMMX:
+        //   out = ((out - overlap) * i >> window_shift) + overlap
+        // with i the INTERLEAVED index (channel ch of frame i -> ch + i*chans),
+        // window_shift = log2(count), count = overlapLen * chans, and the
+        // result saturated to int16 (_mm_packs_epi32).
         if (!useDct) {
             int overlap = audio->overlapLen;
             int16_t* prev = audio->prevS16;
@@ -514,20 +591,43 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
                 prev[i] = (int16_t)r;
             }
         } else {
-            for (int ch = 0; ch < channelsToDecode; ch++) {
-                if (!audio->first) {
-                    int count = audio->overlapLen * channelsToDecode;
+            int overlap = audio->overlapLen;
+            int chans = channelsToDecode;
+            int count = overlap * chans;
+            int shift = 0;
+            while ((1 << shift) < count) shift++;
+            int pow2 = ((count & (count - 1)) == 0);
+            int16_t* prev = audio->prevS16;
+
+            if (!audio->first) {
+                for (int ch = 0; ch < chans; ch++) {
+                    float* p = audio->output + ch * BINK_AUDIO_MAX_FRAME_LEN;
                     int j = ch;
-                    for (int i = 0; i < audio->overlapLen; i++, j += channelsToDecode) {
-                        float prev = audio->previous[ch * audio->overlapLen + i];
-                        float curr = audio->output[ch * BINK_AUDIO_MAX_FRAME_LEN + i];
-                        audio->output[ch * BINK_AUDIO_MAX_FRAME_LEN + i] = (prev * (count - j) + curr * j) / count;
+                    for (int i = 0; i < overlap; i++, j += chans) {
+                        long r = lrintf(p[i] * 32768.0f);
+                        if (r > 32767) r = 32767;
+                        if (r < -32768) r = -32768;
+                        int cur = (int)r;
+                        int prv = prev[ch * overlap + i];
+                        int blended;
+                        if (pow2)
+                            blended = ((cur - prv) * j >> shift) + prv;  // SSE sra = floor
+                        else
+                            blended = (int)((((long)cur - prv) * j) / count) + prv;
+                        if (blended > 32767) blended = 32767;
+                        if (blended < -32768) blended = -32768;
+                        p[i] = (float)blended / 32768.0f;
                     }
                 }
-                // Save tail for next overlap
-                memcpy(audio->previous + ch * audio->overlapLen,
-                       audio->output + ch * BINK_AUDIO_MAX_FRAME_LEN + frameLen - audio->overlapLen,
-                       audio->overlapLen * sizeof(float));
+            }
+            for (int ch = 0; ch < chans; ch++) {
+                float* p = audio->output + ch * BINK_AUDIO_MAX_FRAME_LEN;
+                for (int i = 0; i < overlap; i++) {
+                    long r = lrintf(p[frameLen - overlap + i] * 32768.0f);
+                    if (r > 32767) r = 32767;
+                    if (r < -32768) r = -32768;
+                    prev[ch * overlap + i] = (int16_t)r;
+                }
             }
         }
 
@@ -566,6 +666,9 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
         if (bink_bs_bits_left(&bs) <= 0) break;
     }
 
+    BINK_LOG("  AUDIO pkt: size=%d blocks=%d err=%d bitsRead=%d bitsLeft=%d accLen=%d\n",
+             dataSize, block, bs.error, bink_bs_bits_read(&bs),
+             bink_bs_bits_left(&bs), audio->accLen);
     return audio->accLen;
 }
 
@@ -579,6 +682,8 @@ void bink_audio_free(BINKAUDIO* audio) {
     bink_free(audio->prevS16);
     bink_free(audio->coeffs);
     bink_free(audio->output);
+    bink_free(audio->dctTwiddle);
+    bink_free(audio->dctScratch);
     for (int ch = 0; ch < BINK_AUDIO_MAX_CHANNELS; ch++) {
         bink_free(audio->acc[ch]);
         audio->acc[ch] = NULL;
@@ -587,6 +692,8 @@ void bink_audio_free(BINKAUDIO* audio) {
     audio->prevS16 = NULL;
     audio->coeffs = NULL;
     audio->output = NULL;
+    audio->dctTwiddle = NULL;
+    audio->dctScratch = NULL;
     audio->accCap = 0;
     audio->accLen = 0;
 }

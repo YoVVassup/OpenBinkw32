@@ -2149,7 +2149,10 @@ int bink_video_decoder_decode_frame(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, in
 
     // Decode 3 planes: Y(0), U(1), V(2)
     // Version 'i' uses YUV plane order
-    for (plane_idx = 0; plane_idx < 3; plane_idx++) {
+    // Grayscale (BINKGRAYSCALE): file encodes only Y; orig ExpandBink :9119
+    // skips U/V decode entirely when (flags & 0x20000).
+    int numPlanes = dec->isGrayscale ? 1 : 3;
+    for (plane_idx = 0; plane_idx < numPlanes; plane_idx++) {
         uint8_t* dst;
         uint8_t* prev;
         int stride;

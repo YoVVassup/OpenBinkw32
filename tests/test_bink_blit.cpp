@@ -148,3 +148,80 @@ TEST(BinkBlit, CopyToBufferNullBuffer) {
     BinkClose(bink);
     DeleteFileA(path);
 }
+
+// ============================================================================
+// Regression: the Y=229 entry of the 565 luma table differs between the colour
+// and the grayscale blit. Proven on identical content twice (bik_1.0m colour,
+// 42 px at Y=229, matches only with the natural 248; bik_gray_flag grayscale,
+// 34 px at Y=229, matches only with 247), and every other luma level agrees on
+// both paths. A single-entry edit of g_blit_yr_gray[229] used to make
+// bungie.bik diverge on 282 pixels of frame 142.
+//
+// With neutral chroma (U=V=128) all four chroma tables evaluate to 0, so
+// r == g == b == yr and the expected RGB565 (R:15-11, G:10-5, B:4-0) is fully
+// determined by yr:
+//   colour Y=229: yr=248 -> (31<<11)|(62<<5)|31 = 0xFFDF
+//   gray   Y=229: yr=247 -> (30<<11)|(60<<5)|30 = 0xF79E
+//   Y=216 (control): yr=232 on both paths, g6=58 already even -> 0xEF5D
+// ============================================================================
+
+static u16 BlitSolid565(u8 yVal, int grayscale, const char* name) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, name);
+    CreateMinimalBik(path, 4, 4);
+
+    HBINK bink = BinkOpen(path, 0);
+    EXPECT_NE(bink, (HBINK)NULL);
+    if (!bink) return 0;
+    BinkDoFrame(bink);
+
+    if (grayscale) bink->BinkType |= BINKGRAYSCALE;
+
+    // Neutral chroma keeps the chroma tables at 0 so the pixel isolates yr.
+    if (bink->YPlane && bink->UPlane && bink->VPlane) {
+        u32 yS = bink->yStride, uvS = bink->uvStride;
+        for (u32 row = 0; row < 4 && row < bink->Height; row++)
+            memset(bink->YPlane + row * yS, yVal, bink->Width);
+        for (u32 row = 0; row * 2 < bink->Height && row * 2 + 1 < bink->Height; row++) {
+            memset(bink->UPlane + row * uvS, 128, (bink->Width + 1) / 2);
+            memset(bink->VPlane + row * uvS, 128, (bink->Width + 1) / 2);
+        }
+    } else {
+        ADD_FAILURE() << "planes not allocated";
+        BinkClose(bink);
+        DeleteFileA(path);
+        return 0;
+    }
+
+    int pitch = 16;                       // dstW=8 > srcW=4 => no scaling path
+    u8* buffer = (u8*)calloc(1, pitch * 4);
+    EXPECT_NE(buffer, (u8*)NULL);
+
+    s32 result = BinkCopyToBuffer(bink, buffer, pitch, 4, 0, 0, BINKSURFACE565);
+    EXPECT_EQ(result, 0);
+
+    u16 px = ((u16*)buffer)[0];
+    for (int i = 1; i < 4; i++)
+        EXPECT_EQ(((u16*)buffer)[i], px) << "column " << i;
+
+    free(buffer);
+    BinkClose(bink);
+    DeleteFileA(path);
+    return px;
+}
+
+TEST(BinkBlit, Y229Uses248InColourPath) {
+    EXPECT_EQ(BlitSolid565(229, 0, "test_y229_color.bik"), 0xFFDF);
+}
+
+TEST(BinkBlit, Y229Uses247InGrayscalePath) {
+    EXPECT_EQ(BlitSolid565(229, 1, "test_y229_gray.bik"), 0xF79E);
+}
+
+TEST(BinkBlit, Y216IdenticalOnBothPaths) {
+    u16 c = BlitSolid565(216, 0, "test_y216_color.bik");
+    u16 g = BlitSolid565(216, 1, "test_y216_gray.bik");
+    EXPECT_EQ(c, 0xEF5D);
+    EXPECT_EQ(g, c);
+}

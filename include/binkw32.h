@@ -249,10 +249,27 @@ typedef struct BINK {
     u8* FrameData;
     u32 FrameDataSize;
 
-    // Padding to match real Bink DLL struct (928 bytes total)
-    // Named fields end at offset 172, need 928-172=756 bytes padding
-    // Game accesses fields at +492/+680/+692/+868 within this range
-    u8 _padding[756];
+    // Padding to match real Bink DLL struct (928 bytes total).
+    // Named fields end at offset 176, so the orig-RE'd raw offsets (u[128]
+    // playedframes=+512, u[129] firstframetime=+516, Paused=+56, etc.) stay
+    // stable inside this region.
+    u8 _padding[716];
+
+    // --- Orig playtime / pacing state (was inside _padding) ---
+    // Mirrors BinkWait / shouldskip / BinkNextFrame machinery. These are
+    // addressed via the orig byte offsets, NOT the named fields below.
+    // NOTE: binkw32_1.0q keeps startsynctime/startsyncframe/twoframestime at
+    // +528/+532/+536 and skipped_status at +868 (all inside _padding, left
+    // untouched here); it has NO skipped_in_a_row field at all, so
+    // playSkipInRow is retained only as layout filler and is never used.
+    u32 playSyncTime;     // +892  startsynctime (0 => re-init on next use)
+    u32 playSyncFrame;    // +896  startsyncframe
+    u32 playTwoFramesTime;// +900  twoframestime (2 frames worth of ms)
+    u32 playSkipStatus;   // +904  skipped_status_this_frame (0/1/2)
+    u32 playVeryDelayed;  // +908  very_delayed (>725 ms late)
+    u32 playSkipInRow;    // +912  unused (binary has no such counter)
+    u32 playPausedDiff;   // +916  paused_sync_diff
+    u32 playLastResync;   // +920  lastresynctime
 
     // Last frame actually decoded (0-based), -1 = nothing decoded yet.
     // Appended after _padding so orig-RE'd offsets (<928) stay untouched.

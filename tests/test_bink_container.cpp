@@ -145,3 +145,87 @@ TEST(BinkContainer, MultipleOpens) {
     DeleteFileA(path1);
     DeleteFileA(path2);
 }
+
+// ============================================================================
+// Helper: minimal .bik carrying exactly one audio track record
+// ============================================================================
+
+static void CreateBikWithTrack(const char* path, u32 width, u32 height,
+                               u32 numFrames, u16 trackFlags) {
+    FILE* f = fopen(path, "wb");
+    ASSERT_NE(f, (FILE*)NULL);
+
+    u8 marker[4] = {0x42, 0x49, 0x4B, 0x69};
+    fwrite(marker, 1, 4, f);
+
+    u32 fileSize = 40 + 12 + (numFrames + 1) * 4;
+    u32 largestFrame = 1024;
+    u32 frameRate = 30, frameRateDiv = 1, flags = 0, numTracks = 1;
+
+    fwrite(&fileSize, 4, 1, f);
+    fwrite(&numFrames, 4, 1, f);
+    fwrite(&largestFrame, 4, 1, f);
+    fwrite(&numFrames, 4, 1, f);
+    fwrite(&width, 4, 1, f);
+    fwrite(&height, 4, 1, f);
+    fwrite(&frameRate, 4, 1, f);
+    fwrite(&frameRateDiv, 4, 1, f);
+    fwrite(&flags, 4, 1, f);
+    fwrite(&numTracks, 4, 1, f);
+
+    // 12-byte track record: [0-3] max_decoded_size, [4-5] sample_rate,
+    // [6-7] flags, [8-11] track_id. BinkContainer packs it into TrackSizes
+    // as (sampleRate << 16 | flags), so bit 15 lands on TrackSizes & 0x8000.
+    u32 maxDecoded = 69120, trackId = 0;
+    u16 sampleRate = 22050;
+    fwrite(&maxDecoded, 4, 1, f);
+    fwrite(&sampleRate, 2, 1, f);
+    fwrite(&trackFlags, 2, 1, f);
+    fwrite(&trackId, 4, 1, f);
+
+    for (u32 i = 0; i <= numFrames; i++) {
+        u32 offset = 0;
+        fwrite(&offset, 4, 1, f);
+    }
+    fclose(f);
+}
+
+// Non-null stand-in so g_soundOpenFunc becomes set: BinkSetSoundSystem only
+// stores the pointer and BinkOpen only tests it for nullity.
+static int s_dummySoundSystem = 0;
+
+// ============================================================================
+// Regression: playingtracks (+560) must be 1 only when a track carries the
+// 0x8000 BinkOpenTrack gate bit, and playingtrack (+492) must then be that
+// track's index (-1 otherwise). Before the fix both keys were derived from
+// "NumTracks > 0", which made bungie.bik report ptracks=1 and consequently
+// run 137 spurious frame skips.
+// ============================================================================
+
+TEST(BinkContainer, PlayingTracksNeedsTrackGateBit) {
+    BinkSetSoundSystem((void*)&s_dummySoundSystem, 0);
+
+    char gated[MAX_PATH], plain[MAX_PATH];
+    GetTempPathA(MAX_PATH, gated);
+    strcpy_s(plain, gated);
+    strcat_s(gated, "test_track_gated.bik");
+    strcat_s(plain, "test_track_plain.bik");
+
+    CreateBikWithTrack(gated, 64, 64, 1, 0x8000);
+    CreateBikWithTrack(plain, 64, 64, 1, 0x2000);   // stereo, gate clear
+
+    HBINK b = BinkOpen(gated, 0);
+    ASSERT_NE(b, (HBINK)NULL);
+    EXPECT_EQ(((u32*)b)[560 / 4], 1u)   << "gated track must set playingtracks";
+    EXPECT_EQ(((s32*)b)[492 / 4], 0)    << "playingtrack must be the gated index";
+    BinkClose(b);
+
+    b = BinkOpen(plain, 0);
+    ASSERT_NE(b, (HBINK)NULL);
+    EXPECT_EQ(((u32*)b)[560 / 4], 0u)   << "gate clear => no playingtracks";
+    EXPECT_EQ(((s32*)b)[492 / 4], -1)   << "no gated track => playingtrack -1";
+    BinkClose(b);
+
+    DeleteFileA(gated);
+    DeleteFileA(plain);
+}

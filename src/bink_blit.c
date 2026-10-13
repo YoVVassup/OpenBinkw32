@@ -34,6 +34,7 @@ static inline void yuv_to_rgb(int y, int u, int v, int* r, int* g, int* b) {
    four chroma terms depend only on V or U. Per-pixel work is 4 table lookups
    + 2 adds + clamp — no multiply or divide. */
 static int g_blit_yr[256];        /* yr indexed by raw Y (NO upper clamp, as yuv_to_rgb) */
+static int g_blit_yr_gray[256];   /* grayscale blit yr; the Y=229 entry is 247, not 248 */
 static int g_blit_trv[256], g_blit_tgv[256], g_blit_tgu[256], g_blit_tbu[256];
 static int g_blit_ready = 0;
 
@@ -53,12 +54,19 @@ static void blit_init_tables(void) {
         g_blit_tgu[i] = ( 1643136 - 12837 * i) / 32768;
         g_blit_tbu[i] = (-8460928 + 66101 * i) / 32768;
     }
+    for (i = 0; i < 256; ++i) g_blit_yr_gray[i] = g_blit_yr[i];
+    /* BINKGRAYSCALE parity: orig's grayscale blit reads 247 for Y=229 while its
+       color blit reads the natural 248. Proven on the same content twice —
+       bik_1.0m (color, 42 px at Y=229) matches only with 248, bik_gray_flag
+       (grayscale, 34 px at Y=229, neutral chroma) matches only with 247; every
+       other luma level agrees on both paths, so this is a single-entry delta. */
+    g_blit_yr_gray[229] = 247;
     g_blit_ready = 1;
 }
 
-typedef void (*blit565_row_fn)(const u8*, const u8*, const u8*, u16*, int, int, int);
+typedef void (*blit565_row_fn)(const u8*, const u8*, const u8*, u16*, int, int, int, int);
 static void blit_row_565_tbl(const u8* yLine, const u8* u0, const u8* v0,
-    u16* dstLine, int x0, int outW, int dstW);
+    u16* dstLine, int x0, int outW, int dstW, int gray);
 
 /* Exact table-driven RGB565 row; no per-pixel div/mul. */
 static blit565_row_fn blit_get_565_row(void) {
@@ -67,12 +75,20 @@ static blit565_row_fn blit_get_565_row(void) {
 }
 
 static void blit_row_565_tbl(const u8* yLine, const u8* u0, const u8* v0,
-    u16* dstLine, int x0, int outW, int dstW) {
+    u16* dstLine, int x0, int outW, int dstW, int gray) {
+    /* Grayscale (BINKGRAYSCALE) 565 green: orig quantizes green to 6 bits with
+       the low bit dropped, so the value is always EVEN and saturates at 62
+       (not 63). The mask must be applied to the clamped 0..255 green BEFORE
+       the >>2, so the top of the range lands on 62. Applying &~1 after a
+       plain (g>>2) leaves 63 reachable and diverges for Y>=229 (12 Ys in the
+       grayscale corpus). R/B come from the chroma tables and already match. */
+    const int* yrTab = gray ? g_blit_yr_gray : g_blit_yr;
+    int gshift = 2;
     int col;
     for (col = 0; col < outW; ++col) {
         int dc = x0 + col;
         if (dc < 0 || dc >= dstW) continue;
-        int yr = g_blit_yr[yLine[col]];
+        int yr = yrTab[yLine[col]];
         int ci = col >> 1;
         int r = yr + g_blit_trv[v0[ci]];
         int g = yr + g_blit_tgv[v0[ci]] + g_blit_tgu[u0[ci]];
@@ -80,7 +96,15 @@ static void blit_row_565_tbl(const u8* yLine, const u8* u0, const u8* v0,
         if (r < 0) r = 0; else if (r > 255) r = 255;
         if (g < 0) g = 0; else if (g > 255) g = 255;
         if (b < 0) b = 0; else if (b > 255) b = 255;
-        dstLine[dc] = (u16)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+        /* Grayscale (BINKGRAYSCALE): orig's 6-bit green is always EVEN (the low
+           bit is dropped), so it saturates at 62 not 63. Verified on all 2304000
+           px of the grayscale corpus: orig G6 == (our G6 & ~1) on every pixel
+           (our value is orig+1). The mask must land AFTER the shift so the top
+           of the range becomes 62, not 63. */
+        {
+            int g6 = (g >> gshift) & (gray ? ~1 : ~0);
+            dstLine[dc] = (u16)(((r >> 3) << 11) | (g6 << 5) | (b >> 3));
+        }
     }
 }
 
@@ -99,6 +123,7 @@ static void blit_yuv_to_rgb565(BINKSTRUCT* bink, u8* dst, int pitch,
     int outW = needScale ? dstW : srcW;
     int outH = needScale ? height : srcH;
     int row, col;
+    int gray = !!(bink->BinkType & BINKGRAYSCALE);
     blit565_row_fn rowfn = blit_get_565_row();
 
     for (row = 0; row < outH; row++) {
@@ -113,7 +138,7 @@ static void blit_yuv_to_rgb565(BINKSTRUCT* bink, u8* dst, int pitch,
             int uvRow = sy / 2;
             const u8* u0 = bink->UPlane + uvRow * uvS;
             const u8* v0 = bink->VPlane + uvRow * uvS;
-            rowfn(yLine, u0, v0, dstLine, x, outW, dstW);
+            rowfn(yLine, u0, v0, dstLine, x, outW, dstW, gray);
         } else {
             const u8* uLine = bink->UPlane + (sy / 2) * uvS;
             const u8* vLine = bink->VPlane + (sy / 2) * uvS;
@@ -123,7 +148,7 @@ static void blit_yuv_to_rgb565(BINKSTRUCT* bink, u8* dst, int pitch,
                 if (sx < 0 || sx >= srcW || dstCol < 0 || dstCol >= dstW) continue;
                 int r, g, b;
                 yuv_to_rgb(yLine[sx], uLine[sx / 2], vLine[sx / 2], &r, &g, &b);
-                dstLine[dstCol] = (u16)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+                dstLine[dstCol] = (u16)(((r >> 3) << 11) | (((g >> 2)) << 5) | (b >> 3));
             }
         }
     }
