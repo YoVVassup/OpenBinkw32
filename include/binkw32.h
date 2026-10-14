@@ -294,6 +294,12 @@ typedef struct BINK {
     s32 LastDecoded;
 } BINKSTRUCT;
 
+// The orig_x.dll BinkOpen copies exactly 0x3A0 bytes into the handle
+// (push 3A0h / rep movs with ecx=0E8h at 10008393-100083C0), so the struct
+// must stay exactly that size. Every named-field move has to land inside the
+// padding without growing the total.
+static_assert(sizeof(BINKSTRUCT) == 0x3A0, "BINKSTRUCT must stay 928 bytes to match orig_x.dll");
+
 // ============================================================================
 // API Functions
 //
