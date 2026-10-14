@@ -418,6 +418,125 @@ const char* __stdcall BinkGetErrorString(void) {
 }
 
 // ============================================================================
+// BinkOpen memory accounting (orig pushmalloc 10007D50 / bpopmalloc 10008AC0)
+// ============================================================================
+//
+// Orig does NOT sum the sizes it mallocs. It runs a "push pool":
+//   pushmalloc(size):  a = (size+15) & ~15;
+//                      a += (((tot>>5) - ((a>>5)&31) + 1) & 31) << 5;
+//                      tot += a;
+//   bpopmalloc(h,raw): h->HighestMemAmount += tot + raw;   // raw, not rounded
+//                      tot = 0;
+// BinkOpen calls bpopmalloc four times, so:
+//   mem = (P1 + 928) + (P2 + fb) + (P3 + X_or_iosize)
+// where P1 = tot after the 21 header pushes, P2 = tot after the frame-buffer
+// pushes, fb = 6*cw*ch, P3 = 0 (preload) or LargestFrameSize (streaming),
+// X = Size-(foff[0]&~1)+8 (preload) or iosize (streaming).
+// Verified byte-exact vs orig_x.dll: HIGH 25880, ra2 1854224, bungie 1595424.
+
+typedef struct { u32 tot; } BINKPOOL;
+
+static u32 bink_pool_push(BINKPOOL* p, u32 size) {
+    u32 a = (size + 15u) & ~15u;
+    a += (((p->tot >> 5) - ((a >> 5) & 31u) + 1u) & 31u) << 5;
+    p->tot += a;
+    return a;
+}
+
+// orig 100026A0: size of one of the nine per-frame scratch blocks
+static u32 bink_blk_size(u32 a, u32 b, u32 c, u32 d) {
+    u32 align = (c <= 8u) ? 8u : ((c < 16u) ? 16u : c);
+    return ((((a * align) >> 3) + (((b >> 3) * align * d) >> 3)) + 3u) & ~3u;
+}
+
+// orig 10008F54: [ebp-4] stays 1 only when every frame offset is odd
+static int bink_foffs_all_odd(BINKSTRUCT* b) {
+    u32 i;
+    if (!b->FrameOffsets) return 1;
+    for (i = 0; i < b->NumFrames; i++)
+        if (!(b->FrameOffsets[i] & 1u)) return 0;
+    return 1;
+}
+
+static u32 bink_compute_mem(BINKSTRUCT* b, u32 openFlags) {
+    u32* u = (u32*)b;
+    u32 cw = (((b->Width + 1u) >> 1) + 7u) & ~7u;
+    u32 ch = (((b->Height + 1u) >> 1) + 7u) & ~7u;
+    u32 v = cw * 2u;
+    u32 fr = u[147], frd = u[148];
+    u32 rtf = (frd > 0u) ? (fr + frd / 2u) / frd : 1u;
+    u32 n2 = u[59] ? u[59] : b->NumFrames;   // hdr[4] duplicate frame count
+    u32 size = b->FileSize ? b->FileSize - 8u : 0u;   // hdr[1]
+    u32 fb = 6u * cw * ch;
+    // handle+0x20 alpha bit survives only when BOTH the open flag and the
+    // header flag carry BINKALPHA (orig 1000806E/10008076).
+    int alpha = ((openFlags & b->BinkType & 0x100000u) != 0);
+    int memOpen = (openFlags & 0x4000000u) != 0;
+    BINKPOOL p; p.tot = 0;
+    u32 mem = 0, i;
+
+    // --- G1: 21 header pushes, then bpopmalloc(raw = sizeof(BINK)) ---
+    bink_pool_push(&p, ((((v >> 4) * (ch * 2u)) >> 4) + 16u));   // 100081D3
+    for (i = 0; i < 7u; i++) bink_pool_push(&p, 4u * rtf);       // 100081EF..828B
+    {
+        u32 out[9];
+        out[0] = bink_blk_size(0x200u, v,     4u,   1u);
+        out[1] = bink_blk_size(0x200u, v >> 1, 4u,   1u);
+        out[2] = bink_blk_size(0x200u, v,     8u,   0x40u);
+        out[3] = bink_blk_size(0x200u, v,     8u,   8u);
+        out[4] = bink_blk_size(0x200u, v,     5u,   1u);
+        out[5] = bink_blk_size(0x200u, v,     5u,   1u);
+        out[6] = bink_blk_size(0x200u, v,     0xBu, 1u);
+        out[7] = bink_blk_size(0x200u, v,     0xBu, 1u);
+        out[8] = bink_blk_size(0x200u, v,     4u,   0x30u);
+        for (i = 0; i < 9u; i++) bink_pool_push(&p, out[i]);     // 100082B7..831F
+    }
+    if (!memOpen) {                                              // 10008324
+        bink_pool_push(&p, 4u * n2 + 4u);                        // 10008345
+        for (i = 0; i < 3u; i++) bink_pool_push(&p, 4u * b->NumTracks);  // 1000835A..838E
+    }
+    mem += p.tot + 928u;                                         // site1, raw 0x3A0
+    p.tot = 0;
+
+    // --- G2: frame buffers, then bpopmalloc(raw fb) ---
+    if (alpha) bink_pool_push(&p, 4u * cw * ch);                 // 10008502
+    if (!bink_foffs_all_odd(b)) {                                // 1000850A/8528
+        if (alpha) bink_pool_push(&p, 4u * cw * ch);             // 10008523
+        bink_pool_push(&p, fb);                                  // 10008554
+    }
+    mem += p.tot + fb;                                           // site2
+    p.tot = 0;
+
+    if (memOpen) {                                                // 10008607
+        u[83] = 0;                                                // +14C: no IO
+        u[84] = 0;                                                // +150
+        return mem;                                               // +1E0 stays raw F4
+    }
+
+    // --- site3 (preload) or site4 (streaming) ---
+    // orig 1000863A: the read() call stores the 4096-aligned size into +1E0
+    u32 iosize = (u[120] + 4095u) & ~4095u;
+    u[120] = iosize;
+    // orig 10008640-1000866C: PRELOAD when the caller asked (0x2000) or the
+    // whole file (minus 10%) fits the IO buffer.
+    int preload = ((openFlags & 0x2000u) != 0) || (iosize >= (size * 9u) / 10u);
+    // The IO layer records the streaming buffer size in +14C/+150 and leaves
+    // it at 0 when the whole file was preloaded — measured on orig_x.dll:
+    // HIGH 0/0, ra2 319488/319488, bungie 585728/585728.
+    u[83] = preload ? 0u : iosize;                                // +14C TotalIOMemory
+    u[84] = u[83];                                                // +150 HighestIOUsed
+    if (preload) {
+        u32 fo0 = (b->FrameOffsets && b->NumFrames)
+                ? (b->FrameOffsets[0] & ~1u) : 0u;
+        mem += (size - fo0) + 8u;                                // site3, raw X
+    } else {
+        bink_pool_push(&p, b->LargestFrameSize);                 // 1000872C
+        mem += p.tot + iosize;                                   // site4, raw iosize
+    }
+    return mem;
+}
+
+// ============================================================================
 // Core API: Open/Close
 // ============================================================================
 
@@ -563,7 +682,9 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
         u[150] = fps;
         // Highest-1-second rate (orig sub_10008EF0 :14991): max bytes in any
         // `fps`-frame window over the keyframe-offset index -> +244 (u[61]),
-        // argmax index -> +248 (u[62]). ioMem/ioUsed = align4k(+244) -> +332/+336.
+        // argmax index -> +248 (u[62]). +1E0 (u[120]) is seeded with the raw
+        // value here (orig 100085D4) and rounded to 4096 inside
+        // bink_compute_mem once the IO mode is known (orig 1000863A).
         if (bink->FrameOffsets && bink->NumFrames > 0) {
             u32 nf = bink->NumFrames;
             u32* fo = bink->FrameOffsets;
@@ -579,8 +700,7 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
                 best = (u32)((unsigned long long)win * (fo[nf] - fo[0]) / nf);
             u[61] = best;                       // Highest1SecRate (+244)
             u[62] = bestI;                      // Highest1SecFrame (+248)
-            u[83] = (best + 4095) & ~4095u;     // TotalIOMemory (+332)
-            u[84] = u[83];                      // HighestIOUsed (+336)
+            u[120] = best;                      // IO size seed (+1E0)
         }
     }
     // Initialize audio decoders for each track — store in global state (BINKSTRUCT layout mismatch)
@@ -734,6 +854,9 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
     else
         bink->playTwoFramesTime = 2000;
     ((u32*)bink)[146] = (u32)RADTimerRead() - openT0;
+    // HighestMemAmount (+568/u[142]): replay orig's push-pool accounting
+    // (bink_malloc's running sum is overwritten by the exact value here).
+    ((u32*)bink)[142] = bink_compute_mem(bink, flags);
     g_memOwner = NULL;   // HighestMemAmount tracks open-time buffers only
     return bink;
 }
@@ -1473,6 +1596,11 @@ void __stdcall BinkGetSummary(HBINK bink, BINKSUMMARY* summary) { if (!bink || !
     s[16] = b[144];                               // TotalAudioDecompTime
     s[17] = b[81];                                // TotalIdleReadTime
     s[18] = b[82];                                // TotalBackReadTime
+    // rdp / TotalReadSpeed — orig 1000A709-1000A71F:
+    //   rdp = (+0x134) * 1000 / ((+0x13C) + 1)   (64-bit intermediate)
+    // Byte-identical to orig; the residual run-to-run difference vs the
+    // original DLL comes only from the (+0x134)/(+0x13C) read-progress
+    // counters, which are wall-clock dependent by nature.
     s[19] = b[77] > 0
         ? (s32)(1000ULL * (u32)b[77] / ((u32)b[79] + 1))
         : 0;                                      // TotalReadSpeed

@@ -64,9 +64,9 @@ static void blit_init_tables(void) {
     g_blit_ready = 1;
 }
 
-typedef void (*blit565_row_fn)(const u8*, const u8*, const u8*, u16*, int, int, int, int);
+typedef void (*blit565_row_fn)(const u8*, const u8*, const u8*, u16*, int, int, int);
 static void blit_row_565_tbl(const u8* yLine, const u8* u0, const u8* v0,
-    u16* dstLine, int x0, int outW, int dstW, int gray);
+    u16* dstLine, int x0, int outW, int gray);
 
 /* Exact table-driven RGB565 row; no per-pixel div/mul. */
 static blit565_row_fn blit_get_565_row(void) {
@@ -75,7 +75,7 @@ static blit565_row_fn blit_get_565_row(void) {
 }
 
 static void blit_row_565_tbl(const u8* yLine, const u8* u0, const u8* v0,
-    u16* dstLine, int x0, int outW, int dstW, int gray) {
+    u16* dstLine, int x0, int outW, int gray) {
     /* Grayscale (BINKGRAYSCALE) 565 green: orig quantizes green to 6 bits with
        the low bit dropped, so the value is always EVEN and saturates at 62
        (not 63). The mask must be applied to the clamped 0..255 green BEFORE
@@ -87,7 +87,7 @@ static void blit_row_565_tbl(const u8* yLine, const u8* u0, const u8* v0,
     int col;
     for (col = 0; col < outW; ++col) {
         int dc = x0 + col;
-        if (dc < 0 || dc >= dstW) continue;
+        if (dc < 0) continue;
         int yr = yrTab[yLine[col]];
         int ci = col >> 1;
         int r = yr + g_blit_trv[v0[ci]];
@@ -116,41 +116,23 @@ static void blit_yuv_to_rgb565(BINKSTRUCT* bink, u8* dst, int pitch,
     int height, int x, int y) {
     int srcW = bink->Width;
     int srcH = bink->Height;
-    int dstW = pitch / 2;
     int yS = bink->yStride;
     int uvS = bink->uvStride;
-    int needScale = (srcW > dstW || srcH > height);
-    int outW = needScale ? dstW : srcW;
-    int outH = needScale ? height : srcH;
-    int row, col;
+    int row;
     int gray = !!(bink->BinkType & BINKGRAYSCALE);
     blit565_row_fn rowfn = blit_get_565_row();
 
-    for (row = 0; row < outH; row++) {
-        int sy = needScale ? (row * srcH) / outH : row;
+    (void)height;  /* orig blits srcW x srcH 1:1; destheight only flips a
+                      negative pitch (binkread.c:2833-2837, 2866-2869). */
+    for (row = 0; row < srcH; row++) {
         int dstRow = y + row;
-        if (sy < 0 || sy >= srcH || dstRow < 0 || dstRow >= height) continue;
-        u16* dstLine = (u16*)(dst + dstRow * pitch);
-        const u8* yLine = bink->YPlane + sy * yS;
-        if (!yLine) continue;
-
-        if (!needScale) {
-            int uvRow = sy / 2;
-            const u8* u0 = bink->UPlane + uvRow * uvS;
-            const u8* v0 = bink->VPlane + uvRow * uvS;
-            rowfn(yLine, u0, v0, dstLine, x, outW, dstW, gray);
-        } else {
-            const u8* uLine = bink->UPlane + (sy / 2) * uvS;
-            const u8* vLine = bink->VPlane + (sy / 2) * uvS;
-            for (col = 0; col < outW; col++) {
-                int sx = (col * srcW) / outW;
-                int dstCol = x + col;
-                if (sx < 0 || sx >= srcW || dstCol < 0 || dstCol >= dstW) continue;
-                int r, g, b;
-                yuv_to_rgb(yLine[sx], uLine[sx / 2], vLine[sx / 2], &r, &g, &b);
-                dstLine[dstCol] = (u16)(((r >> 3) << 11) | (((g >> 2)) << 5) | (b >> 3));
-            }
-        }
+        int uvRow = row / 2;
+        const u8* yLine = bink->YPlane + row * yS;
+        u16* dstLine;
+        if (dstRow < 0 || !yLine) continue;
+        dstLine = (u16*)(dst + dstRow * pitch);
+        rowfn(yLine, bink->UPlane + uvRow * uvS, bink->VPlane + uvRow * uvS,
+            dstLine, x, srcW, gray);
     }
 }
 
@@ -162,46 +144,28 @@ static void blit_yuv_to_rgb888(BINKSTRUCT* bink, u8* dst, int pitch,
     int height, int x, int y) {
     int srcW = bink->Width;
     int srcH = bink->Height;
-    int dstW = pitch / 3;
     int yS = bink->yStride;
     int uvS = bink->uvStride;
-    int needScale = (srcW > dstW || srcH > height);
-    int outW = needScale ? dstW : srcW;
-    int outH = needScale ? height : srcH;
     int row, col;
 
-    for (row = 0; row < outH; row++) {
-        int sy = needScale ? (row * srcH) / outH : row;
+    (void)height;  /* 1:1, see blit_yuv_to_rgb565 */
+    for (row = 0; row < srcH; row++) {
         int dstRow = y + row;
-        if (sy < 0 || sy >= srcH || dstRow < 0 || dstRow >= height) continue;
-        u8* dstLine = dst + dstRow * pitch;
-        const u8* yLine = bink->YPlane + sy * yS;
-        if (!yLine) continue;
-
-        if (!needScale) {
-            int uvRow = sy / 2;
-            const u8* u0 = bink->UPlane + uvRow * uvS;
-            const u8* v0 = bink->VPlane + uvRow * uvS;
-            for (col = 0; col < outW; col++) {
-                int dstCol = x + col;
-                if (dstCol < 0 || dstCol >= dstW) continue;
-                int r, g, b;
-                yuv_to_rgb(yLine[col], u0[col / 2], v0[col / 2], &r, &g, &b);
-                int off = dstCol * 3;
-                dstLine[off] = (u8)b; dstLine[off + 1] = (u8)g; dstLine[off + 2] = (u8)r;
-            }
-        } else {
-            const u8* uLine = bink->UPlane + (sy / 2) * uvS;
-            const u8* vLine = bink->VPlane + (sy / 2) * uvS;
-            for (col = 0; col < outW; col++) {
-                int sx = (col * srcW) / outW;
-                int dstCol = x + col;
-                if (sx < 0 || sx >= srcW || dstCol < 0 || dstCol >= dstW) continue;
-                int r, g, b;
-                yuv_to_rgb(yLine[sx], uLine[sx / 2], vLine[sx / 2], &r, &g, &b);
-                int off = dstCol * 3;
-                dstLine[off] = (u8)b; dstLine[off + 1] = (u8)g; dstLine[off + 2] = (u8)r;
-            }
+        int uvRow = row / 2;
+        const u8* yLine = bink->YPlane + row * yS;
+        const u8* u0, *v0;
+        u8* dstLine;
+        if (dstRow < 0 || !yLine) continue;
+        dstLine = dst + dstRow * pitch;
+        u0 = bink->UPlane + uvRow * uvS;
+        v0 = bink->VPlane + uvRow * uvS;
+        for (col = 0; col < srcW; col++) {
+            int dstCol = x + col;
+            int r, g, b, off;
+            if (dstCol < 0) continue;
+            yuv_to_rgb(yLine[col], u0[col / 2], v0[col / 2], &r, &g, &b);
+            off = dstCol * 3;
+            dstLine[off] = (u8)b; dstLine[off + 1] = (u8)g; dstLine[off + 2] = (u8)r;
         }
     }
 }
@@ -214,44 +178,27 @@ static void blit_yuv_to_rgb8888(BINKSTRUCT* bink, u8* dst, int pitch,
     int height, int x, int y) {
     int srcW = bink->Width;
     int srcH = bink->Height;
-    int dstW = pitch / 4;
     int yS = bink->yStride;
     int uvS = bink->uvStride;
-    int needScale = (srcW > dstW || srcH > height);
-    int outW = needScale ? dstW : srcW;
-    int outH = needScale ? height : srcH;
     int row, col;
 
-    for (row = 0; row < outH; row++) {
-        int sy = needScale ? (row * srcH) / outH : row;
+    (void)height;  /* 1:1, see blit_yuv_to_rgb565 */
+    for (row = 0; row < srcH; row++) {
         int dstRow = y + row;
-        if (sy < 0 || sy >= srcH || dstRow < 0 || dstRow >= height) continue;
-        u32* dstLine = (u32*)(dst + dstRow * pitch);
-        const u8* yLine = bink->YPlane + sy * yS;
-        if (!yLine) continue;
-
-        if (!needScale) {
-            int uvRow = sy / 2;
-            const u8* u0 = bink->UPlane + uvRow * uvS;
-            const u8* v0 = bink->VPlane + uvRow * uvS;
-            for (col = 0; col < outW; col++) {
-                int dstCol = x + col;
-                if (dstCol < 0 || dstCol >= dstW) continue;
-                int r, g, b;
-                yuv_to_rgb(yLine[col], u0[col / 2], v0[col / 2], &r, &g, &b);
-                dstLine[dstCol] = (u32)((r << 16) | (g << 8) | b);
-            }
-        } else {
-            const u8* uLine = bink->UPlane + (sy / 2) * uvS;
-            const u8* vLine = bink->VPlane + (sy / 2) * uvS;
-            for (col = 0; col < outW; col++) {
-                int sx = (col * srcW) / outW;
-                int dstCol = x + col;
-                if (sx < 0 || sx >= srcW || dstCol < 0 || dstCol >= dstW) continue;
-                int r, g, b;
-                yuv_to_rgb(yLine[sx], uLine[sx / 2], vLine[sx / 2], &r, &g, &b);
-                dstLine[dstCol] = (u32)((r << 16) | (g << 8) | b);
-            }
+        int uvRow = row / 2;
+        const u8* yLine = bink->YPlane + row * yS;
+        const u8* u0, *v0;
+        u32* dstLine;
+        if (dstRow < 0 || !yLine) continue;
+        dstLine = (u32*)(dst + dstRow * pitch);
+        u0 = bink->UPlane + uvRow * uvS;
+        v0 = bink->VPlane + uvRow * uvS;
+        for (col = 0; col < srcW; col++) {
+            int dstCol = x + col;
+            int r, g, b;
+            if (dstCol < 0) continue;
+            yuv_to_rgb(yLine[col], u0[col / 2], v0[col / 2], &r, &g, &b);
+            dstLine[dstCol] = (u32)((r << 16) | (g << 8) | b);
         }
     }
 }

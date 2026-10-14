@@ -194,7 +194,7 @@ static u16 BlitSolid565(u8 yVal, int grayscale, const char* name) {
         return 0;
     }
 
-    int pitch = 16;                       // dstW=8 > srcW=4 => no scaling path
+    int pitch = 16;                       // wider than srcW*2, like a real surface
     u8* buffer = (u8*)calloc(1, pitch * 4);
     EXPECT_NE(buffer, (u8*)NULL);
 
@@ -224,4 +224,53 @@ TEST(BinkBlit, Y216IdenticalOnBothPaths) {
     u16 g = BlitSolid565(216, 1, "test_y216_gray.bik");
     EXPECT_EQ(c, 0xEF5D);
     EXPECT_EQ(g, c);
+}
+
+// ============================================================================
+// Regression: destheight is never a clip and never a scale factor.
+// BinkCopyToBuffer passes bink->Width/Height straight to BinkBlit_blit and
+// touches destheight only to flip a negative pitch (binkread.c:2833-2837 and
+// 2866-2869; hexrays.txt:15215-15227 passes a1+484/488, never a4). Verified
+// against the original DLL on bungie.bik: crc(the top 240 rows of the
+// full-size output) == the original's destheight=240 crc (354EF07A) for 565,
+// RGB24 and RGB32 alike. Our old needScale path resampled instead, and it also
+// clipped rows when destheight < Height.
+// ============================================================================
+
+TEST(BinkBlit, DestHeightDoesNotClipOrScale) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_desth.bik");
+    CreateMinimalBik(path, 4, 4);
+
+    HBINK bink = BinkOpen(path, 0);
+    ASSERT_NE(bink, (HBINK)NULL);
+    BinkDoFrame(bink);
+    ASSERT_TRUE(bink->YPlane != NULL && bink->UPlane != NULL && bink->VPlane != NULL);
+
+    // Distinct luma per row so a clipped blit cannot match a full one.
+    for (u32 row = 0; row < bink->Height; row++)
+        memset(bink->YPlane + row * bink->yStride, (int)(80 + row * 30), bink->Width);
+    for (u32 row = 0; row * 2 + 1 < bink->Height; row++) {
+        memset(bink->UPlane + row * bink->uvStride, 128, (bink->Width + 1) / 2);
+        memset(bink->VPlane + row * bink->uvStride, 128, (bink->Width + 1) / 2);
+    }
+
+    int pitch = 16;
+    u8* full = (u8*)calloc(1, pitch * 4);
+    u8* half = (u8*)calloc(1, pitch * 4);
+    ASSERT_NE(full, (u8*)NULL);
+    ASSERT_NE(half, (u8*)NULL);
+
+    EXPECT_EQ(BinkCopyToBuffer(bink, full, pitch, 4, 0, 0, BINKSURFACE565), 0);
+    EXPECT_EQ(BinkCopyToBuffer(bink, half, pitch, 2, 0, 0, BINKSURFACE565), 0);
+
+    // destheight=2 must not stop rows 2..3 from being blitted, and must not
+    // resample the rows it does write.
+    EXPECT_EQ(memcmp(full, half, pitch * 4), 0);
+
+    free(full);
+    free(half);
+    BinkClose(bink);
+    DeleteFileA(path);
 }

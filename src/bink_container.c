@@ -172,6 +172,9 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
     bink->BinkType = hdr.Flags;
     ((u32*)bink)[147] = hdr.FrameRate;
     ((u32*)bink)[148] = hdr.FrameRateDiv;
+    // hdr[4] duplicate frame count -> handle+0xEC (orig 10008138). Feeds the
+    // 4*N2+4 push in bink_compute_mem(); lives in BINKSTRUCT._padding.
+    ((u32*)bink)[59] = hdr.NumFrames2;
 
     // Calculate header size
     headerSize = 4 + sizeof(BINKHDR) + bink->NumTracks * 12;
