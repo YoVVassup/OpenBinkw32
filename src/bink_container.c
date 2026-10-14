@@ -157,7 +157,9 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
     bink->NumFrames = hdr.NumFrames;
     bink->FrameRate = hdr.FrameRate;
     bink->FrameRateDiv = hdr.FrameRateDiv;
-    bink->LargestFrameSize = hdr.LargestFrame;
+    // Orig keeps the header's largest-frame-size at handle+0xE8, NOT +0x2C
+    // (+0x2C stays 0 on orig_x.dll for every file we dumped).
+    bink->LargestFrameSize = 0;
     bink->NumTracks = hdr.NumTracks;
     bink->FileSize = hdr.Size + 8;
     bink->FrameNum = 0;
@@ -176,34 +178,71 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
     // 4*N2+4 push in bink_compute_mem(); lives in BINKSTRUCT._padding.
     ((u32*)bink)[59] = hdr.NumFrames2;
 
+    // Geometry / track copies orig keeps in its handle at fixed offsets.
+    // All values verified against orig_x.dll dumps of HIGH/bungie/ra2/NR.
+    {
+        u32* u = (u32*)bink;
+        u32 cw = (((hdr.Width + 1u) >> 1) + 7u) & ~7u;
+        u32 ch = (((hdr.Height + 1u) >> 1) + 7u) & ~7u;
+        u[45] = 0xFFFFFFFFu;                    // +0xB4  no track open
+        u[51] = (hdr.Width + 15u) & ~15u;       // +0xCC  padded width
+        u[52] = (hdr.Height + 15u) & ~15u;      // +0xD0  padded height
+        u[53] = u[51] >> 1;                     // +0xD4  padded width/2
+        u[54] = u[52] >> 1;                     // +0xD8  padded height/2
+        u[56] = cw >> 3;                        // +0xE0  cw/8
+        u[57] = (cw * ch) >> 6;                 // +0xE4  (cw*ch)/64
+        u[58] = hdr.LargestFrame;               // +0xE8  largest frame size
+        u[60] = hdr.NumTracks;                  // +0xF0
+        u[121] = hdr.Width;                     // +0x1E4
+        u[122] = hdr.Height;                    // +0x1E8
+    }
+
     // Calculate header size
     headerSize = 4 + sizeof(BINKHDR) + bink->NumTracks * 12;
 
-    // Read audio track info
+    // Read audio track info.
+    //
+    // The track block is stored COLUMN-WISE (3 arrays of NumTracks u32),
+    // not as interleaved 12-byte records:
+    //   [0 .. NT-1]   max decoded size per track
+    //   [NT .. 2NT-1] sample_rate (u16) | flags (u16)   bit12=DCT bit13=stereo
+    //   [2NT .. 3NT)  track id per track
+    // Verified on 93 real multi-track BIKs: only the column-major layout
+    // produces sane sample rates (48000/22050/6200...); the interleave never
+    // does. For NumTracks==1 both layouts coincide, which is why the old
+    // interleaved reader worked on single-track files.
     if (bink->NumTracks > 0) {
-        u8 trackInfo[12];
-        bink->TrackSizes = (u32*)bink_malloc(bink->NumTracks * sizeof(u32));
-        bink->TrackTypes = (u32*)bink_malloc(bink->NumTracks * sizeof(u32));
-        bink->TrackIDs = (u32*)bink_malloc(bink->NumTracks * sizeof(u32));
-        bink->TrackMaxSizes = (u32*)bink_malloc(bink->NumTracks * sizeof(u32));
+        u32 nt = bink->NumTracks;
+        u8* trackInfo = (u8*)bink_malloc(nt * 12);
+        u32* colMax = (u32*)trackInfo;
+        u32* colRate = colMax + nt;
+        u32* colID = colRate + nt;
+        bink->TrackSizes = (u32*)bink_malloc(nt * sizeof(u32));
+        bink->TrackTypes = (u32*)bink_malloc(nt * sizeof(u32));
+        bink->TrackIDs = (u32*)bink_malloc(nt * sizeof(u32));
+        bink->TrackMaxSizes = (u32*)bink_malloc(nt * sizeof(u32));
 
-        for (u32 i = 0; i < bink->NumTracks; i++) {
-            if (!read_bytes(bink, hFile, trackInfo, 12)) {
-                BinkSetError("Error reading audio track info.");
-                if (!useHandle) CloseHandle(hFile);
-                return 0;
-            }
-            // Layout per 12-byte block:
-            // [0-3]: max_decoded_size (u32)
-            // [4-5]: sample_rate (u16)
-            // [6-7]: flags (u16) — bit 12=DCT, bit 13=stereo
-            // [8-11]: track_id (u32)
-            u16 sampleRate = *(u16*)(trackInfo + 4);
-            u16 flags = *(u16*)(trackInfo + 6);
-            bink->TrackSizes[i] = (u32)sampleRate << 16 | flags;
-            bink->TrackIDs[i] = *(u32*)(trackInfo + 8);
-            bink->TrackMaxSizes[i] = *(u32*)trackInfo;
+        if (!trackInfo || !bink->TrackSizes || !bink->TrackTypes ||
+            !bink->TrackIDs || !bink->TrackMaxSizes) {
+            BinkSetError("Out of memory for audio track info.");
+            if (trackInfo) bink_free(trackInfo);
+            if (!useHandle) CloseHandle(hFile);
+            return 0;
         }
+        if (!read_bytes(bink, hFile, trackInfo, nt * 12)) {
+            BinkSetError("Error reading audio track info.");
+            bink_free(trackInfo);
+            if (!useHandle) CloseHandle(hFile);
+            return 0;
+        }
+        for (u32 i = 0; i < nt; i++) {
+            u16 sampleRate = (u16)(colRate[i] & 0xFFFFu);
+            u16 flags = (u16)(colRate[i] >> 16);
+            bink->TrackSizes[i] = (u32)sampleRate << 16 | flags;
+            bink->TrackIDs[i] = colID[i];
+            bink->TrackMaxSizes[i] = colMax[i];
+        }
+        bink_free(trackInfo);
     }
 
     // Read frame index table

@@ -191,7 +191,7 @@ typedef struct BINK {
 
     // Offset 0x28: File size info
     u32 FileSize;
-    u32 LargestFrameSize;
+    u32 LargestFrameSize;   // kept 0 here: orig stores the header LFS at +0xE8
 
     // Offset 0x30: Audio info
     u32 SoundSize;

@@ -430,8 +430,8 @@ const char* __stdcall BinkGetErrorString(void) {
 // BinkOpen calls bpopmalloc four times, so:
 //   mem = (P1 + 928) + (P2 + fb) + (P3 + X_or_iosize)
 // where P1 = tot after the 21 header pushes, P2 = tot after the frame-buffer
-// pushes, fb = 6*cw*ch, P3 = 0 (preload) or LargestFrameSize (streaming),
-// X = Size-(foff[0]&~1)+8 (preload) or iosize (streaming).
+// pushes, fb = 6*cw*ch, P3 = 0 (preload) or handle+0xE8 largest-frame-size
+// (streaming), X = Size-(foff[0]&~1)+8 (preload) or iosize (streaming).
 // Verified byte-exact vs orig_x.dll: HIGH 25880, ra2 1854224, bungie 1595424.
 
 typedef struct { u32 tot; } BINKPOOL;
@@ -529,8 +529,11 @@ static u32 bink_compute_mem(BINKSTRUCT* b, u32 openFlags) {
         u32 fo0 = (b->FrameOffsets && b->NumFrames)
                 ? (b->FrameOffsets[0] & ~1u) : 0u;
         mem += (size - fo0) + 8u;                                // site3, raw X
+        // orig ORs BINKPRELOAD into handle+0x20 when it preloads on its own
+        // (measured: HIGH 0x2000, streaming files stay 0).
+        u[8] |= 0x2000u;
     } else {
-        bink_pool_push(&p, b->LargestFrameSize);                 // 1000872C
+        bink_pool_push(&p, u[58]);                               // +0xE8 LFS, 1000872C
         mem += p.tot + iosize;                                   // site4, raw iosize
     }
     return mem;
