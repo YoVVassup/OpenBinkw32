@@ -171,6 +171,11 @@ typedef struct BINK {
 
     // Offset 0x08: Frame info
     u32 NumFrames;
+    // Number of frames decoded so far (0-based). orig_x.dll keeps the very
+    // same counter here but 1-based (1 right after BinkOpen, +1 per
+    // BinkNextFrame); we deliberately stay 0-based because FrameNum feeds
+    // dozens of index computations (FrameOffsets[b->FrameNum] etc.). No API
+    // exposes the raw value, so the off-by-one is invisible to callers.
     u32 FrameNum;
     u32 LastFrameNum;
 
@@ -190,12 +195,19 @@ typedef struct BINK {
     u32 BinkType;
 
     // Offset 0x28: File size info
+    // NOTE: we keep hdr.Size+8 here while orig keeps hdr.Size. The extra +8
+    // is the .bik magic dword BinkOpen skips before reading the header, and
+    // bink_read_frame() relies on it (frameEnd = b->FileSize). Orig's
+    // AverageDataRate compensates, so no API output differs.
     u32 FileSize;
     u32 LargestFrameSize;   // kept 0 here: orig stores the header LFS at +0xE8
 
     // Offset 0x30: Audio info
     u32 SoundSize;
-    u32 NumTracks;
+    // orig keeps 0 at +0x34 on every code path we probed (open + after every
+    // BinkDoFrame, including NT=5 files), so this slot must stay unused. The
+    // track count lives at +0xF0 below, matching orig_x.dll's layout.
+    u32 AudioOpenCount;   // +0x34, always 0
 
     // Offset 0x38: Internal state
     s32 Paused;
@@ -253,7 +265,13 @@ typedef struct BINK {
     // Named fields end at offset 176, so the orig-RE'd raw offsets (u[128]
     // playedframes=+512, u[129] firstframetime=+516, Paused=+56, etc.) stay
     // stable inside this region.
-    u8 _padding[716];
+    // NOTE: orig_x.dll keeps its track count at +0xF0 (see u[60] in the
+    // container reader), NOT at +0x34. The named NumTracks field was moved
+    // there so the +0x34 slot can stay 0 like orig; all existing call sites
+    // continue to use b->NumTracks and are unaffected by the offset change.
+    u8 _padA[64];           // +0xB0 .. +0xF0
+    u32 NumTracks;          // +0xF0  orig's track count slot
+    u8 _padB[648];          // +0xF4 .. +0x37C
 
     // --- Orig playtime / pacing state (was inside _padding) ---
     // Mirrors BinkWait / shouldskip / BinkNextFrame machinery. These are

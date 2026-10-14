@@ -175,7 +175,7 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
     ((u32*)bink)[147] = hdr.FrameRate;
     ((u32*)bink)[148] = hdr.FrameRateDiv;
     // hdr[4] duplicate frame count -> handle+0xEC (orig 10008138). Feeds the
-    // 4*N2+4 push in bink_compute_mem(); lives in BINKSTRUCT._padding.
+    // 4*N2+4 push in bink_compute_mem(); lives in BINKSTRUCT._padA.
     ((u32*)bink)[59] = hdr.NumFrames2;
 
     // Geometry / track copies orig keeps in its handle at fixed offsets.
@@ -192,7 +192,8 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
         u[56] = cw >> 3;                        // +0xE0  cw/8
         u[57] = (cw * ch) >> 6;                 // +0xE4  (cw*ch)/64
         u[58] = hdr.LargestFrame;               // +0xE8  largest frame size
-        u[60] = hdr.NumTracks;                  // +0xF0
+        // u[60] (+0xF0) = hdr.NumTracks is covered by b->NumTracks, which now
+        // lives at its orig offset instead of the vacated +0x34 slot.
         u[121] = hdr.Width;                     // +0x1E4
         u[122] = hdr.Height;                    // +0x1E8
     }
