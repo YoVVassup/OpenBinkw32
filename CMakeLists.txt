@@ -94,3 +94,42 @@ target_link_libraries(test_bink_player PRIVATE kernel32 user32)
 # Quick DLL test
 add_executable(test_dll_api tools/test_dll_api.cpp)
 target_link_libraries(test_dll_api PRIVATE kernel32)
+
+# DCT PCM dump tool — links the sources directly (like the unit tests) so it
+# can drive bink_audio_* on tracks the public BinkOpenTrack gate rejects: that
+# gate requires flags bit 15 (0x8000) and every DCT track (0x1000) lacks it,
+# so no DCT PCM is reachable through the DLL API even though BinkOpen already
+# builds a decoder for the track.
+add_executable(dct_pcm_dump tools/dct_pcm_dump.c ${SOURCES})
+target_include_directories(dct_pcm_dump PRIVATE include)
+target_compile_definitions(dct_pcm_dump PRIVATE
+    _CRT_SECURE_NO_WARNINGS
+    BINK_STATIC_BUILD
+)
+target_compile_options(dct_pcm_dump PRIVATE /W3 /WX-)
+# Same x87 float semantics as the DLL, so the dumped PCM is bit-identical.
+set_source_files_properties(
+    src/bink_rdft.c
+    src/bink_audio.c
+    PROPERTIES COMPILE_OPTIONS "/arch:IA32"
+)
+target_link_libraries(dct_pcm_dump PRIVATE kernel32 user32 winmm)
+if(USE_FFMPEG AND FFMPEG_DIR)
+    target_include_directories(dct_pcm_dump PRIVATE ${FFMPEG_DIR}/include)
+    target_compile_definitions(dct_pcm_dump PRIVATE USE_FFMPEG)
+    target_link_directories(dct_pcm_dump PRIVATE ${FFMPEG_DIR}/lib)
+    target_link_libraries(dct_pcm_dump PRIVATE
+        avformat avcodec avutil swscale swresample avfilter
+    )
+endif()
+
+# Both tools live in ${CMAKE_BINARY_DIR}/<Config>/ and LoadLibraryA("binkw32.dll")
+# from their own directory, so they need the freshly built DLL next to them.
+foreach(tool test_bink_player test_dll_api)
+    add_custom_command(TARGET ${tool} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:openbinkw32>
+            $<TARGET_FILE_DIR:${tool}>/binkw32.dll
+        COMMENT "Copying binkw32.dll next to ${tool}"
+    )
+endforeach()
