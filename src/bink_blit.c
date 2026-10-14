@@ -76,12 +76,13 @@ static blit565_row_fn blit_get_565_row(void) {
 
 static void blit_row_565_tbl(const u8* yLine, const u8* u0, const u8* v0,
     u16* dstLine, int x0, int outW, int gray) {
-    /* Grayscale (BINKGRAYSCALE) 565 green: orig quantizes green to 6 bits with
-       the low bit dropped, so the value is always EVEN and saturates at 62
-       (not 63). The mask must be applied to the clamped 0..255 green BEFORE
-       the >>2, so the top of the range lands on 62. Applying &~1 after a
-       plain (g>>2) leaves 63 reachable and diverges for Y>=229 (12 Ys in the
-       grayscale corpus). R/B come from the chroma tables and already match. */
+    /* Grayscale (BINKGRAYSCALE) 565 green: the low bit is dropped AFTER the
+       >>2, so the 6-bit green is always EVEN and saturates at 62, never 63.
+       Verified on all 2304000 px of the grayscale corpus: orig G6 == (our
+       unmasked G6 & ~1) on every pixel (our value is orig+1). Masking the
+       8-bit green BEFORE the shift is NOT equivalent: it leaves 63 reachable
+       and diverges for every clamped green >= 252 (Y >= 233 on neutral
+       chroma). R/B come from the chroma tables and already match. */
     const int* yrTab = gray ? g_blit_yr_gray : g_blit_yr;
     int gshift = 2;
     int col;
@@ -96,11 +97,6 @@ static void blit_row_565_tbl(const u8* yLine, const u8* u0, const u8* v0,
         if (r < 0) r = 0; else if (r > 255) r = 255;
         if (g < 0) g = 0; else if (g > 255) g = 255;
         if (b < 0) b = 0; else if (b > 255) b = 255;
-        /* Grayscale (BINKGRAYSCALE): orig's 6-bit green is always EVEN (the low
-           bit is dropped), so it saturates at 62 not 63. Verified on all 2304000
-           px of the grayscale corpus: orig G6 == (our G6 & ~1) on every pixel
-           (our value is orig+1). The mask must land AFTER the shift so the top
-           of the range becomes 62, not 63. */
         {
             int g6 = (g >> gshift) & (gray ? ~1 : ~0);
             dstLine[dc] = (u16)(((r >> 3) << 11) | (g6 << 5) | (b >> 3));

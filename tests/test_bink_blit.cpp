@@ -227,6 +227,25 @@ TEST(BinkBlit, Y216IdenticalOnBothPaths) {
 }
 
 // ============================================================================
+// Regression: the grayscale 6-bit green drops its low bit AFTER the >>2, so
+// it saturates at 62 and can never reach 63. Masking the 8-bit green before
+// the shift (or not masking at all) leaves 63 reachable and diverges for
+// every clamped green >= 252.
+//
+// Y=255, neutral chroma: yr is unclamped 278 and both r/g/b clamp to 255, so
+// the pixel isolates the green quantizer on the top of the range:
+//   colour: (255>>2)    & ~0 = 63 -> (31<<11)|(63<<5)|31 = 0xFFFF
+//   gray:   (255>>2)    & ~1 = 62 -> (31<<11)|(62<<5)|31 = 0xFFDF
+// ============================================================================
+
+TEST(BinkBlit, Grayscale565GreenSaturatesAt62Not63) {
+    u16 c = BlitSolid565(255, 0, "test_y255_color.bik");
+    u16 g = BlitSolid565(255, 1, "test_y255_gray.bik");
+    EXPECT_EQ(c, 0xFFFF);
+    EXPECT_EQ(g, 0xFFDF);
+}
+
+// ============================================================================
 // Regression: destheight is never a clip and never a scale factor.
 // BinkCopyToBuffer passes bink->Width/Height straight to BinkBlit_blit and
 // touches destheight only to flip a negative pitch (binkread.c:2833-2837 and
