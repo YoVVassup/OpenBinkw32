@@ -201,6 +201,197 @@ static void bink_audio_pending_flush(void) {
     g_pendingAudioRead = 0;
 }
 
+// Reset the pending ring without touching the device (orig SetSoundOnOff's
+// "no device" path rewinds the mixer ring: [0x290]=[0x294]=[0x288], [0x29C]=0).
+static void bink_audio_pending_reset(void) {
+    g_pendingAudioWrite = 0;
+    g_pendingAudioRead = 0;
+}
+
+// ============================================================================
+// waveOut sound device driver
+//
+// Mirrors orig 1002B3F0 (DEVOPEN) and its eight vtable slots at
+// 1002B660/1002B6E0/1002B710/1002B7C0/1002B890/1002B9A0/1002B8C0/1002BA20.
+// orig writes the vtable and its config into the handle at +0x2A8 (HDUMP
+// slots 170..196), so BinkSetVolume/Pan/Pause/SetSoundOnOff reach the device
+// through that block instead of calling winmm directly.
+//
+// The decoder stays eager (BinkDoFrame -> pending ring -> BinkCopyToBuffer),
+// so no block is ever "being filled" and curBlock keeps orig's idle -1; the
+// three mixer slots therefore answer exactly what orig answers when idle.
+// ============================================================================
+
+// orig 1002B810 — recompute the waveOut L/R pair from dev+0x3C (volume) and
+// dev+0x40 (pan) and hand it to waveOutSetVolume. Pan 0 is right-only and
+// 0x10000 is left-only: below 0x7FFF the left side is scaled down, above it
+// the right side is.
+static void wo_apply_volume(BINKDEV* dev) {
+    u32 vol, pan, left, right;
+    if (!g_waveOut) return;                      // orig 1002B86D tests dev+0x60
+    vol = dev->volume;
+    pan = dev->pan;
+    if ((s32)pan <= 0x7FFF) {                    // orig 1002B823 jg (signed)
+        right = vol;
+        left  = bink_mult64anddiv(vol, pan, 0x7FFF);
+    } else {
+        left  = vol;
+        right = bink_mult64anddiv(vol, 0x10000 - pan, 0x8001);
+    }
+    waveOutSetVolume(g_waveOut, (left << 16) | (right & 0xFFFF));
+}
+
+// orig 1002B660 — "is a block free for the mixer to fill?" Same question our
+// WAVEHDR ring answers, so the answer comes from there.
+// orig 1002B660 — the device service. Scans the waveOut block ring for a
+// finished (WHDR_DONE) header and returns 1 when one is available to refill;
+// returns 0 when the device is paused, not open, or every block is still in
+// the queue. Orig's caller (BinkDoFrame / BinkService / BinkPause tail)
+// uses the return to decide whether to hand more PCM to the device.
+static s32 __stdcall wo_service(BINKDEV* dev) {
+    int i;
+    if (!dev || dev->paused || !dev->open || !g_waveOut) return 0;
+    for (i = 0; i < BINK_AUDIO_BUFFERS; i++) {
+        if (!(g_waveHdr[i].dwFlags & WHDR_INQUEUE))
+            return 1;                              // a block is free
+    }
+    return 0;                                      // all blocks busy
+}
+
+// orig 1002B6E0 — hand back the block currently being filled. The eager path
+// fills and queues in one step, so there is never one; curBlock stays -1 and
+// this is orig's own idle answer.
+static s32 __stdcall wo_getPos(BINKDEV* dev, void** pos, s32* size) {
+    if (dev->curBlock == (u32)-1) return 0;
+    if (pos)  *pos  = (void*)(uintptr_t)(dev->sampleBuf + dev->curBlock * dev->blockSize);
+    if (size) *size = (s32)dev->blockSize;
+    return 1;
+}
+
+// orig 1002B710 — close out `bytes` samples of the current block. With no
+// block open this is orig's own "nothing to commit" answer; when one is open
+// the samples were already handed to waveOut by bink_audio_output_write.
+static s32 __stdcall wo_commit(BINKDEV* dev, s32 bytes) {
+    (void)bytes;
+    return (dev->curBlock == (u32)-1) ? 0 : 1;
+}
+
+// orig 1002B7C0 — BinkSetVolume lands here. The API value arrives in
+// 0..0x10000 and orig stores (v+1)*32767/65536 so dev+0x3C stays 0..0x7FFF.
+static s32 __stdcall wo_setVolume(BINKDEV* dev, u32 volume) {
+    u32 v = volume;
+    if (v >= 0x10000) v = 0xFFFF;                // orig 1002B7CE
+    v += 1;                                      // orig 1002B7D4
+    dev->volume = bink_mult64anddiv(v, 0x7FFF, 0x10000);
+    wo_apply_volume(dev);
+    return 1;
+}
+
+// orig 1002B890 — pan is stored raw, clamped to 0..0x10000.
+static s32 __stdcall wo_setPan(BINKDEV* dev, u32 pan) {
+    if (pan > 0x10000) pan = 0x10000;
+    dev->pan = pan;
+    wo_apply_volume(dev);
+    return 1;
+}
+
+// orig 1002B9A0 — pause/restart the device and mirror it in dev+0x48.
+static s32 __stdcall wo_setPause(BINKDEV* dev, s32 pause) {
+    if (pause) {
+        if (g_waveOut) waveOutPause(g_waveOut);
+        dev->paused = 1;
+    } else {
+        if (g_waveOut) waveOutRestart(g_waveOut);
+        dev->paused = 0;
+    }
+    return (s32)dev->paused;
+}
+
+// orig 1002B8C0 — mode 1 reopens a closed device (1002B4A0), mode 0 tears the
+// device down (1002B920) keeping the config, anything else queries dev+0x28.
+static s32 __stdcall wo_setOnOff(BINKDEV* dev, s32 mode) {
+    if (mode == 1) {
+        if (!dev->open) {
+            bink_audio_output_init((int)dev->freq, (int)dev->channels);
+            if (g_waveOut) {
+                dev->hwave = (u32)(uintptr_t)g_waveOut;
+                dev->open = 1;
+                wo_apply_volume(dev);
+            }
+        }
+    } else if (mode == 0) {
+        if (dev->open) {
+            bink_audio_output_close();
+            dev->hwave = 0;
+            dev->open = 0;
+        }
+    }
+    g_soundOnOff = dev->open ? 1 : 0;
+    return (s32)dev->open;
+}
+
+// orig 1002BA20 -> 1002B920: reset, unprepare, close and free the device.
+static s32 __stdcall wo_close(BINKDEV* dev) {
+    bink_audio_output_close();
+    dev->open = 0;
+    dev->hwave = 0;
+    dev->hdrs = 0;
+    dev->sampleBuf = 0;
+    return 0;
+}
+
+// orig 1002B3F0 — DEVOPEN: fill the vtable and config, then open the device.
+// `fileFlags` is the handle's OpenFlags (+0x20); the waveOut driver ignores it
+// (the DirectSound one uses it in 1002AB00).
+static s32 __stdcall bink_devopen_waveout(void* devv, u32 freq, u32 bits,
+                                          u32 channels, u32 fileFlags, void* bink) {
+    BINKDEV* dev = (BINKDEV*)devv;
+    u32 bps;
+
+    (void)fileFlags; (void)bink;
+    memset(dev, 0, sizeof(BINKDEV));             // orig 1002B3FC rep stos 2Fh
+
+    dev->service   = wo_service;
+    dev->getPos    = wo_getPos;
+    dev->commit    = wo_commit;
+    dev->setVolume = wo_setVolume;
+    dev->setPan    = wo_setPan;
+    dev->setPause  = wo_setPause;
+    dev->setOnOff  = wo_setOnOff;
+    dev->close     = wo_close;
+
+    dev->freq     = freq;
+    dev->bits     = bits;
+    dev->channels = channels;
+    dev->volume   = 0x7FFF;                      // orig 1002B421
+    dev->pan      = 0x7FFF;                      // orig 1002B424
+
+    // Mixer block geometry: one sixteenth of a second of output for a block
+    // (1002B4AA..1002B4DE), eight of those for the write threshold
+    // (1002B4F0..1002B4F6); both rounded up to 32 bytes. 8-bit output doubles
+    // the payload (1002B479).
+    bps = freq * bits * channels / 8u;
+    dev->blockSize = (bps / 16u + 31u) & ~(u32)31;
+    dev->threshold = (bps / 2u  + 31u) & ~(u32)31;
+    dev->blockBytes = (bits != 16u) ? dev->blockSize * 2u : dev->blockSize;
+    dev->curBlock       = (u32)-1;               // orig 1002B502 / 1002B4FF
+    dev->lastBlock      = (u32)-1;
+    dev->blockBytesDone = 0;
+    dev->blockCount     = 0;
+
+    // orig flags dev+0x28 = 1 before running the open and still reports
+    // failure if it fails (1002B42A then 1002B472); keep that order.
+    dev->open = 1;
+    bink_audio_output_init((int)freq, (int)channels);
+    if (!g_waveOut) return 0;
+
+    dev->hwave    = (u32)(uintptr_t)g_waveOut;   // orig 1002B60
+    dev->hdrs     = (u32)(uintptr_t)g_waveHdr;   // orig 1002B64
+    dev->sampleBuf= (u32)(uintptr_t)g_waveData[0]; // orig 1002B68
+    g_soundOnOff  = 1;
+    return 1;
+}
+
 // ============================================================================
 // Forward declarations from implementation modules
 // ============================================================================
@@ -286,9 +477,30 @@ static void (*g_freeFunc)(void*) = NULL;
 FILE* g_binkLog = NULL;
 static const char* g_lastFunc = "none";
 static int g_lastOrd = 0;
-static void* g_soundOpenFunc = NULL;
-static void* g_soundParam = NULL;
-static s32 g_soundTrack = 0;
+// orig [10041B88] = the func handed to BinkSetSoundSystem, [10041B8C] = the
+// DEVOPEN it returned, [10041B90] = number of BinkOpen calls that opened a
+// device (orig only ever grows it, and a non-zero value blocks swapping the
+// sound system for a different func).
+static void* g_soundSysFunc = NULL;
+static BINK_DEVOPEN g_devOpen = NULL;
+static s32 g_soundOpenCount = 0;
+// orig [1003A07C] — one-shot "which track id should the next BinkOpen bind?"
+// request. Written by BinkSetSoundTrack (10007EF4), consumed and reset to -1
+// by the track-selection step of BinkOpen (10008870).
+static s32 g_soundTrackSelect = -1;
+// BINKFRAMERATE override globals ([1003A070] / [10041A7C]). BinkSetFrameRate
+// writes them; BinkOpen reads+consumes them when OpenFlags carries 0x1000.
+static s32 g_frameRateOverride = -1;   // [1003A070] — -1 means "no override"
+static s32 g_frameRateDiv = 0;         // [10041A7C]
+// BinkSetIOSize global ([1003A074]) — IO buffer size hint.
+static s32 g_ioSize = 0;
+// BinkSetIO global ([10041B94]) — custom IO read/write callback pair.
+// Orig treats this as a BINKFILEIO* with read/write/seek members; we just
+// stash the pointer so BinkOpen can consult it.
+static void* g_ioFunc = NULL;
+// BinkSetSimulate global ([1003A078]) — speed multiplier for the skip
+// threshold. 0 = normal speed, higher = skip more aggressively.
+static s32 g_simulateSpeed = 0;
 static s32 g_pauseState = 0;
 #define LOG_ORD(n) do { g_lastFunc = #n; g_lastOrd = n; \
      } while(0)
@@ -831,23 +1043,104 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
     }
 
     ((s32*)bink)[564/4] = 1;
-    // orig (Hex-Rays BinkOpen :14592-14652):
-    //   playingtracks(+560) = 1 ONLY if a real sound system is registered
-    //     (BinkSetSoundSystem) AND a track was selected; else 0.
-    //   playingtrack(+492)  = selected track index (0..NumTracks-1) when sound
-    //     is available, else -1 (no sound system / no track).
-    // -1 at +492 is what disables skip/catch-up and makes BinkSetSoundOnOff a
-    // no-op, so noaudio must get -1 (not 0) and +560 must be 0 (not -1).
+    // orig 10008810..10008A62 (BinkOpen tail): pick the sound track, then hand
+    // the handle's +0x2A8 block to the registered DEVOPEN so it can install
+    // the sound-device vtable.
+    //
+    // Track pick (10008810..10008870) — NOT a scan for the 0x8000 gate bit:
+    //   NumTracks == 0                    -> -1
+    //   !(OpenFlags & 0x4000)             ->  0      (default: first track)
+    //   OpenFlags & 0x4000, select == -1  -> -1      (BinkSetSoundTrack unset)
+    //   OpenFlags & 0x4000, select != -1  -> index in TrackIDs, else -1
+    //   g_soundTrackSelect ([1003A07C]) is then reset to -1 — one-shot.
+    // Only after that is the 0x8000 gate bit tested on the *chosen* track
+    // (10008892); a clear gate or a missing DEVOPEN falls through to
+    // 10008A50, which forces playingtrack back to -1 when playingtracks is 0.
+    //
+    // playingtrack (-1) is what disables skip/catch-up and makes
+    // BinkSetVolume/Pan/SetOnOff no-ops, so noaudio must get -1 (not 0).
     {
-        u32 sel = (u32)-1;
-        if (g_soundOpenFunc && bink->TrackSizes) {
-            u32 t;
-            for (t = 0; t < bink->NumTracks; ++t) {
-                if (bink->TrackSizes[t] & 0x8000) { sel = t; break; }
+        s32 sel;
+        u32 ntracks = bink->NumTracks;
+        if (ntracks == 0) {
+            sel = -1;                                   // orig 1000881C
+        } else if ((bink->OpenFlags & 0x4000u) == 0) {
+            sel = 0;                                    // orig 1000886A
+        } else if (g_soundTrackSelect == -1) {
+            sel = -1;                                   // orig 1000883B
+        } else {
+            u32 i;
+            sel = -1;                                   // orig 1000885F
+            for (i = 0; i < ntracks; ++i) {             // orig 10008849
+                if (bink->TrackIDs && bink->TrackIDs[i] == (u32)g_soundTrackSelect) {
+                    sel = (s32)i;
+                    break;
+                }
             }
         }
-        ((s32*)bink)[560/4] = (sel != (u32)-1) ? 1 : 0;
-        ((s32*)bink)[492/4] = (sel != (u32)-1) ? (s32)sel : -1;
+        g_soundTrackSelect = -1;                        // orig 10008870
+        ((s32*)bink)[560/4] = 0;                        // playingtracks
+        if (sel >= 0 && bink->TrackSizes &&
+            (bink->TrackSizes[sel] & 0x8000u) && g_devOpen) {
+            // TrackSizes[i] = (freq << 16) | (orig TrackTypes[i] >> 16). Orig's
+            // own copy keeps the opposite order (freq in the LOW 16), which is
+            // why orig tests bit 31 for the gate and reads freq from bits 0-15;
+            // in OUR layout the gate is the 0x8000 flag bit and freq is the
+            // high half. Orig's track-type bits 28..31 land on our flags
+            // 0x1000/0x2000/0x4000/0x8000. DEVOPEN args from orig
+            // 100088FA..10008922:
+            //   freq     = packed & 0xFFFF                (orig low half)
+            //   bits     = ((packed >> 30) & 1) * 8 + 8   (orig bit 30)
+            //   channels = ((packed >> 29) & 1) + 1       (orig bit 29)
+            u32 packed = bink->TrackSizes[sel];
+            u32 freq   = packed >> 16;
+            u32 flags  = packed & 0xFFFFu;
+            u32 bits   = (flags & 0x4000u) ? 16u : 8u;
+            u32 chans  = ((flags & 0x2000u) ? 1u : 0u) + 1u;
+            // orig 10008129..10008176 + 100088AA..100088EE: BINKFRAMERATE
+            // (OpenFlags bit 0x1000) + BinkSetFrameRate override rescales
+            // the sample rate so audio stays in sync with the new playback
+            // speed. Formula: freq = freq * (fileDiv * scaledNum) /
+            // (fileRate * scaledDen). Without an override scaledNum/Den =
+            // fileRate/fileDiv and the ratio is 1 (no-op).
+            {
+                s32 scaledNum, scaledDen;
+                if ((bink->OpenFlags & 0x1000u) && g_frameRateOverride != -1) {
+                    scaledNum = g_frameRateOverride;    // orig 1000814D
+                    scaledDen = g_frameRateDiv;         // orig 10008153
+                    g_frameRateOverride = -1;           // orig 1000815E one-shot
+                } else {
+                    scaledNum = (s32)bink->FrameRate;   // orig 1000816A
+                    scaledDen = (s32)bink->FrameRateDiv;// orig 10008170
+                }
+                if (scaledNum != 0 && scaledDen != 0 &&
+                    bink->FrameRate && bink->FrameRateDiv) {
+                    // 64-bit intermediate to avoid overflow on
+                    // freq * fileDiv * scaledNum.
+                    unsigned __int64 num =
+                        (unsigned __int64)freq * bink->FrameRateDiv * (u32)scaledNum;
+                    unsigned __int64 den =
+                        (unsigned __int64)bink->FrameRate * (u32)scaledDen;
+                    u32 rescaled = (u32)(num / den);
+                    if (rescaled) freq = rescaled;       // orig 100088EC
+                }
+            }
+            BINKDEV* dev = (BINKDEV*)((u8*)bink + BINK_DEV_OFFSET);
+            if (!freq) freq = 22050;
+            if (g_devOpen(dev, freq, bits, chans, bink->OpenFlags, bink)) {
+                g_soundOpenCount++;
+                // orig 10008945..10008953: (orig bit 30 clear) -> 1, set -> 0.
+                ((u32*)bink)[0x2A4/4] = (flags & 0x4000u) ? 0u : 1u;
+                ((s32*)bink)[560/4] = 1;                // orig 10008959
+            }
+        }
+        // orig 10008A50: the gate/devopen path falls through here when it
+        // fails. playingtracks is still 0, so playingtrack is forced back to
+        // -1 — a selected-but-unopenable track must not look "live".
+        if (((s32*)bink)[560/4] == 0)
+            ((s32*)bink)[492/4] = -1;                   // orig 10008A58
+        else
+            ((s32*)bink)[492/4] = sel;                  // orig 10008936
     }
     g_videoOnOff = 1;
     g_soundOnOff = 1;
@@ -904,8 +1197,13 @@ void __stdcall BinkClose(HBINK bink) { LOG_ORD(16);
         bink->VideoDecoder = NULL;
     }
 
-    // Close waveOut
-    bink_audio_output_close();
+    // Close the sound device. orig 1000A337: only when playingtrack != -1,
+    // and only through the handle's slot 7 (1000A347).
+    {
+        s32* raw = (s32*)bink;
+        BINKDEV* dev = (BINKDEV*)((u8*)bink + BINK_DEV_OFFSET);
+        if (raw[492/4] != -1 && dev->close) dev->close(dev);
+    }
 
     memset(bink, 0, 0x3A0);
     bink_free(bink);
@@ -1251,15 +1549,10 @@ static s32 bink_do_frame_impl(HBINK bink) {
                                         if (g_audioState[si].trackOut)
                                             g_audioState[si].trackOut[t] += (u32)samplesPerChannel;
                                     }
-                                    // Initialize waveOut on first audio decode.
-                                    // Only when a real sound system is registered
-                                    // (BinkSetSoundSystem): orig opens no device
-                                    // otherwise, and opening one here just burns
-                                    // time draining a sink nobody reads.
-                                    if (!g_waveOut && g_soundOpenFunc) {
-                                        int outputRate = audio->useDct ? audio->sampleRate : (audio->sampleRate / audio->channels);
-                                        bink_audio_output_init(outputRate, audio->channels);
-                                    }
+                                    // The device itself is opened by the
+                                    // DEVOPEN during BinkOpen (orig
+                                    // 10008922); g_waveOut is simply the
+                                    // "a sound system is live" switch here.
                                     // Output decoded audio to pending buffer
                                     // (suppressed during BinkGoto catch-up)
                                     if (g_waveOut && !g_gotoAudioSuppress && trackPcm) {
@@ -1321,6 +1614,13 @@ static s32 bink_do_frame_impl(HBINK bink) {
         ((u32*)bink)[143] += (u32)RADTimerRead() - t0;
     }
 
+    // orig 10008BB0 tail: call the device's service (slot0) so the waveOut
+    // ring keeps flowing. Returns 0 when paused / no device / all blocks
+    // busy — harmless either way; our eager path already refilled above.
+    if (((s32*)bink)[492/4] != -1) {               // playingtrack != -1
+        BINKDEV* dev = (BINKDEV*)((u8*)bink + BINK_DEV_OFFSET);
+        if (dev->service) dev->service(dev);
+    }
     if (bink->LastDecoded == (s32)bink->FrameNum) bink_do_frame_stats(bink, t0);
     return 0;
 }
@@ -1696,16 +1996,44 @@ void __stdcall BinkGetPlatformInfo(void* info) {
     if (info) memset(info, 0, 32);
 }
 
+// orig 10007E50 — remember the func, call it to collect the DEVOPEN, and
+// report whether one is registered. A different func may only be installed
+// while no handle has opened a device (orig [10041B90] refcount).
 s32 __stdcall BinkSetSoundSystem(void* func, s32 param) {
     LOG_ORD(49);
-    g_soundOpenFunc = func;
-    g_soundParam = (void*)(intptr_t)param;
-    return 1;
+    if (!func) return 0;
+    if (g_soundSysFunc && g_soundSysFunc != func && g_soundOpenCount) return 0;
+    g_soundSysFunc = func;
+    {
+        BINK_DEVOPEN devopen =
+            (BINK_DEVOPEN)((BINK_SOUNDSYSFN)func)((void*)(intptr_t)param);
+        if (devopen) g_devOpen = devopen;   // orig 10007E85 keeps the old one
+    }
+    return g_devOpen ? 1 : 0;               // orig 10007E90 setne
 }
 
-void __stdcall BinkOpenDirectSound(void* param) { LOG_ORD(35); (void)param; g_soundParam = param; }
-void __stdcall BinkOpenWaveOut(void* param) { LOG_ORD(38); (void)param; }
-void __stdcall BinkOpenMiles(void* param) { LOG_ORD(36); (void)param; }
+// orig 1002A940 stores the IDirectSound* in [1003E81C], brings the
+// DirectSound driver up and returns its DEVOPEN (1002AB00). The real
+// DirectSound driver is still to come (Phase 2), so the waveOut one is
+// returned here — that is what RA2 gets sound through today.
+void* __stdcall BinkOpenDirectSound(void* param) {
+    LOG_ORD(35);
+    (void)param;
+    return (void*)bink_devopen_waveout;
+}
+void* __stdcall BinkOpenWaveOut(void* param) {
+    LOG_ORD(38);
+    (void)param;
+    return (void*)bink_devopen_waveout;
+}
+// The Miles driver (orig 10029200) is not implemented; handing back the
+// waveOut DEVOPEN keeps sound working the way it did before the vtable
+// existed instead of silently disabling it.
+void* __stdcall BinkOpenMiles(void* param) {
+    LOG_ORD(36);
+    (void)param;
+    return (void*)bink_devopen_waveout;
+}
 
 // Orig BinkOpenTrack (:16756) returns a 28-byte TRACK object
 // ([4]=parent bink, [5]=decoder, [6]=trackIndex); BinkGetTrackData
@@ -1778,65 +2106,79 @@ s32 __stdcall BinkGetTrackData(void* track, void* dest) { LOG_ORD(26);
     return (s32)bytes;
 }
 
-s32 __stdcall BinkGetTrackType(HBINK bink, s32 track) {
-    LOG_ORD(29); (void)track;
-    if (!bink) return 0;
-    return 0x61;
+s32 __stdcall BinkGetTrackType(HBINK bink, s32 track) { LOG_ORD(29);
+    // orig 1000B030: return TrackTypes[track]; 0 if bink is NULL.
+    if (!bink || track < 0 || (u32)track >= bink->NumTracks || !bink->TrackSizes)
+        return 0;
+    return (s32)bink->TrackSizes[track];
 }
 
-s32 __stdcall BinkGetTrackMaxSize(HBINK bink, s32 track) {
-    LOG_ORD(28);
-    if (!bink || track < 0 || (u32)track >= bink->NumTracks) return 0;
-    return (s32)bink->AudioBufferSize;
+s32 __stdcall BinkGetTrackMaxSize(HBINK bink, s32 track) { LOG_ORD(28);
+    // orig 1000B070: return TrackMaxSizes[track]; 0 if bink is NULL.
+    if (!bink || track < 0 || (u32)track >= bink->NumTracks || !bink->TrackMaxSizes)
+        return 0;
+    return (s32)bink->TrackMaxSizes[track];
 }
 
-s32 __stdcall BinkGetTrackID(HBINK bink, s32 track) {
-    LOG_ORD(27);
-    if (!bink || track < 0 || (u32)track >= bink->NumTracks || !bink->TrackIDs) return 0;
+s32 __stdcall BinkGetTrackID(HBINK bink, s32 track) { LOG_ORD(27);
+    // orig 1000B050: return TrackIDs[track]; 0 if bink is NULL.
+    if (!bink || track < 0 || (u32)track >= bink->NumTracks || !bink->TrackIDs)
+        return 0;
     return (s32)bink->TrackIDs[track];
 }
 
+// orig 1000AFC0 / 1000AFF0 — only when a device is live (playingtrack != -1)
+// and the handle's slot is installed. 692/696 used to be written here but
+// nothing ever reads them: those are the handle's slot-3 / slot-4 function
+// pointers, which the DEVOPEN fills with the driver's own.
 void __stdcall BinkSetVolume(HBINK bink, s32 volume) { LOG_ORD(52);
-    if (!bink) return;
-    ((s32*)bink)[692/4] = volume;
+    s32* raw = (s32*)bink;
+    BINKDEV* dev;
+    if (!bink || raw[492/4] == -1) return;
+    dev = (BINKDEV*)((u8*)bink + BINK_DEV_OFFSET);
+    if (!dev->setVolume) return;
+    dev->setVolume(dev, (u32)volume);
 }
 void __stdcall BinkSetPan(HBINK bink, s32 pan) { LOG_ORD(46);
-    if (!bink) return;
-    ((s32*)bink)[696/4] = pan;
+    s32* raw = (s32*)bink;
+    BINKDEV* dev;
+    if (!bink || raw[492/4] == -1) return;
+    dev = (BINKDEV*)((u8*)bink + BINK_DEV_OFFSET);
+    if (!dev->setPan) return;
+    dev->setPan(dev, (u32)pan);
 }
 void __stdcall BinkSetSpeakerVolumes(HBINK bink, s32* volumes, s32 numBins, s32* volumes2, s32 numBins2) {
     if (!bink) return;
     (void)volumes; (void)numBins; (void)volumes2; (void)numBins2;
 }
 s32 __stdcall BinkSetSoundTrack(HBINK bink) { LOG_ORD(50);
-    if (!bink) return 0;
-    return 1;
+    // orig 10007EF0: eax = arg; [1003A07C] = eax; ret 4. The arg is a track
+    // *id* (not an index, not a handle) that the next BinkOpen will match
+    // against TrackIDs — but only when OpenFlags carries 0x4000. One-shot:
+    // BinkOpen resets [1003A07C] to -1 at 10008870.
+    g_soundTrackSelect = (s32)(intptr_t)bink;
+    return g_soundTrackSelect;
 }
 s32 __stdcall BinkSetSoundTrack4(HBINK bink) {
     if (!bink) return 0;
     return 1;
 }
+// orig 1000B2E0 — the answer is whatever slot 6 says the device now is. When
+// it reports 0 while the handle still thinks the device is up (+0x230 == 1),
+// orig rewinds the mixer ring under a spinlock and clears +0x230; our analogue
+// of that ring is the pending buffer between BinkDoFrame and BinkCopyToBuffer.
 s32 __stdcall BinkSetSoundOnOff(HBINK bink, s32 on) { LOG_ORD(48);
-    if (!bink) return 0;
     s32* raw = (s32*)bink;
-    if (raw[492/4] == -1) return 0;
+    BINKDEV* dev;
     s32 ret;
-    if (on == 1) {
-        if (!raw[560/4]) {
-            raw[560/4] = 1;
-            raw[528/4] = 0;
-            g_soundOnOff = 1;
-        }
-        ret = raw[560/4];
-    } else if (on) {
-        ret = raw[560/4];
-    } else {
-        if (raw[560/4]) {
-            raw[560/4] = 0;
-            g_soundOnOff = 0;
-            if (g_waveOut) waveOutReset(g_waveOut);
-        }
-        ret = raw[560/4];
+    if (!bink) return 0;
+    if (raw[492/4] == -1) return 0;
+    dev = (BINKDEV*)((u8*)bink + BINK_DEV_OFFSET);
+    if (!dev->setOnOff) return 0;
+    ret = dev->setOnOff(dev, on);
+    if (ret == 0 && raw[0x230/4] == 1) {
+        bink_audio_pending_reset();
+        raw[0x230/4] = 0;                    // orig 1000B36D
     }
     if (g_binkLog) { BINK_LOG( "  SetSoundOnOff(%d) -> state=%d\n", on, ret); BINK_FFLUSH(); }
     return ret;
@@ -1851,6 +2193,15 @@ s32 __stdcall BinkSetVideoOnOff(HBINK bink, s32 on) { LOG_ORD(51);
 void __stdcall BinkPause(HBINK bink, s32 pause) { LOG_ORD(39);
     if (!bink) return;
     u32* u = (u32*)bink;
+
+    // orig 1000A5A0 always drives slot 5, even when the pause state is
+    // unchanged (RA2 calls BinkPause every frame); the timing bookkeeping
+    // below stays gated on the state actually flipping.
+    if (((s32*)bink)[492/4] != -1) {
+        BINKDEV* dev = (BINKDEV*)((u8*)bink + BINK_DEV_OFFSET);
+        if (dev->setPause) dev->setPause(dev, pause);
+    }
+
     if (bink->Paused == pause) { g_pauseState = pause; return; }
 
     u32 timer = (u32)RADTimerRead();
@@ -1861,14 +2212,6 @@ void __stdcall BinkPause(HBINK bink, s32 pause) { LOG_ORD(39);
     s32 original_pause = bink->Paused;
     bink->Paused = pause;
     g_pauseState = pause;
-
-    // orig bink_suspend_snd/bink_resume_snd: pause/restart waveOut
-    if (g_waveOut) {
-        if (pause)
-            waveOutPause(g_waveOut);
-        else
-            waveOutRestart(g_waveOut);
-    }
 
     timer = (u32)RADTimerRead();
 
@@ -1895,13 +2238,25 @@ void __stdcall BinkPause(HBINK bink, s32 pause) { LOG_ORD(39);
         bink->playSyncTime = timer - bink->playPausedDiff;
 }
 void __stdcall BinkSetWillLoop(HBINK bink, s32 loop) {
+    // Not in orig_x.dll exports (ord 54 = ExpandBink); added in later SDK
+    // versions. Sets a flag so BinkDoFrame wraps to frame 0 at the end.
+    // Stored in playSkipInRow (+912), which the comment in binkw32.h marks
+    // as unused layout filler — orig has no such counter.
     if (!bink) return;
-    (void)loop;
+    bink->playSkipInRow = loop ? 1u : 0u;
 }
 void __stdcall BinkService(HBINK bink) { LOG_ORD(41);
     if (!bink) return;
+    // orig 1000A630 tail: call the device service so the audio ring keeps
+    // flowing even when the app only calls BinkService (not BinkDoFrame).
+    if (((s32*)bink)[492/4] != -1) {               // playingtrack != -1
+        BINKDEV* dev = (BINKDEV*)((u8*)bink + BINK_DEV_OFFSET);
+        if (dev->service) dev->service(dev);
+    }
     if (bink->FrameNum >= (s32)bink->NumFrames) {
-        bink->FrameNum = 0;
+        // orig: wrap to 0 when the loop flag is set (BinkSetWillLoop).
+        if (bink->playSkipInRow)
+            bink->FrameNum = 0;
     }
 }
 static u32 g_lastFrameTime = 0;
@@ -1919,13 +2274,24 @@ s32 __stdcall BinkShouldSkip(HBINK bink) {
     return bink_shouldskip(bink, 0);
 }
 
-void __stdcall BinkSetIO(void* func) { LOG_ORD(44); (void)func; }
-void __stdcall BinkSetFrameRate(HBINK bink, s32 rate) { LOG_ORD(43);
-    if (!bink) return;
-    bink->FrameRate = rate;
+void __stdcall BinkSetIO(void* func) { LOG_ORD(44);
+    // orig 10007ED0: [10041B94] = arg1; ret 4.
+    g_ioFunc = func;
 }
-void __stdcall BinkSetSimulate(s32 speed) { LOG_ORD(47); g_lastFrameTime = (u32)RADTimerRead(); }
-void __stdcall BinkSetIOSize(s32 size) { LOG_ORD(45); (void)size; }
+void __stdcall BinkSetFrameRate(void* rate, void* div) { LOG_ORD(43);
+    // orig 10007EA0: [1003A070] = arg1; [10041A7C] = arg2; ret 8.
+    g_frameRateOverride = (s32)(intptr_t)rate;
+    g_frameRateDiv      = (s32)(intptr_t)div;
+}
+void __stdcall BinkSetSimulate(s32 speed) { LOG_ORD(47);
+    // orig 10007EE0: [1003A078] = arg1; ret 4.
+    g_simulateSpeed = speed;
+    g_lastFrameTime = (u32)RADTimerRead();
+}
+void __stdcall BinkSetIOSize(s32 size) { LOG_ORD(45);
+    // orig 10007EC0: [1003A074] = arg1; ret 4.
+    g_ioSize = size;
+}
 void __stdcall BinkSetFileOffset(HBINK bink, s32 offset) {
     if (!bink) return;
     bink->HandleBaseOffset = offset;

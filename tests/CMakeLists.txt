@@ -82,6 +82,10 @@ add_executable(openbinkw32_apitests
 target_include_directories(openbinkw32_apitests PRIVATE ${CMAKE_SOURCE_DIR}/include)
 target_compile_definitions(openbinkw32_apitests PRIVATE
     _CRT_SECURE_NO_WARNINGS
+    # Location of the real .bik fixtures the API tests need. Baked in at
+    # configure time so tests don't hardcode a drive letter; the tests skip
+    # gracefully when a fixture is genuinely absent.
+    "BINK_TEST_DATA_DIR=\"${CMAKE_SOURCE_DIR}/third-party\""
 )
 target_link_libraries(openbinkw32_apitests PRIVATE GTest::gtest_main openbinkw32 kernel32 user32)
 

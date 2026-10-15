@@ -107,6 +107,9 @@ typedef struct {
 #define BINKFROMMEMORY      0x04000000
 #define BINKPRELOADALL      0x00002000
 #define BINKIOSIZE          0x00001000
+#define BINKFRAMERATE       0x00001000  // same bit as BINKIOSIZE; BinkOpen
+                                        // consumes the BinkSetFrameRate
+                                        // override when this is set (10008135)
 #define BINKNOFRAMEBUFFERS  0x00400000
 
 // ============================================================================
@@ -301,6 +304,68 @@ typedef struct BINK {
 static_assert(sizeof(BINKSTRUCT) == 0x3A0, "BINKSTRUCT must stay 928 bytes to match orig_x.dll");
 
 // ============================================================================
+// Sound device descriptor
+//
+// orig BinkOpen does `lea ecx,[ebx+2A8h]` (1000891B) and passes that address
+// as the `dev` argument of the registered DEVOPEN; the first eight dwords it
+// fills there are stdcall entry points the API layer calls through:
+//   [bink+0x2A8] service   [bink+0x2B0] commit   [bink+0x2B8] pan
+//   [bink+0x2AC] getPos    [bink+0x2B4] volume   [bink+0x2BC] pause
+//                                                       [bink+0x2C0] on/off
+//                                                       [bink+0x2C4] close
+// (BinkSetVolume 1000AFD1 reads [bink+0x2B4], BinkSetPan 1000B001 reads
+// [bink+0x2B8], BinkSetSoundOnOff 1000B300 reads [bink+0x2C0].)
+//
+// The waveOut driver (1002B3F0) then writes its own config at fixed offsets
+// past the vtable — HDUMP slots 170..196 cover exactly this region, so those
+// values (freq 22050, bits 16, channels 2, volume/pan 32767, ...) are what
+// the probe compares. The 0xBC-byte block lives inside BINKSTRUCT._padB
+// (+0x2A8 .. +0x364) and ends right before skipped_status at +0x364.
+// ============================================================================
+typedef s32 (__stdcall *BINK_DEVOPEN)(void* dev, u32 freq, u32 bits, u32 channels,
+                                      u32 fileFlags, void* bink);
+// The `func` BinkSetSoundSystem receives takes one arg and returns the
+// DEVOPEN: orig 10007E7E pushes `param` then does a single `call eax`.
+typedef void* (__stdcall *BINK_SOUNDSYSFN)(void* param);
+
+typedef struct BINKDEV {
+    s32 (__stdcall *service)(struct BINKDEV*);          // +0x00  ret 4
+    s32 (__stdcall *getPos)(struct BINKDEV*, void**, s32*); // +0x04  ret 0Ch
+    s32 (__stdcall *commit)(struct BINKDEV*, s32);      // +0x08  ret 8
+    s32 (__stdcall *setVolume)(struct BINKDEV*, u32);   // +0x0C  ret 8
+    s32 (__stdcall *setPan)(struct BINKDEV*, u32);      // +0x10  ret 8
+    s32 (__stdcall *setPause)(struct BINKDEV*, s32);    // +0x14  ret 8
+    s32 (__stdcall *setOnOff)(struct BINKDEV*, s32);    // +0x18  ret 8
+    s32 (__stdcall *close)(struct BINKDEV*);            // +0x1C  ret 4
+    // waveOut driver state (1002B3F0 / 1002B4A0 use these exact offsets)
+    u32 blockBytes;      // +0x20  blockSize, doubled for 8-bit output
+    u32 rsvd024;         // +0x24
+    u32 open;            // +0x28  device-open flag
+    u32 rsvd02C;         // +0x2C
+    u32 freq;            // +0x30  output sample rate
+    u32 bits;            // +0x34  8 or 16
+    u32 channels;        // +0x38  1 or 2
+    u32 volume;          // +0x3C  0..0x7FFF (setVolume scales into this)
+    u32 pan;             // +0x40  0..0x10000
+    u32 blockCount;      // +0x44  "writing a burst" flag
+    u32 paused;          // +0x48
+    u32 curBlock;        // +0x4C  -1 when no block is being filled
+    u32 lastBlock;       // +0x50
+    u32 blockBytesDone;  // +0x54  bytes committed since the last flush
+    u32 threshold;       // +0x58  blockBytesDone > threshold -> waveOutWrite
+    u32 blockSize;       // +0x5C  bytes per mixer block
+    u32 hwave;           // +0x60  HWAVEOUT*
+    u32 hdrs;            // +0x64  WAVEHDR array
+    u32 sampleBuf;       // +0x68  decoded-sample scratch
+    u8  _pad[0x50];      // +0x6C .. +0xBC
+} BINKDEV;
+
+static_assert(sizeof(BINKDEV) == 0xBC, "BINKDEV must stay 188 bytes (handle +0x2A8..+0x364)");
+
+// Handle offset of the sound device descriptor.
+#define BINK_DEV_OFFSET 0x2A8
+
+// ============================================================================
 // API Functions
 //
 // These are the exported functions. The DLL implements each of these.
@@ -328,10 +393,13 @@ s32 BINKAPI BinkCopyToBufferRect(HBINK bink, void* buffer, s32 pitch,
 s32 BINKAPI BinkGetRects(HBINK bink, s32 flags);
 
 // --- Audio ---
+// BinkSetSoundSystem calls `func(param)` and keeps the DEVOPEN it returns;
+// BinkOpenDirectSound/BinkOpenWaveOut/BinkOpenMiles are the funcs that return
+// one (orig 1002A9F9 returns 1002AB00, the DirectSound DEVOPEN).
 s32 BINKAPI BinkSetSoundSystem(void* func, s32 param);
-void BINKAPI BinkOpenDirectSound(void* param);
-void BINKAPI BinkOpenWaveOut(void* param);
-void BINKAPI BinkOpenMiles(void* param);
+void* BINKAPI BinkOpenDirectSound(void* param);
+void* BINKAPI BinkOpenWaveOut(void* param);
+void* BINKAPI BinkOpenMiles(void* param);
 // Orig semantics: BinkOpenTrack returns an opaque track object;
 // BinkGetTrackData/BinkCloseTrack consume it (not HBINK).
 void* BINKAPI BinkOpenTrack(HBINK bink, s32 track);
@@ -347,6 +415,11 @@ void BINKAPI BinkSetPan(HBINK bink, s32 pan);
 void BINKAPI BinkSetSpeakerVolumes(HBINK bink, s32* volumes, s32 numBins, s32* volumes2, s32 numBins2);
 s32 BINKAPI BinkSetSoundTrack8(HBINK bink, s32 track);
 s32 BINKAPI BinkSetSoundTrack4(HBINK bink);
+// orig 10007EF0: takes a track *id* (not an index / not a handle) and stashes
+// it in a one-shot global that the next BinkOpen matches against TrackIDs.
+// The parameter is declared HBINK only because the export is stdcall @4 — the
+// value is a u32 id.
+s32 BINKAPI BinkSetSoundTrack(HBINK bink);
 s32 BINKAPI BinkSetSoundOnOff(HBINK bink, s32 on);
 s32 BINKAPI BinkSetVideoOnOff(HBINK bink, s32 on);
 
@@ -365,7 +438,10 @@ s32 BINKAPI BinkRegisterFrameBuffers(HBINK bink, void* buffers);
 
 // --- Configuration ---
 void BINKAPI BinkSetIO(void* func);
-void BINKAPI BinkSetFrameRate(HBINK bink, s32 rate);
+// orig 10007EA0: writes the BINKFRAMERATE override globals
+// ([1003A070]=rate, [10041A7C]=div). Consumed one-shot by the next
+// BinkOpen whose OpenFlags carry 0x1000 (BINKFRAMERATE).
+void BINKAPI BinkSetFrameRate(void* rate, void* div);
 void BINKAPI BinkSetSimulate(s32 speed);
 void BINKAPI BinkSetIOSize(s32 size);
 void BINKAPI BinkSetFileOffset(HBINK bink, s32 offset);

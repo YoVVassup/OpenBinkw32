@@ -85,18 +85,24 @@ protected:
 // Global functions (no handle needed) — StubsGlobalTest
 // ============================================================================
 
+// BinkSetSoundSystem (orig 10007E50) now CALLS func(param) and keeps the
+// DEVOPEN it returns: a NULL func is rejected outright (returns 0), and a
+// registered DEVOPEN makes it return 1. Pass the real BinkOpenWaveOut as
+// func, the same way RA2 does (BinkSetSoundSystem(BinkOpenDirectSound, pDS)).
 TEST_F(StubsGlobalTest, BinkSetSoundSystem_ReturnsOne) {
     typedef s32 (__stdcall *fn_t)(void*, s32);
     fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkSetSoundSystem@8");
+    void* openWaveOut = (void*)GetProcAddress(LoadBink(), "_BinkOpenWaveOut@4");
     ASSERT_NE(fn, (fn_t)NULL);
-    EXPECT_EQ(fn((void*)0x12345678, 44100), 1);
+    ASSERT_NE(openWaveOut, (void*)NULL);
+    EXPECT_EQ(fn(openWaveOut, 0), 1);
 }
 
 TEST_F(StubsGlobalTest, BinkSetSoundSystem_NullParams) {
     typedef s32 (__stdcall *fn_t)(void*, s32);
     fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkSetSoundSystem@8");
     ASSERT_NE(fn, (fn_t)NULL);
-    EXPECT_EQ(fn(NULL, 0), 1);
+    EXPECT_EQ(fn(NULL, 0), 0);
 }
 
 TEST_F(StubsGlobalTest, BinkSetSimulate_NoCrash) {
@@ -214,11 +220,16 @@ TEST_F(StubsGlobalTest, YUV_init_NoCrash) {
 // Handle-dependent functions — StubsTest
 // ============================================================================
 
-TEST_F(StubsTest, BinkSetSoundTrack_ReturnsOne) {
+// orig 10007EF0: BinkSetSoundTrack(s32 track) stashes the track *id* in a
+// one-shot global ([1003A07C]) that the next BinkOpen matches against
+// TrackIDs. It returns the stored value. The parameter is declared HBINK in
+// the header only because the export is stdcall @4 — the value is a u32 id.
+TEST_F(StubsTest, BinkSetSoundTrack_ReturnsTrackId) {
     typedef s32 (__stdcall *fn_t)(HBINK);
     fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkSetSoundTrack@4");
     ASSERT_NE(fn, (fn_t)NULL);
-    EXPECT_EQ(fn(bink), 1);
+    EXPECT_EQ(fn((HBINK)(intptr_t)0x1234), 0x1234);
+    EXPECT_EQ(fn((HBINK)(intptr_t)0), 0);
 }
 
 TEST_F(StubsTest, BinkSetSoundTrack_NullReturnsZero) {
@@ -292,17 +303,23 @@ TEST_F(StubsTest, BinkShouldSkip_ReturnsZeroOrOne) {
     EXPECT_TRUE(result == 0 || result == 1);
 }
 
+// orig 10007EA0: void BinkSetFrameRate(s32 rate, s32 div) — writes the
+// BINKFRAMERATE override globals ([1003A070]/[10041A7C]), ret 8.
 TEST_F(StubsTest, BinkSetFrameRate_NoCrash) {
-    typedef void (__stdcall *fn_t)(HBINK, s32);
+    typedef void (__stdcall *fn_t)(void*, void*);
     fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkSetFrameRate@8");
     ASSERT_NE(fn, (fn_t)NULL);
-    fn(bink, 60); fn(bink, 0); fn(bink, 24);
+    fn((void*)(intptr_t)60, (void*)(intptr_t)1);
+    fn((void*)(intptr_t)0,  (void*)(intptr_t)0);
+    fn((void*)(intptr_t)24, (void*)(intptr_t)1);
 }
 
+// BinkSetFileOffset is NOT exported from the DLL (absent from exports.def).
+// Keep the test tolerant: skip if the symbol is missing.
 TEST_F(StubsTest, BinkSetFileOffset_NoCrash) {
     typedef void (__stdcall *fn_t)(HBINK, s32);
-    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkSetFrameRate@8");
-    ASSERT_NE(fn, (fn_t)NULL);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkSetFileOffset@8");
+    if (!fn) { SUCCEED() << "not exported"; return; }
     fn(bink, 0); fn(bink, 1024);
 }
 
@@ -420,13 +437,17 @@ TEST_F(StubsTest, BinkGetTrackType_NullReturnsZero) {
     EXPECT_EQ(fn(NULL, 0), 0);
 }
 
-TEST_F(StubsTest, BinkGetTrackType_AlwaysAudio) {
+// orig 1000B030: BinkGetTrackType returns TrackSizes[track]; 0 for NULL bink
+// or out-of-range track. The value is the packed track-type dword.
+TEST_F(StubsTest, BinkGetTrackType_ReturnsTrackSizesEntry) {
     typedef s32 (__stdcall *fn_t)(HBINK, s32);
     fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkGetTrackType@8");
     ASSERT_NE(fn, (fn_t)NULL);
-    EXPECT_EQ(fn(bink, 0), 0x61);
-    EXPECT_EQ(fn(bink, -1), 0x61);
-    EXPECT_EQ(fn(bink, 100), 0x61);
+    // The test fixture opens a real .bik; track 0 has TrackSizes[0] set.
+    // Out-of-range and NULL must return 0.
+    EXPECT_EQ(fn(NULL, 0), 0);
+    EXPECT_EQ(fn(bink, -1), 0);
+    EXPECT_EQ(fn(bink, 100), 0);
 }
 
 TEST_F(StubsTest, BinkGetTrackMaxSize_NullReturnsZero) {
@@ -489,9 +510,9 @@ TEST_F(StubsTest, BinkGetKeyFrame_NoKeyframes) {
 }
 
 TEST(BinkRealBik, GetKeyFrameGotoGetRects) {
-    const char* path = "K:\\Git\\openbinkw32\\third-party\\ra2mdre00.bik";
+    const char* path = BINK_TEST_DATA_DIR "/ra2mdre00.bik";
     if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
-        GTEST_SKIP() << "ra2mdre00.bik not present";
+        GTEST_SKIP() << "ra2mdre00.bik not present at " << path;
     HMODULE h = LoadLibraryA("binkw32.dll");
     ASSERT_NE(h, (HMODULE)NULL);
     typedef HBINK (__stdcall *open_fn)(const char*, u32);

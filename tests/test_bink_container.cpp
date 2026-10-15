@@ -190,9 +190,25 @@ static void CreateBikWithTrack(const char* path, u32 width, u32 height,
     fclose(f);
 }
 
-// Non-null stand-in so g_soundOpenFunc becomes set: BinkSetSoundSystem only
-// stores the pointer and BinkOpen only tests it for nullity.
-static int s_dummySoundSystem = 0;
+// BinkSetSoundSystem (orig 10007E50) now CALLS the func it is handed and
+// keeps the DEVOPEN it returns, so the stand-in has to be a real function
+// rather than a data address. The DEVOPEN only has to claim success: it runs
+// against the handle's +0x2A8 block and every slot it leaves NULL is guarded
+// by the caller (BinkClose, BinkSetVolume, BinkPause...).
+// Captures the freq the last DEVOPEN received, so tests can verify the
+// BINKFRAMERATE sample-rate rescale.
+static u32 g_last_devopen_freq = 0;
+static s32 __stdcall dummy_devopen(void* dev, u32 freq, u32 bits, u32 chans,
+                                   u32 fileFlags, void* bink) {
+    (void)bits; (void)chans; (void)fileFlags; (void)bink;
+    g_last_devopen_freq = freq;
+    memset(dev, 0, sizeof(BINKDEV));
+    return 1;
+}
+static void* __stdcall dummy_sound_system(void* param) {
+    (void)param;
+    return (void*)dummy_devopen;
+}
 
 // ============================================================================
 // Helper: minimal .bik carrying NumTracks>1 audio-track info. The block is
@@ -286,7 +302,7 @@ TEST(BinkContainer, MultiTrackInfoIsColumnMajor) {
 // ============================================================================
 
 TEST(BinkContainer, PlayingTracksNeedsTrackGateBit) {
-    BinkSetSoundSystem((void*)&s_dummySoundSystem, 0);
+    BinkSetSoundSystem((void*)dummy_sound_system, 0);
 
     char gated[MAX_PATH], plain[MAX_PATH];
     GetTempPathA(MAX_PATH, gated);
@@ -311,4 +327,139 @@ TEST(BinkContainer, PlayingTracksNeedsTrackGateBit) {
 
     DeleteFileA(gated);
     DeleteFileA(plain);
+}
+
+// ============================================================================
+// orig 10008810..10008870: the track pick is NOT a scan for the gate bit.
+//   OpenFlags & 0x4000 == 0  -> always track 0 (default).
+//   OpenFlags & 0x4000       -> match g_soundTrackSelect against TrackIDs.
+// A multi-track file where track 1 has the gate but track 0 does not must
+// therefore yield playingtrack=-1 (gate-clear path at 10008A50), NOT track 1.
+// ============================================================================
+
+TEST(BinkContainer, DefaultTrackIsZeroNotFirstGated) {
+    BinkSetSoundSystem((void*)dummy_sound_system, 0);
+
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_default_track.bik");
+
+    // track 0: gate clear; track 1: gate set. OpenFlags=0 -> track 0 wins.
+    const u32 maxDecoded[2] = {69120, 3428};
+    const u32 rates[2] = {22050, 44100};
+    const u16 flags[2] = {0x2000, 0x8000 | 0x2000};
+    const u32 ids[2] = {0, 1};
+    CreateBikWithTracks(path, 64, 64, 1, 2, maxDecoded, rates, flags, ids);
+
+    HBINK b = BinkOpen(path, 0);
+    ASSERT_NE(b, (HBINK)NULL);
+    // Track 0 is chosen but its gate is clear -> 10008A50 forces -1.
+    EXPECT_EQ(((s32*)b)[492 / 4], -1)   << "gate-clear default track => -1";
+    EXPECT_EQ(((u32*)b)[560 / 4], 0u)   << "no playingtracks";
+    BinkClose(b);
+    DeleteFileA(path);
+}
+
+// ============================================================================
+// orig 1000883B..1000885F: OpenFlags & 0x4000 selects the track whose
+// TrackIDs entry equals g_soundTrackSelect. 10008870 resets the one-shot
+// global, so a second BinkOpen without a fresh BinkSetSoundTrack falls back
+// to -1 (the "select unset" branch).
+// ============================================================================
+
+TEST(BinkContainer, SoundTrackSelectMatchesTrackId) {
+    BinkSetSoundSystem((void*)dummy_sound_system, 0);
+
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_track_select.bik");
+
+    const u32 maxDecoded[2] = {69120, 3428};
+    const u32 rates[2] = {22050, 44100};
+    const u16 flags[2] = {0x8000, 0x8000 | 0x2000};
+    const u32 ids[2] = {100, 200};
+    CreateBikWithTracks(path, 64, 64, 1, 2, maxDecoded, rates, flags, ids);
+
+    // Select track id 200 -> index 1.
+    BinkSetSoundTrack((HBINK)(intptr_t)200);
+    HBINK b = BinkOpen(path, 0x4000);
+    ASSERT_NE(b, (HBINK)NULL);
+    EXPECT_EQ(((s32*)b)[492 / 4], 1)    << "select id 200 -> track index 1";
+    EXPECT_EQ(((u32*)b)[560 / 4], 1u)   << "playingtracks";
+    BinkClose(b);
+
+    // One-shot: the global was reset by the previous BinkOpen.
+    b = BinkOpen(path, 0x4000);
+    ASSERT_NE(b, (HBINK)NULL);
+    EXPECT_EQ(((s32*)b)[492 / 4], -1)   << "one-shot select consumed";
+    EXPECT_EQ(((u32*)b)[560 / 4], 0u)   << "no playingtracks";
+    BinkClose(b);
+
+    // Select a non-existent id -> -1.
+    BinkSetSoundTrack((HBINK)(intptr_t)999);
+    b = BinkOpen(path, 0x4000);
+    ASSERT_NE(b, (HBINK)NULL);
+    EXPECT_EQ(((s32*)b)[492 / 4], -1)   << "unknown id -> -1";
+    BinkClose(b);
+
+    DeleteFileA(path);
+}
+
+// ============================================================================
+// orig 100088AA..100088EE: BINKFRAMERATE (OpenFlags 0x1000) + BinkSetFrameRate
+// override rescales the sample rate so audio stays in sync with the new
+// playback speed:  freq = freq * (fileDiv * overrideRate) /
+//                            (fileRate * overrideDiv).
+// One-shot: BinkOpen consumes the override (resets [1003A070] to -1).
+// ============================================================================
+
+TEST(BinkContainer, BinkFrameRateOverrideRescalesFreq) {
+    BinkSetSoundSystem((void*)dummy_sound_system, 0);
+
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_frame_rate.bik");
+
+    // File is 30/1 fps, track freq 22050.
+    const u32 maxDecoded[1] = {69120};
+    const u32 rates[1] = {22050};
+    const u16 flags[1] = {0x8000};
+    const u32 ids[1] = {0};
+    CreateBikWithTracks(path, 64, 64, 1, 1, maxDecoded, rates, flags, ids);
+
+    // Override to 60/1 fps -> audio freq doubles: 22050 * (1*60)/(30*1) = 44100.
+    BinkSetFrameRate((void*)(intptr_t)60, (void*)(intptr_t)1);
+    HBINK b = BinkOpen(path, 0x1000);
+    ASSERT_NE(b, (HBINK)NULL);
+    EXPECT_EQ(g_last_devopen_freq, 44100u) << "60/1 override doubles 22050";
+    BinkClose(b);
+
+    // One-shot: override consumed, second open uses file rate (no rescale).
+    b = BinkOpen(path, 0x1000);
+    ASSERT_NE(b, (HBINK)NULL);
+    EXPECT_EQ(g_last_devopen_freq, 22050u) << "override consumed -> file rate";
+    BinkClose(b);
+
+    // Override to 15/1 fps -> audio freq halves: 22050 * (1*15)/(30*1) = 11025.
+    BinkSetFrameRate((void*)(intptr_t)15, (void*)(intptr_t)1);
+    b = BinkOpen(path, 0x1000);
+    ASSERT_NE(b, (HBINK)NULL);
+    EXPECT_EQ(g_last_devopen_freq, 11025u) << "15/1 override halves 22050";
+    BinkClose(b);
+
+    // Without BINKFRAMERATE flag the override is NOT consumed nor applied.
+    BinkSetFrameRate((void*)(intptr_t)60, (void*)(intptr_t)1);
+    b = BinkOpen(path, 0);
+    ASSERT_NE(b, (HBINK)NULL);
+    EXPECT_EQ(g_last_devopen_freq, 22050u) << "no BINKFRAMERATE -> no rescale";
+    BinkClose(b);
+
+    // The override survives the flag-less open; a later BINKFRAMERATE open
+    // still sees it (orig only consumes when 0x1000 is set).
+    b = BinkOpen(path, 0x1000);
+    ASSERT_NE(b, (HBINK)NULL);
+    EXPECT_EQ(g_last_devopen_freq, 44100u) << "override survives flag-less open";
+    BinkClose(b);
+
+    DeleteFileA(path);
 }
