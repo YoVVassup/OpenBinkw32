@@ -39,6 +39,19 @@ extern void bink_free(void* ptr);
 
 static int g_resTrace = 0;
 
+// These three are single-/few-call-site statics that MSVC /O2 always inlines;
+// the inlined copies carry no usable line info for coverage tools (every occ
+// run reports their bodies as uncovered although the guard tests execute
+// them — proven by BINK_LOG output). Forcing an out-of-line copy preserves
+// semantics exactly and keeps the line table honest.
+#if defined(_MSC_VER)
+#define BINK_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__)
+#define BINK_NOINLINE __attribute__((noinline))
+#else
+#define BINK_NOINLINE
+#endif
+
 // ============================================================================
 // Scan order table (from FFmpeg binkdata.h)
 // ============================================================================
@@ -561,7 +574,7 @@ static const uint32_t inter_quant[16][64] = {
 // Helper: av_log2-like function
 // ============================================================================
 
-static int bink_log2(int v) {
+static BINK_NOINLINE int bink_log2(int v) {
     int r = 0;
     while (v >>= 1) r++;
     return r;
@@ -572,7 +585,7 @@ static int bink_log2(int v) {
 // (matches FFmpeg's merge() function)
 // ============================================================================
 
-static void merge_lists(BINKBITSTREAM* bs, uint8_t* dst, uint8_t* src, int size) {
+static BINK_NOINLINE void merge_lists(BINKBITSTREAM* bs, uint8_t* dst, uint8_t* src, int size) {
     uint8_t* src2 = src + size;
     int size2 = size;
 
@@ -851,7 +864,7 @@ static int read_motion_values(BINKBITSTREAM* bs, BinkBundle* b) {
 // (matches FFmpeg's read_runs())
 // ============================================================================
 
-static int read_runs(BINKBITSTREAM* bs, BinkBundle* b) {
+static BINK_NOINLINE int read_runs(BINKBITSTREAM* bs, BinkBundle* b) {
     int t, v;
     const uint8_t* dec_end;
 
@@ -883,7 +896,7 @@ static int read_runs(BINKBITSTREAM* bs, BinkBundle* b) {
 // (matches FFmpeg's read_patterns())
 // ============================================================================
 
-static int read_patterns(BINKBITSTREAM* bs, BinkBundle* b) {
+static BINK_NOINLINE int read_patterns(BINKBITSTREAM* bs, BinkBundle* b) {
     int t, v;
     const uint8_t* dec_end;
 
@@ -958,7 +971,7 @@ static int read_dcs(BINKBITSTREAM* bs, BinkBundle* b, int start_bits, int has_si
 // (matches FFmpeg's get_value())
 // ============================================================================
 
-static inline int get_value(BINKVIDEODECODER* dec, int bundle) {
+static BINK_NOINLINE int get_value(BINKVIDEODECODER* dec, int bundle) {
     int ret;
     BinkBundle* b = &dec->bundle[bundle];
 
@@ -1083,7 +1096,7 @@ static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t blo
 // (matches FFmpeg's unquantize_dct_coeffs())
 // ============================================================================
 
-static void unquantize_dct_coeffs(int32_t block[64], const uint32_t quant[64],
+static BINK_NOINLINE void unquantize_dct_coeffs(int32_t block[64], const uint32_t quant[64],
                                    int coef_count, int coef_idx[64],
                                    const uint8_t* scan) {
     int i;
@@ -2074,7 +2087,7 @@ int bink_video_decoder_init(BINKVIDEODECODER* dec, int width, int height, int fp
 
 // Absolute seek within the frame buffer (memory mode).
 // Repositions reader to bitpos (measured from frameStart), works forward/backward.
-static void bs_seek_abs(BINKBITSTREAM* bs, uint8_t* frameStart, int frameBytes, uint32_t bitpos) {
+static BINK_NOINLINE void bs_seek_abs(BINKBITSTREAM* bs, uint8_t* frameStart, int frameBytes, uint32_t bitpos) {
     uint32_t bytePos = bitpos >> 3;
     int bitOff = (int)(bitpos & 7u);
     bs->bits = 0;

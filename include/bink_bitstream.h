@@ -26,80 +26,72 @@
 extern "C" {
 #endif
 
+#include <stddef.h>
+
 // ============================================================================
-// I/O vtable — function pointers for I/O operations
+// I/O state structure — 204 bytes (orig memset(a1, 0, 0xCC) in the init).
+// Offsets mirror binkw32_1.0q sub_100011B0 (init), sub_10001270 (read),
+// sub_10001320 (read_block), sub_10001660 (align), sub_100016C0 (setup),
+// sub_10001740 (close), sub_100017A0 (prefetch), sub_100015D0 (throttle).
 // ============================================================================
 
 typedef struct {
-    // Read bytes from current position (with seek if needed)
-    DWORD (__stdcall *read)(DWORD state, int8_t* seekPos, void* buffer, DWORD size);
-    // Read with seek and alignment
-    int (__stdcall *read_block)(void* state, DWORD size, int8_t* seekPos,
-                                 void** table, void* buffer, int readSize);
-    // Align to page boundary
-    unsigned int (__stdcall *align)(void* state, int size, int alignment);
-    // Setup read buffer
-    int (__stdcall *setup)(void* state, int size, int alignment,
-                            unsigned int bufferSize, int readAhead, int speed);
-    // Background read (prefetch)
+    // [0-5] +0..+23 — vtable slots (orig a1[0..5])
+    DWORD (__stdcall *read)(void* state, int8_t* seekPos, void* buffer, DWORD size);
+    DWORD (__stdcall *read_block)(void* state, int reserved, int8_t* seekPos,
+                                  void* buffer, DWORD size);
+    unsigned int (__stdcall *align)(void* state, int size);
+    int (__stdcall *setup)(void* state, void* bufAddr, unsigned int bufSize,
+                           int readAhead, int speed);
     DWORD (__stdcall *prefetch)(void* state);
-    // Close I/O
-    int (__stdcall *close)(void* state, int release);
-} BINKIO_VTABLE;
+    int (__stdcall *close)(void* state);
 
-// ============================================================================
-// I/O state structure (132 bytes, from decompilation)
-// ============================================================================
-
-typedef struct {
-    // [0-5]: I/O vtable function pointers
-    DWORD (__stdcall *read)(DWORD, int8_t*, void*, DWORD);
-    DWORD (__stdcall *readBlock)(void*, DWORD, int8_t, void**, void*, int);
-    DWORD (__stdcall *align)(void*, int, int);
-    DWORD (__stdcall *setup)(void*, int, int, unsigned int, int, int);
-    DWORD (__stdcall *prefetch)(void*);
-    DWORD (__stdcall *close)(void*, int);
-
-    // [6-18]: Reserved
-    DWORD reserved[13];
-
-    // [19]: File handle
-    HANDLE hFile;
-
-    // [20-27]: State fields
-    DWORD errorFlag;       // +28: set to 1 on read error
-    DWORD reserved2[7];    // +32..+56
-
-    // [15]: Buffer size
-    DWORD bufferSize;      // +60: read buffer size (e.g. 65536)
-
-    // [17]: Available bytes
-    DWORD available;       // +68: bytes available in buffer
-
-    // [18]: Unread bytes
-    DWORD unread;          // +72: bytes in buffer not yet consumed
-
-    // [19]: File handle (duplicate for vtable access)
-    HANDLE hFile2;         // +76: file handle
-
-    // [20-21]: File position tracking
-    DWORD filePos;         // +80: current logical position
-    DWORD lastReadPos;     // +84: position after last read
-
-    // [22]: Lock counter
-    int8_t lock;           // +96: interlocked lock for thread safety
-    DWORD lockCount;       // +100: lock count (spin while > 0)
-
-    // [25-29]: Read buffer management
-    DWORD bufStart;        // +100: buffer start position
-    DWORD bufEnd;          // +104: buffer end position
-    DWORD bufSize;         // +108: buffer size
-    DWORD bufPtr;          // +112: current read pointer in buffer
-    DWORD bufAvail;        // +116: bytes available from current position
-    DWORD fileSize;        // +120: total file size
-    DWORD readAhead;       // +124: read-ahead limit
-    DWORD bytesPerMs;      // +128: bytes per millisecond (speed control)
+    DWORD serviceArg;       // +24: HBINK serviced while the IO waits
+    DWORD eofFlag;          // +28: short ReadFile seen
+    DWORD inReadFlag;       // +32: 1 while inside ReadFile
+    DWORD prefetchedBytes;  // +36
+    DWORD prefetchFlag;     // +40: selects the prefetch timing bucket
+    DWORD readTimeTotal;    // +44
+    DWORD readBlockTime;    // +48: read_block elapsed accumulator
+    DWORD prefetchTimeA;    // +52
+    DWORD prefetchTimeB;    // +56
+    DWORD bufferSize;       // +60: page-truncated ring size
+    DWORD peakUnread;       // +64: high-water mark of unread
+    DWORD available;        // +68
+    DWORD unread;           // +72: bytes staged in the ring
+    HANDLE hFile;           // +76
+    DWORD filePos;          // +80: logical file position
+    DWORD lastReadPos;      // +84: position after the last read/seek
+    DWORD bufReadPtr;       // +88: ring read cursor
+    DWORD bufRemaining;     // +92
+    int8_t lock;            // +96: interlocked byte lock (pad to +100)
+    DWORD lockCount;        // +100: waiters spin here servicing serviceArg
+    DWORD bufStart;         // +104: ring base address
+    DWORD bufEnd;           // +108
+    DWORD bufPtr;           // +112: prefetch write address
+    DWORD noClose;          // +116: 1 = borrowed handle (0x800000 mode)
+    DWORD baseOffset;       // +120: added to every absolute seek
+    DWORD readAhead;        // +124
+    DWORD speed;            // +128: bytes/ms throttle (0 = off)
+    DWORD throttleDebt;     // +132
+    DWORD reserved[17];     // +136..+203 (orig zeroes through +203)
 } BINKIO_STATE;
+
+#ifdef __cplusplus
+static_assert(sizeof(BINKIO_STATE) == 204, "orig I/O state is 0xCC bytes");
+static_assert(offsetof(BINKIO_STATE, hFile) == 76, "handle must live at +76");
+static_assert(offsetof(BINKIO_STATE, lock) == 96, "byte lock must live at +96");
+static_assert(offsetof(BINKIO_STATE, lockCount) == 100, "lockCount must live at +100");
+static_assert(offsetof(BINKIO_STATE, baseOffset) == 120, "seek base must live at +120");
+static_assert(offsetof(BINKIO_STATE, throttleDebt) == 132, "throttle debt must live at +132");
+#else
+_Static_assert(sizeof(BINKIO_STATE) == 204, "orig I/O state is 0xCC bytes");
+_Static_assert(offsetof(BINKIO_STATE, hFile) == 76, "handle must live at +76");
+_Static_assert(offsetof(BINKIO_STATE, lock) == 96, "byte lock must live at +96");
+_Static_assert(offsetof(BINKIO_STATE, lockCount) == 100, "lockCount must live at +100");
+_Static_assert(offsetof(BINKIO_STATE, baseOffset) == 120, "seek base must live at +120");
+_Static_assert(offsetof(BINKIO_STATE, throttleDebt) == 132, "throttle debt must live at +132");
+#endif
 
 // ============================================================================
 // Bitstream reader context
@@ -134,12 +126,12 @@ typedef struct {
 // Initialization
 // ============================================================================
 
-// Initialize I/O vtable (sub_40D040)
-// vtable: output vtable (6 function pointers)
-// filename: path to file (or HANDLE if BINKFILEHANDLE flag)
-// flags: open flags (0x800000 = use handle directly)
+// Initialize I/O state (orig sub_100011B0)
+// io: state to zero (204 bytes) and wire up
+// filename: path to file (or a HANDLE when flags & 0x800000)
+// flags: 0x800000 = filename is really a HANDLE (borrowed, never closed)
 // Returns: 1 on success, 0 on failure
-int bink_io_init(BINKIO_VTABLE* vtable, const char* filename, uint32_t flags);
+int bink_io_init(BINKIO_STATE* io, const char* filename, uint32_t flags);
 
 // ============================================================================
 // Bit-level reading

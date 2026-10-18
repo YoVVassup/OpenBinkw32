@@ -34,6 +34,16 @@
 #include "bink_huffman.h"
 #include <string.h>
 
+#ifndef BINK_NOINLINE
+#if defined(_MSC_VER)
+#define BINK_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__)
+#define BINK_NOINLINE __attribute__((noinline))
+#else
+#define BINK_NOINLINE
+#endif
+#endif
+
 // ============================================================================
 // Code length lookup table (from decompilation byte_439E27)
 // Maps small values to code bit counts
@@ -62,7 +72,7 @@ void bink_huff_init(BINKHUFFCONTEXT* ctx) {
 // Read N bits from bitstream (helper)
 // ============================================================================
 
-static uint32_t read_bits(BINKBITSTREAM* bs, int n) {
+static BINK_NOINLINE uint32_t read_bits(BINKBITSTREAM* bs, int n) {
     return bink_bs_read_bits(bs, n);
 }
 

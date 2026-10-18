@@ -4,133 +4,353 @@
 // Based on reverse engineering of binkw32_1.0q.dll (Hex-Rays decompilation).
 // The I/O layer provides buffered file access with bit-level reading.
 //
-// Architecture from decompilation:
-// - sub_40D040: I/O vtable initialization (creates 6 function pointers)
-// - sub_40D100: Simple read (SeekFile + ReadFile)
-// - sub_40D1B0: Read with seek, alignment, and buffering
-// - sub_40D530: Page-aligned read (4KB boundary)
-// - sub_40D590: Setup read buffer with configurable parameters
-// - sub_40D680: Background prefetch read
-// - sub_40D620: Close and cleanup
+// Architecture from decompilation (orig image base 0x10000000):
+// - sub_100011B0: I/O state init — memset(state, 0, 0xCC), opens the file
+//                 (or borrows a HANDLE), installs all six vtable slots
+// - sub_10001270: Simple read (lock, seek + baseOffset, ReadFile, available)
+// - sub_10001320: Read with seek + ring refill + direct-file fallback
+// - sub_100015D0: Speed throttle (bytes/ms debt accumulator at +132)
+// - sub_10001660: Page-round a size (lock dance around the query)
+// - sub_100016C0: Ring setup (+88/104/108/112/60/92/72/124/128)
+// - sub_10001740: Close (skips CloseHandle for borrowed handles at +116)
+// - sub_100017A0: Background prefetch read (4KB into the ring)
 //
-// I/O State Layout (from decompilation):
-//   +0..+76:   vtable (6 pointers) + reserved
-//   +76:       file handle (HANDLE)
-//   +80:       current file position
-//   +84:       last read position
-//   +88:       buffer read pointer
-//   +92:       buffer bytes remaining
-//   +96:       lock (interlocked)
-//   +100:      lock count
-//   +104:      buffer start offset
-//   +108:      buffer end offset (bufStart + bufSize)
-//   +112:      buffer pointer (current read position)
-//   +116:      bytes available from current position
-//   +120:      file size
-//   +124:      read-ahead limit
-//   +128:      bytes per millisecond (speed)
+// State layout: see BINKIO_STATE in bink_bitstream.h (204 bytes, orig 0xCC).
 // ============================================================================
 
 #include "bink_bitstream.h"
 #include <stdio.h>
 #include <string.h>
 
+#ifndef BINK_NOINLINE
+#if defined(_MSC_VER)
+#define BINK_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+#define BINK_NOINLINE __attribute__((noinline))
+#else
+#define BINK_NOINLINE
+#endif
+#endif
+
+extern int __stdcall RADTimerRead(void);
+extern void __stdcall BinkService(void* bink);
+
 // ============================================================================
 // I/O vtable functions
 // ============================================================================
 
-// Simple read function (sub_40D100)
-// Reads from file at specified position
-static DWORD WINAPI bink_io_read(DWORD state, int8_t* seekPos, void* buffer, DWORD size) {
-    BINKIO_STATE* io = (BINKIO_STATE*)state;
+// The Windows SDK declares no 8-bit InterlockedIncrement/Decrement (only the
+// LONG/LONGLONG forms plus InterlockedExchange8), so the byte counter runs
+// as an exchange-CAS loop instead of the missing intrinsic.
+static BINK_NOINLINE int8_t bink_lock_inc(volatile int8_t* lock) {
+    int8_t old, next;
+    do {
+        old = *lock;
+        next = (int8_t)(old + 1);
+    } while (InterlockedExchange8(lock, next) != old);
+    return next;
+}
 
-    // Wait for any pending operations (simple spin)
-    while (io->lockCount > 0) {
-        Sleep(0);
+static BINK_NOINLINE int8_t bink_lock_dec(volatile int8_t* lock) {
+    int8_t old, next;
+    do {
+        old = *lock;
+        next = (int8_t)(old - 1);
+    } while (InterlockedExchange8(lock, next) != old);
+    return next;
+}
+
+// Orig pattern in every IO entry point: spin while a background prefetch is
+// parked on the state, keeping the app's BINK alive through serviceArg (+24).
+static BINK_NOINLINE void bink_io_wait(BINKIO_STATE* io) {
+    while (io->lockCount) {
+        Sleep(1);
+        if (io->serviceArg) BinkService((void*)(intptr_t)io->serviceArg);
     }
+}
 
-    // Seek if needed
+// orig sub_100015D0 — pace IO at speed bytes/ms (+128) using the +132 debt.
+static int bink_io_throttle(BINKIO_STATE* io, unsigned int bytes, int t0) {
+    int target = (int)(1000ULL * bytes / io->speed);
+    int now = RADTimerRead();
+    int debt = t0 + target - now + (int)io->throttleDebt;
+    io->throttleDebt = (DWORD)debt;
+    if (debt > 0) {
+        int v8;
+        do {
+            int v6, v7;
+            do {
+                Sleep(1);
+                v6 = RADTimerRead();
+                v7 = (int)io->throttleDebt;
+            } while (v6 - now < v7);
+            v8 = now - v6 + v7;
+            now = v6;
+            debt = v8;
+            io->throttleDebt = (DWORD)v8;
+        } while (v8 > 0);
+    }
+    return debt;
+}
+
+// Simple read function (orig sub_10001270)
+static DWORD WINAPI bink_io_read(void* state, int8_t* seekPos, void* buffer, DWORD size) {
+    BINKIO_STATE* io = (BINKIO_STATE*)state;
+    DWORD bytesRead = 0;
+    DWORD avail;
+
+    bink_lock_inc(&io->lock);
+    bink_io_wait(io);
+
+    // Seek if needed (absolute seeks are biased by the handle's base offset)
     if (seekPos != (int8_t*)-1 && io->filePos != (DWORD)(intptr_t)seekPos) {
-        SetFilePointer(io->hFile, (LONG)(intptr_t)seekPos, NULL, FILE_BEGIN);
+        SetFilePointer(io->hFile, (LONG)((DWORD)(intptr_t)seekPos + io->baseOffset),
+                       NULL, FILE_BEGIN);
         io->filePos = (DWORD)(intptr_t)seekPos;
     }
 
-    // Read from file
-    DWORD bytesRead = 0;
     ReadFile(io->hFile, buffer, size, &bytesRead, NULL);
     io->filePos += bytesRead;
     io->lastReadPos = io->filePos;
 
+    avail = io->readAhead - io->filePos;
+    if (avail >= io->bufferSize)
+        avail = io->bufferSize;
+    io->available = avail;
+
+    bink_lock_dec(&io->lock);
     return bytesRead;
 }
 
-// Close I/O (sub_40D620)
-static int WINAPI bink_io_close(void* state, int release) {
+// Read with seek, ring refill, and direct-file fallback (orig sub_10001320)
+static DWORD WINAPI bink_io_read_block(void* state, int reserved,
+                                       int8_t* seekPos, void* buffer, DWORD size) {
     BINKIO_STATE* io = (BINKIO_STATE*)state;
-    if (!release && io->hFile != INVALID_HANDLE_VALUE) {
-        CloseHandle(io->hFile);
-    }
-    return 0;
-}
+    DWORD total = 0;
+    DWORD want = size;
+    uint8_t* dst = (uint8_t*)buffer;
+    int locked = 0;
+    int t0, doneT;
+    (void)reserved;
 
-// Background prefetch (sub_40D680)
-static DWORD WINAPI bink_io_prefetch(void* state) {
-    BINKIO_STATE* io = (BINKIO_STATE*)state;
-    if (io->errorFlag) return 0;
+    if (io->eofFlag) return 0;
 
-    InterlockedIncrement(&io->lockCount);
-    InterlockedIncrement8(&io->lock);
+    t0 = RADTimerRead();
 
-    if (io->lockCount == 1 && io->lock == 1) {
-        if (io->available < 0x1000 || (io->readAhead - io->filePos) < 0x1000) {
-            io->available = io->unread;
+    if (seekPos != (int8_t*)-1 && io->lastReadPos != (DWORD)(intptr_t)seekPos) {
+        DWORD target = (DWORD)(intptr_t)seekPos;
+        locked = 1;
+        bink_lock_inc(&io->lock);
+        bink_io_wait(io);
+        if (target <= io->lastReadPos || target > io->filePos) {
+            // Outside the buffered window: hard seek and drop the ring.
+            SetFilePointer(io->hFile, (LONG)(target + io->baseOffset), NULL, FILE_BEGIN);
+            io->filePos = target;
+            io->lastReadPos = target;
+            io->bufRemaining = io->bufferSize;
+            io->unread = 0;
+            io->bufReadPtr = io->bufStart;
+            io->bufPtr = io->bufStart;
         } else {
-            DWORD startTime = GetTickCount();
-            io->errorFlag = 1;
-
-            DWORD bytesRead = 0;
-            ReadFile(io->hFile, (void*)io->bufPtr, 0x1000, &bytesRead, NULL);
-
-            io->errorFlag = 0;
-            if (bytesRead < 0x1000) {
-                io->errorFlag = 1;
-            }
-
-            io->filePos += bytesRead;
-            io->bufPtr += bytesRead;
-            if (io->bufPtr >= io->bufEnd) {
-                io->bufPtr = io->bufStart;
-            }
-            io->available -= bytesRead;
-            io->unread += bytesRead;
-            if (io->unread > io->bufferSize) {
-                io->unread = io->bufferSize;
-            }
+            // Inside the window: slide the ring cursors instead of seeking.
+            DWORD delta = target - io->lastReadPos;
+            io->lastReadPos = target;
+            io->bufRemaining += delta;
+            io->unread -= delta;
+            io->bufReadPtr += delta;
+            if (io->bufReadPtr > io->bufEnd)
+                io->bufReadPtr -= io->bufferSize;
         }
     }
 
-    InterlockedDecrement8(&io->lock);
-    InterlockedDecrement(&io->lockCount);
-    return 0;
+    for (;;) {
+        if (io->unread) {
+            DWORD n = io->unread;
+            uint8_t* src;
+            DWORD toEnd;
+            if (n > want) n = want;
+            src = (uint8_t*)(intptr_t)io->bufReadPtr;
+            want -= n;
+            io->lastReadPos += n;
+            total += n;
+            toEnd = io->bufEnd - (DWORD)(intptr_t)src;
+            if (toEnd > n) {
+                memcpy(dst, src, n);
+                dst += n;
+                io->bufReadPtr += n;
+                io->unread -= n;
+                io->bufRemaining += n;
+            } else {
+                memcpy(dst, src, toEnd);
+                dst += toEnd;
+                io->bufReadPtr = io->bufStart;
+                n -= toEnd;
+                io->unread -= toEnd;
+                io->bufRemaining += toEnd;
+                if (n) {
+                    src = (uint8_t*)(intptr_t)io->bufReadPtr;
+                    memcpy(dst, src, n);
+                    dst += n;
+                    io->bufReadPtr += n;
+                    io->unread -= n;
+                    io->bufRemaining += n;
+                }
+            }
+        }
+        if (!want) break;
+        if (locked) break;
+        locked = 1;
+        bink_lock_inc(&io->lock);
+        bink_io_wait(io);
+    }
+
+    if (want) {
+        DWORD n = 0;
+        int t1 = RADTimerRead();
+        int now;
+        ReadFile(io->hFile, dst, want, &n, NULL);
+        if (n < want) io->eofFlag = 1;
+        io->filePos += n;
+        io->lastReadPos += n;
+        io->prefetchedBytes += n;
+        total += n;
+        if (io->speed) bink_io_throttle(io, n, t1);
+        now = RADTimerRead();
+        io->readTimeTotal += (DWORD)(now - t1);
+        doneT = now;
+    } else {
+        doneT = RADTimerRead();
+    }
+    io->readBlockTime += (DWORD)(doneT - t0);
+
+    {
+        DWORD avail = io->readAhead - io->lastReadPos;
+        if (avail >= io->bufferSize)
+            avail = io->bufferSize;
+        io->available = avail;
+        if (io->unread + 4096 > io->available)
+            io->available = io->unread;
+    }
+
+    if (locked)
+        bink_lock_dec(&io->lock);
+    return total;
+}
+
+// Page-round a size (orig sub_10001660)
+static unsigned int WINAPI bink_io_align(void* state, int size) {
+    BINKIO_STATE* io = (BINKIO_STATE*)state;
+    bink_lock_inc(&io->lock);
+    bink_io_wait(io);
+    bink_lock_dec(&io->lock);
+    return ((unsigned int)size + 4095) >> 12 << 12;
+}
+
+// Ring setup (orig sub_100016C0)
+static int WINAPI bink_io_setup(void* state, void* bufAddr, unsigned int bufSize,
+                                int readAhead, int speed) {
+    BINKIO_STATE* io = (BINKIO_STATE*)state;
+    unsigned int pageSize = bufSize >> 12 << 12;
+    DWORD addr = (DWORD)(intptr_t)bufAddr;
+
+    bink_lock_inc(&io->lock);
+    bink_io_wait(io);
+    io->bufStart = addr;
+    io->bufReadPtr = addr;
+    io->bufPtr = addr;
+    io->bufEnd = addr + pageSize;
+    io->bufferSize = pageSize;
+    io->bufRemaining = pageSize;
+    io->unread = 0;
+    io->readAhead = (DWORD)readAhead;
+    io->speed = (DWORD)speed;
+    bink_lock_dec(&io->lock);
+    return (int)(intptr_t)((char*)io + 96);
+}
+
+// Close I/O (orig sub_10001740): one argument; borrowed handles (+116) stay open.
+static int WINAPI bink_io_close(void* state) {
+    BINKIO_STATE* io = (BINKIO_STATE*)state;
+    bink_lock_inc(&io->lock);
+    bink_io_wait(io);
+    if (!io->noClose)
+        CloseHandle(io->hFile);
+    bink_lock_dec(&io->lock);
+    return (int)(intptr_t)((char*)io + 96);
+}
+
+// Background prefetch (orig sub_100017A0)
+static DWORD WINAPI bink_io_prefetch(void* state) {
+    BINKIO_STATE* io = (BINKIO_STATE*)state;
+    DWORD result = 0;
+    DWORD prefetchFlag = io->prefetchFlag;   // +40 read before locking
+    int contended = 0;
+
+    if (io->eofFlag) return 0;
+
+    InterlockedIncrement((volatile LONG*)&io->lockCount);
+    bink_lock_inc(&io->lock);
+
+    if (io->lockCount == 1 && io->lock == 1) {
+        if (io->bufRemaining < 0x1000 || (io->readAhead - io->filePos) < 0x1000) {
+            io->available = io->unread;
+        } else {
+            DWORD n = 0;
+            int t0 = RADTimerRead();
+            io->inReadFlag = 1;
+            ReadFile(io->hFile, (void*)(intptr_t)io->bufPtr, 0x1000, &n, NULL);
+            io->inReadFlag = 0;
+            if (n < 0x1000) io->eofFlag = 1;
+            io->prefetchedBytes += n;
+            io->filePos += n;
+            io->bufPtr += n;
+            if (io->bufPtr >= io->bufEnd)
+                io->bufPtr = io->bufStart;
+            io->bufRemaining -= n;
+            io->unread += n;
+            if (io->unread > io->peakUnread)
+                io->peakUnread = io->unread;
+            if (io->speed) bink_io_throttle(io, n, t0);
+            {
+                DWORD elapsed = (DWORD)(RADTimerRead() - t0);
+                io->readTimeTotal += elapsed;
+                if (prefetchFlag || io->prefetchFlag)
+                    io->prefetchTimeB += elapsed;
+                else
+                    io->prefetchTimeA += elapsed;
+            }
+            result = n;
+        }
+    } else {
+        contended = 1;
+        result = (DWORD)-1;
+    }
+
+    bink_lock_dec(&io->lock);
+    InterlockedDecrement((volatile LONG*)&io->lockCount);
+    if (contended) Sleep(1);
+    return result;
 }
 
 // ============================================================================
-// I/O initialization (sub_40D040)
+// I/O initialization (orig sub_100011B0)
 // ============================================================================
 
-int bink_io_init(BINKIO_VTABLE* vtable, const char* filename, uint32_t flags) {
-    memset(vtable, 0, sizeof(BINKIO_VTABLE));
-
+int bink_io_init(BINKIO_STATE* io, const char* filename, uint32_t flags) {
     HANDLE hFile;
 
+    memset(io, 0, sizeof(BINKIO_STATE));   // orig memset(a1, 0, 0xCC)
+
     if (flags & 0x800000) {
-        // Use existing handle
+        // Borrowed handle: never closed (+116), seeks biased by its position
         hFile = (HANDLE)(intptr_t)filename;
+        io->hFile = hFile;
+        io->noClose = 1;
+        io->baseOffset = (DWORD)SetFilePointer(hFile, 0, NULL, FILE_CURRENT);
     } else {
-        // Open file with shared read access
         hFile = CreateFileA(filename, GENERIC_READ, FILE_SHARE_READ,
                             NULL, OPEN_EXISTING,
-                            FILE_ATTRIBUTE_NORMAL | 0x00800080, // sequential + no buffering
+                            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN,
                             NULL);
 
         if (hFile == INVALID_HANDLE_VALUE) {
@@ -138,22 +358,23 @@ int bink_io_init(BINKIO_VTABLE* vtable, const char* filename, uint32_t flags) {
             hFile = CreateFileA(filename, GENERIC_READ,
                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                 NULL, OPEN_EXISTING,
-                                FILE_ATTRIBUTE_NORMAL | 0x00800080,
+                                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN,
                                 NULL);
         }
 
         if (hFile == INVALID_HANDLE_VALUE) {
             return 0;
         }
+        io->hFile = hFile;
     }
 
-    // Store file handle in vtable slot [19] (offset 76 in state)
-    // The vtable is actually a 132-byte state structure, not just 6 pointers
-    // But for now we use a simpler approach
-
-    // Set up function pointers
-    vtable->read = bink_io_read;
-    // Other functions left as NULL for now (can be implemented later)
+    // orig assigns all six slots before returning success
+    io->read = bink_io_read;
+    io->read_block = bink_io_read_block;
+    io->align = bink_io_align;
+    io->setup = bink_io_setup;
+    io->prefetch = bink_io_prefetch;
+    io->close = bink_io_close;
 
     return 1;
 }

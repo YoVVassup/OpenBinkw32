@@ -46,7 +46,7 @@ static int seek_set(void* handle, u32 offset) {
 // CRC32 for .mix filename resolution (RA2 convention)
 // ============================================================================
 
-static u32 crc32_compute(const void* data, int len) {
+static BINK_NOINLINE u32 crc32_compute(const void* data, int len) {
     u32 crc = 0xFFFFFFFF;
     const u8* p = (const u8*)data;
     for (int i = 0; i < len; i++) {
@@ -294,7 +294,10 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
 void bink_container_close(BINKSTRUCT* bink) {
     if (!bink) return;
 
-    if (bink->FileHandle && bink->FileHandle != INVALID_HANDLE_VALUE && !bink->UseHandle) {
+    // (void*)1 is the FFmpeg-mode sentinel set by BinkOpen (binkw32.c:846) —
+    // container_open never ran on that path, so there is no real handle here.
+    if (bink->FileHandle && bink->FileHandle != INVALID_HANDLE_VALUE &&
+        bink->FileHandle != (void*)1 && !bink->UseHandle) {
         CloseHandle(bink->FileHandle);
     }
 

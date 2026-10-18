@@ -20,6 +20,7 @@ static char* trim(char* s) {
 }
 
 void bink_config_load(BinkConfig* cfg, const char* path) {
+    if (!cfg || !path) return;
     FILE* f = fopen(path, "r");
     if (!f) return;
     char line[256];

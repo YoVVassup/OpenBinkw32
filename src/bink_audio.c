@@ -9,6 +9,16 @@
 #include "bink_bitstream.h"
 #include "bink_rdft.h"
 #include "bink_log.h"
+
+#ifndef BINK_NOINLINE
+#if defined(_MSC_VER)
+#define BINK_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__)
+#define BINK_NOINLINE __attribute__((noinline))
+#else
+#define BINK_NOINLINE
+#endif
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -65,7 +75,7 @@ typedef struct { float re; float im; } cmplx_f;
 // Output: n complex DFT coefficients in data[]
 // ============================================================================
 
-static void fft_radix2(cmplx_f* data, int n, int inverse) {
+static BINK_NOINLINE void fft_radix2(cmplx_f* data, int n, int inverse) {
     // Bit-reversal permutation
     for (int i = 1, j = 0; i < n; i++) {
         int bit = n >> 1;
@@ -128,7 +138,7 @@ static void fft_radix2(cmplx_f* data, int n, int inverse) {
 // via fft(N)*N/2, so downstream overlap-add/conversion is unchanged.
 // ============================================================================
 
-static void inverse_rdft(BINKAUDIO* audio, float* out, const float* in, int N) {
+static BINK_NOINLINE void inverse_rdft(BINKAUDIO* audio, float* out, const float* in, int N) {
     float* a = audio->rdftA;
     int k;
 
@@ -194,7 +204,7 @@ static const float bink_undecibel[96] = {
 // the 2N-point scratch buffer is audio->dctScratch. No per-call malloc.
 // ============================================================================
 
-static void idct3(BINKAUDIO* audio, float* out, const float* in, int n) {
+static BINK_NOINLINE void idct3(BINKAUDIO* audio, float* out, const float* in, int n) {
     cmplx_f* a = (cmplx_f*)audio->dctScratch;
     const cmplx_f* tw = (const cmplx_f*)audio->dctTwiddle;
     int m;
@@ -344,7 +354,7 @@ int bink_audio_init(BINKAUDIO* audio, int sampleRate, int channels, int useDct) 
 // Returns samples per channel accumulated (0 on failure).
 // ============================================================================
 
-static int acc_ensure(BINKAUDIO* audio, int need) {
+static BINK_NOINLINE int acc_ensure(BINKAUDIO* audio, int need) {
     if (audio->accCap >= need) return 1;
     int cap = audio->accCap ? audio->accCap : audio->frameLen;
     while (cap < need) cap *= 2;
@@ -453,7 +463,7 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
                     // Fill with zeros
                     memset(coeffs + i, 0, (j - i) * sizeof(float));
                     i = j;
-                    while (k < numBands && audio->bands[k] < i)
+                    while (k < numBands && audio->bands[k] < (unsigned int)i)
                         q = quant[k++];
                 } else {
                     while (i < j) {

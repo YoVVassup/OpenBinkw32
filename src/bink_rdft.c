@@ -20,6 +20,16 @@
 #include "bink_rdft.h"
 #include <math.h>
 
+#ifndef BINK_NOINLINE
+#if defined(_MSC_VER)
+#define BINK_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+#define BINK_NOINLINE __attribute__((noinline))
+#else
+#define BINK_NOINLINE
+#endif
+#endif
+
 #define CDFT_RECURSIVE_N 512
 
 static void makewt(int nw, int* ip, float* w);
@@ -373,7 +383,7 @@ static void rftbsub(int n, float* a, int nc, float* c, int cP);
         }
     }
 
-        static void bitrv216(float* a)
+static BINK_NOINLINE void bitrv216(float* a)
     {
         float x1r, x1i, x2r, x2i, x3r, x3i, x4r, x4i, x5r, x5i, x7r, x7i, x8r, x8i, x10r, x10i, x11r, x11i, x12r, x12i, x13r, x13i, x14r, x14i;
 
@@ -427,7 +437,7 @@ static void rftbsub(int n, float* a, int nc, float* c, int cP);
         a[29] = x7i;
     }
 
-        static void bitrv216neg(float* a)
+static BINK_NOINLINE void bitrv216neg(float* a)
     {
         float x1r, x1i, x2r, x2i, x3r, x3i, x4r, x4i, x5r, x5i, x6r, x6i, x7r, x7i, x8r, x8i, x9r, x9i, x10r, x10i, x11r, x11i, x12r, x12i, x13r, x13i, x14r, x14i, x15r, x15i;
 
@@ -493,7 +503,7 @@ static void rftbsub(int n, float* a, int nc, float* c, int cP);
         a[31] = x8i;
     }
 
-        static void bitrv208(float* a)
+static BINK_NOINLINE void bitrv208(float* a)
     {
         float x1r, x1i, x3r, x3i, x4r, x4i, x6r, x6i;
 
@@ -515,7 +525,7 @@ static void rftbsub(int n, float* a, int nc, float* c, int cP);
         a[13] = x3i;
     }
 
-        static void bitrv208neg(float* a)
+static BINK_NOINLINE void bitrv208neg(float* a)
     {
         float x1r, x1i, x2r, x2i, x3r, x3i, x4r, x4i, x5r, x5i, x6r, x6i, x7r, x7i;
 
@@ -995,7 +1005,7 @@ static void rftbsub(int n, float* a, int nc, float* c, int cP);
         }
     }
 
-        static void cftexp1(int n, float* a, int aP, int nw, float* w)
+static BINK_NOINLINE void cftexp1(int n, float* a, int aP, int nw, float* w)
     {
         int j, k, l;
 
@@ -1030,7 +1040,7 @@ static void rftbsub(int n, float* a, int nc, float* c, int cP);
         cftfx41(l, a, aP + n - l, nw, w);
     }
 
-        static void cftexp2(int n, float* a, int aP, int nw, float* w)
+static BINK_NOINLINE void cftexp2(int n, float* a, int aP, int nw, float* w)
     {
         int j, k, l, m;
 
@@ -1810,7 +1820,7 @@ static void rftbsub(int n, float* a, int nc, float* c, int cP);
         a[aP + 15] = x0i - x1r;
     }
 
-        static void cftf040(float* a)
+static BINK_NOINLINE void cftf040(float* a)
     {
         float x0r, x0i, x1r, x1i, x2r, x2i, x3r, x3i;
 
@@ -1832,7 +1842,7 @@ static void rftbsub(int n, float* a, int nc, float* c, int cP);
         a[7] = x1i - x3r;
     }
 
-        static void cftb040(float* a)
+static BINK_NOINLINE void cftb040(float* a)
     {
         float x0r, x0i, x1r, x1i, x2r, x2i, x3r, x3i;
 
@@ -1866,7 +1876,7 @@ static void rftbsub(int n, float* a, int nc, float* c, int cP);
         a[3] = x0i;
     }
 
-        static void rftfsub(int n, float* a, int nc, float* c, int cP)
+static BINK_NOINLINE void rftfsub(int n, float* a, int nc, float* c, int cP)
     {
         int j, k, kk, ks, m;
         float wkr, wki, xr, xi, yr, yi;
@@ -1891,7 +1901,7 @@ static void rftbsub(int n, float* a, int nc, float* c, int cP);
         }
     }
 
-        static void rftbsub(int n, float* a, int nc, float* c, int cP)
+static BINK_NOINLINE void rftbsub(int n, float* a, int nc, float* c, int cP)
     {
         int j, k, kk, ks, m;
         float wkr, wki, xr, xi, yr, yi;
@@ -2011,7 +2021,7 @@ static void makewt(int nw, int* ip, float* w)
     }
 }
 
-static void makect(int nc, int* ip, float* c, int cP)
+static BINK_NOINLINE void makect(int nc, int* ip, float* c, int cP)
 {
     int j, nch;
     float delta;

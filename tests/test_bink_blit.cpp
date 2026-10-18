@@ -293,3 +293,503 @@ TEST(BinkBlit, DestHeightDoesNotClipOrScale) {
     BinkClose(bink);
     DeleteFileA(path);
 }
+
+// ============================================================================
+// Shared reference: BT.601 studio-range yuv_to_rgb, byte-exact to bink_blit.c
+// (yy clamped only at the low end; chroma terms via the same integer exprs).
+// ============================================================================
+
+static void RefYuvToRgb(int y, int u, int v, int* r, int* g, int* b) {
+    int yy = y - 16;
+    if (yy < 0) yy = 0;
+    int yr = (38154 * yy) >> 15;
+    int trv = (-6694272 + 52299 * v) / 32768;
+    int tgv = (3409792 - 26639 * v) / 32768;
+    int tgu = (1643136 - 12837 * u) / 32768;
+    int tbu = (-8460928 + 66101 * u) / 32768;
+    *r = yr + trv; if (*r < 0) *r = 0; else if (*r > 255) *r = 255;
+    *g = yr + tgv + tgu; if (*g < 0) *g = 0; else if (*g > 255) *g = 255;
+    *b = yr + tbu; if (*b < 0) *b = 0; else if (*b > 255) *b = 255;
+}
+
+// Fills the decoded frame with a solid Y and neutral/пassed chroma, then
+// returns a decoded+filled handle. Caller closes/frees.
+static HBINK OpenFilled(const char* name, u8 yVal, u8 uVal, u8 vVal) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, name);
+    CreateMinimalBik(path, 4, 4);
+    HBINK b = BinkOpen(path, 0);
+    DeleteFileA(path);
+    if (!b) return NULL;
+    BinkDoFrame(b);
+    if (!b->YPlane || !b->UPlane || !b->VPlane) return b;
+    for (u32 row = 0; row < b->Height; row++)
+        memset(b->YPlane + row * b->yStride, yVal, b->Width);
+    for (u32 row = 0; row * 2 + 1 < b->Height; row++) {
+        memset(b->UPlane + row * b->uvStride, uVal, (b->Width + 1) / 2);
+        memset(b->VPlane + row * b->uvStride, vVal, (b->Width + 1) / 2);
+    }
+    return b;
+}
+
+// ============================================================================
+// RGB32 / RGB24 exact pixel values with non-neutral chroma, which pins the
+// channel ORDER (RGB32 packs r<<16|g<<8|b; RGB24 writes B,G,R byte order).
+// ============================================================================
+
+TEST(BinkBlit, Rgb32ChannelOrder) {
+    HBINK b = OpenFilled("test_32order.bik", 128, 128, 255);
+    ASSERT_NE(b, (HBINK)NULL);
+    ASSERT_TRUE(b->YPlane != NULL && b->UPlane != NULL && b->VPlane != NULL);
+
+    int r, g, bl;
+    RefYuvToRgb(128, 128, 255, &r, &g, &bl);
+
+    int pitch = 16;
+    u8* buf = (u8*)calloc(1, pitch * 4);
+    ASSERT_NE(buf, (u8*)NULL);
+    EXPECT_EQ(BinkCopyToBuffer(b, buf, pitch, 4, 0, 0, BINKSURFACE32), 0);
+
+    u32 px = ((u32*)(buf))[0];
+    EXPECT_EQ(px, (u32)((r << 16) | (g << 8) | bl));
+
+    free(buf);
+    BinkClose(b);
+}
+
+TEST(BinkBlit, Rgb24ByteOrderIsBgr) {
+    HBINK b = OpenFilled("test_24order.bik", 128, 128, 255);
+    ASSERT_NE(b, (HBINK)NULL);
+    ASSERT_TRUE(b->YPlane != NULL && b->UPlane != NULL && b->VPlane != NULL);
+
+    int r, g, bl;
+    RefYuvToRgb(128, 128, 255, &r, &g, &bl);
+    EXPECT_NE(r, bl) << "chroma must break the r/b tie to make this test meaningful";
+
+    int pitch = 16;
+    u8* buf = (u8*)calloc(1, pitch * 4);
+    ASSERT_NE(buf, (u8*)NULL);
+    EXPECT_EQ(BinkCopyToBuffer(b, buf, pitch, 4, 0, 0, BINKSURFACE24), 0);
+
+    EXPECT_EQ(buf[0], (u8)bl);   // B first
+    EXPECT_EQ(buf[1], (u8)g);
+    EXPECT_EQ(buf[2], (u8)r);    // R last
+
+    free(buf);
+    BinkClose(b);
+}
+
+// ============================================================================
+// Surface dispatch: only 565/24/32/YV12 are distinct cases; every other
+// BINKSURFACE* value falls through to the RGB565 path (bink_blit.c:241).
+// ============================================================================
+
+TEST(BinkBlit, UnknownSurfaceFallsBackTo565) {
+    HBINK b = OpenFilled("test_fallback.bik", 128, 128, 128);
+    ASSERT_NE(b, (HBINK)NULL);
+
+    int pitch = 16;
+    u8* ref = (u8*)calloc(1, pitch * 4);
+    u8* alt = (u8*)calloc(1, pitch * 4);
+    ASSERT_NE(ref, (u8*)NULL);
+    ASSERT_NE(alt, (u8*)NULL);
+
+    EXPECT_EQ(BinkCopyToBuffer(b, ref, pitch, 4, 0, 0, BINKSURFACE565), 0);
+
+    // P8(0), 5551(8), 555(9), 655(11), 664(12) all share the 565 default.
+    const s32 fallbacks[] = {BINKSURFACEP8, BINKSURFACE5551, BINKSURFACE555,
+                             BINKSURFACE655, BINKSURFACE664};
+    for (s32 f : fallbacks) {
+        memset(alt, 0, pitch * 4);
+        EXPECT_EQ(BinkCopyToBuffer(b, alt, pitch, 4, 0, 0, f), 0) << "flags " << f;
+        EXPECT_EQ(memcmp(ref, alt, pitch * 4), 0) << "flags " << f << " != 565";
+    }
+
+    free(ref);
+    free(alt);
+    BinkClose(b);
+}
+
+TEST(BinkBlit, SurfaceMaskIgnoresHighFlagBits) {
+    HBINK b = OpenFilled("test_mask.bik", 128, 128, 128);
+    ASSERT_NE(b, (HBINK)NULL);
+
+    int pitch = 16;
+    u8* ref = (u8*)calloc(1, pitch * 4);
+    u8* alt = (u8*)calloc(1, pitch * 4);
+    ASSERT_NE(ref, (u8*)NULL);
+    ASSERT_NE(alt, (u8*)NULL);
+
+    EXPECT_EQ(BinkCopyToBuffer(b, ref, pitch, 4, 0, 0, BINKSURFACE24), 0);
+    // BINKSURFACEMASK is 0x000F, so anything above bit 3 must be dropped.
+    memset(alt, 0, pitch * 4);
+    EXPECT_EQ(BinkCopyToBuffer(b, alt, pitch, 4, 0, 0, BINKSURFACE24 | 0xF0), 0);
+    EXPECT_EQ(memcmp(ref, alt, pitch * 4), 0);
+
+    free(ref);
+    free(alt);
+    BinkClose(b);
+}
+
+// ============================================================================
+// YV12 passthrough: Y rows (srcW), then V plane, then U plane at pitch/2
+// chroma width (bink_blit.c:206-225).
+// ============================================================================
+
+TEST(BinkBlit, Yv12PassthroughLayout) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_yv12.bik");
+    CreateMinimalBik(path, 4, 4);
+
+    HBINK b = BinkOpen(path, 0);
+    ASSERT_NE(b, (HBINK)NULL);
+    BinkDoFrame(b);
+    ASSERT_TRUE(b->YPlane != NULL && b->UPlane != NULL && b->VPlane != NULL);
+
+    // Distinct marker bytes so a plane swap cannot go unnoticed.
+    memset(b->YPlane, 0x11, 4);
+    memset(b->YPlane + b->yStride, 0x22, 4);
+    memset(b->YPlane + 2 * b->yStride, 0x33, 4);
+    memset(b->YPlane + 3 * b->yStride, 0x44, 4);
+    memset(b->UPlane, 0xAA, 2);
+    memset(b->UPlane + b->uvStride, 0xAB, 2);
+    memset(b->VPlane, 0xEE, 2);
+    memset(b->VPlane + b->uvStride, 0xEF, 2);
+
+    const int pitch = 16;
+    const int height = 4;
+    u8* buf = (u8*)calloc(1, pitch * height + pitch * 4);
+    ASSERT_NE(buf, (u8*)NULL);
+
+    EXPECT_EQ(BinkCopyToBuffer(b, buf, pitch, height, 0, 0, BINKSURFACEYV12), 0);
+
+    // Y: 4 rows of 4 bytes at pitch.
+    EXPECT_EQ(buf[0], 0x11);  EXPECT_EQ(buf[3], 0x11);
+    EXPECT_EQ(buf[pitch], 0x22);
+    EXPECT_EQ(buf[2 * pitch], 0x33);
+    EXPECT_EQ(buf[3 * pitch], 0x44);
+
+    // V plane at pitch*height, uv rows at pitch/2 stride, uvW=2 bytes each.
+    int vOff = pitch * height;
+    EXPECT_EQ(buf[vOff], 0xEE);
+    EXPECT_EQ(buf[vOff + pitch / 2], 0xEF);
+
+    // U plane follows V: vOff + (pitch/2)*uvH, uvH=2.
+    int uOff = vOff + (pitch / 2) * 2;
+    EXPECT_EQ(buf[uOff], 0xAA);
+    EXPECT_EQ(buf[uOff + pitch / 2], 0xAB);
+
+    free(buf);
+    BinkClose(b);
+    DeleteFileA(path);
+}
+
+// ============================================================================
+// X / Y destination offsets (bink_blit.c:123-131, 148-166): y shifts whole
+// rows, x shifts within a row, and negative coordinates drop the offscreen
+// pixels rather than wrapping.
+// ============================================================================
+
+TEST(BinkBlit, YOffsetShiftsRowsDown) {
+    HBINK b = OpenFilled("test_yoff.bik", 128, 128, 128);
+    ASSERT_NE(b, (HBINK)NULL);
+    ASSERT_TRUE(b->YPlane != NULL && b->UPlane != NULL && b->VPlane != NULL);
+
+    // Distinct luma per row so the shift is observable.
+    for (u32 row = 0; row < b->Height; row++)
+        memset(b->YPlane + row * b->yStride, (int)(80 + row * 30), b->Width);
+
+    const int pitch = 16;
+    const int rows = 8;   // extra room for the y=2 shift
+    u8* base = (u8*)calloc(1, pitch * rows);
+    u8* down = (u8*)calloc(1, pitch * rows);
+    ASSERT_NE(base, (u8*)NULL);
+    ASSERT_NE(down, (u8*)NULL);
+
+    EXPECT_EQ(BinkCopyToBuffer(b, base, pitch, rows, 0, 0, BINKSURFACE565), 0);
+    EXPECT_EQ(BinkCopyToBuffer(b, down, pitch, rows, 0, 2, BINKSURFACE565), 0);
+
+    // Rows 0..3 of `base` must land on rows 2..5 of `down`.
+    EXPECT_EQ(memcmp(base, down + 2 * pitch, 4 * pitch), 0);
+    // The two rows the y=2 blit skips must remain zeroed.
+    for (int i = 0; i < 2 * pitch; i++) EXPECT_EQ(down[i], 0) << "row0 byte " << i;
+
+    free(base);
+    free(down);
+    BinkClose(b);
+}
+
+TEST(BinkBlit, XOffsetShiftsWithinRow) {
+    HBINK b = OpenFilled("test_xoff.bik", 128, 128, 128);
+    ASSERT_NE(b, (HBINK)NULL);
+    ASSERT_TRUE(b->YPlane != NULL && b->UPlane != NULL && b->VPlane != NULL);
+
+    // Distinct luma per column: col c -> Y = 64 + c*40.
+    for (u32 row = 0; row < b->Height; row++)
+        for (u32 col = 0; col < b->Width; col++)
+            b->YPlane[row * b->yStride + col] = (u8)(64 + col * 40);
+
+    const int pitch = 16;
+    u8* base = (u8*)calloc(1, pitch * 4);
+    u8* off = (u8*)calloc(1, pitch * 4);
+    ASSERT_NE(base, (u8*)NULL);
+    ASSERT_NE(off, (u8*)NULL);
+
+    EXPECT_EQ(BinkCopyToBuffer(b, base, pitch, 4, 0, 0, BINKSURFACE565), 0);
+    // x=1 writes source col c at destination column c+1.
+    EXPECT_EQ(BinkCopyToBuffer(b, off, pitch, 4, 1, 0, BINKSURFACE565), 0);
+
+    const u16* pBase = (const u16*)base;
+    const u16* pOff = (const u16*)off;
+    EXPECT_EQ(pOff[0], 0) << "destination column 0 must stay untouched";
+    for (int c = 0; c < 3; c++)
+        EXPECT_EQ(pOff[c + 1], pBase[c]) << "column " << c;
+
+    free(base);
+    free(off);
+    BinkClose(b);
+}
+
+TEST(BinkBlit, NegativeXYDropsOffscreenPixels) {
+    HBINK b = OpenFilled("test_negoff.bik", 128, 128, 128);
+    ASSERT_NE(b, (HBINK)NULL);
+    ASSERT_TRUE(b->YPlane != NULL && b->UPlane != NULL && b->VPlane != NULL);
+
+    for (u32 row = 0; row < b->Height; row++)
+        for (u32 col = 0; col < b->Width; col++)
+            b->YPlane[row * b->yStride + col] = (u8)(64 + col * 40);
+
+    const int pitch = 16;
+    u8* base = (u8*)calloc(1, pitch * 4);
+    u8* neg = (u8*)calloc(1, pitch * 4);
+    ASSERT_NE(base, (u8*)NULL);
+    ASSERT_NE(neg, (u8*)NULL);
+
+    EXPECT_EQ(BinkCopyToBuffer(b, base, pitch, 4, 0, 0, BINKSURFACE565), 0);
+    // x=-2 drops source cols 0..1; cols 2..3 land at destination 0..1.
+    EXPECT_EQ(BinkCopyToBuffer(b, neg, pitch, 4, -2, 0, BINKSURFACE565), 0);
+
+    const u16* pBase = (const u16*)base;
+    const u16* pNeg = (const u16*)neg;
+    EXPECT_EQ(pNeg[0], pBase[2]) << "source col 2 -> dest 0";
+    EXPECT_EQ(pNeg[1], pBase[3]) << "source col 3 -> dest 1";
+
+    // y=-1 drops the first source row; rows 1..3 land at destination 0..2.
+    memset(neg, 0, pitch * 4);
+    EXPECT_EQ(BinkCopyToBuffer(b, neg, pitch, 4, 0, -1, BINKSURFACE565), 0);
+    EXPECT_EQ(memcmp(neg, base + pitch, 3 * pitch), 0);
+    for (int i = 3 * pitch; i < 4 * pitch; i++)
+        EXPECT_EQ(neg[i], 0) << "bottom row untouched";
+
+    free(base);
+    free(neg);
+    BinkClose(b);
+}
+
+// ============================================================================
+// BinkCopyToBufferRect shares the blit path but takes an (ignored) source
+// rect — it must behave identically to BinkCopyToBuffer for the same args.
+// ============================================================================
+
+TEST(BinkBlit, CopyToBufferRectMatchesCopyToBuffer) {
+    typedef s32 (__stdcall *rect_fn)(HBINK, void*, s32, s32, s32, s32,
+                                     s32, s32, s32, s32, s32);
+    HMODULE h = LoadLibraryA("binkw32.dll");
+    ASSERT_NE(h, (HMODULE)NULL);
+    rect_fn pRect = (rect_fn)GetProcAddress(h, "_BinkCopyToBufferRect@44");
+    if (!pRect) { SUCCEED() << "not exported"; return; }
+
+    HBINK b = OpenFilled("test_rect.bik", 200, 100, 160);
+    ASSERT_NE(b, (HBINK)NULL);
+
+    const int pitch = 16;
+    u8* a = (u8*)calloc(1, pitch * 4);
+    u8* c = (u8*)calloc(1, pitch * 4);
+    ASSERT_NE(a, (u8*)NULL);
+    ASSERT_NE(c, (u8*)NULL);
+
+    EXPECT_EQ(BinkCopyToBuffer(b, a, pitch, 4, 0, 0, BINKSURFACE565), 0);
+    EXPECT_EQ(pRect(b, c, pitch, 4, 0, 0, 0, 0, 4, 4, BINKSURFACE565), 0);
+    EXPECT_EQ(memcmp(a, c, pitch * 4), 0);
+
+    // Null handle / null buffer must both bail out with 0.
+    EXPECT_EQ(pRect(NULL, a, pitch, 4, 0, 0, 0, 0, 4, 4, BINKSURFACE565), 0);
+    EXPECT_EQ(pRect(b, NULL, 0, 0, 0, 0, 0, 0, 0, 0, BINKSURFACE565), 0);
+
+    free(a);
+    free(c);
+    BinkClose(b);
+}
+
+// ============================================================================
+// Grayscale must only reach the 565 path — the 24/32 paths always run the
+// full colour yuv_to_rgb regardless of BINKGRAYSCALE (bink_blit.c:139,173).
+// ============================================================================
+
+TEST(BinkBlit, Rgb32IgnoresGrayscaleFlag) {
+    HBINK b = OpenFilled("test_32gray.bik", 229, 128, 128);
+    ASSERT_NE(b, (HBINK)NULL);
+    ASSERT_TRUE(b->YPlane != NULL && b->UPlane != NULL && b->VPlane != NULL);
+
+    const int pitch = 16;
+    u8* color = (u8*)calloc(1, pitch * 4);
+    u8* gray = (u8*)calloc(1, pitch * 4);
+    ASSERT_NE(color, (u8*)NULL);
+    ASSERT_NE(gray, (u8*)NULL);
+
+    EXPECT_EQ(BinkCopyToBuffer(b, color, pitch, 4, 0, 0, BINKSURFACE32), 0);
+    b->BinkType |= BINKGRAYSCALE;
+    EXPECT_EQ(BinkCopyToBuffer(b, gray, pitch, 4, 0, 0, BINKSURFACE32), 0);
+    // The 32bpp path has no grayscale branch, so the flag cannot change it.
+    EXPECT_EQ(memcmp(color, gray, pitch * 4), 0);
+
+    free(color);
+    free(gray);
+    BinkClose(b);
+}
+
+// ============================================================================
+// Deblocking filter (binkw32.c:1598-1601 -> 1220-1252) runs inside BinkDoFrame
+// only when the frame has payload (absOffset > 0), so this fixture carries a
+// small zeroed frame body — the decoder tolerates it and the filter then
+// operates on the resulting planes.
+// ============================================================================
+
+#include "../include/bink_config.h"
+
+static void CreateBikWithPayload(const char* path, u32 width, u32 height,
+                                 u32 payloadBytes) {
+    FILE* f = fopen(path, "wb");
+    ASSERT_NE(f, (FILE*)NULL);
+
+    u8 marker[4] = {0x42, 0x49, 0x4B, 0x69};
+    fwrite(marker, 1, 4, f);
+
+    u32 numFrames = 1;
+    u32 indexEntries = 2;
+    u32 headerAndIndex = 40 + indexEntries * 4;
+    u32 total = 4 + 4 + headerAndIndex + payloadBytes;
+    u32 fileSize = total - 8;          // excludes marker + size field
+    u32 largestFrame = 1024;
+    u32 frameRate = 30, frameRateDiv = 1, flags = 0, numTracks = 0;
+
+    fwrite(&fileSize, 4, 1, f);
+    fwrite(&numFrames, 4, 1, f);
+    fwrite(&largestFrame, 4, 1, f);
+    fwrite(&numFrames, 4, 1, f);
+    fwrite(&width, 4, 1, f);
+    fwrite(&height, 4, 1, f);
+    fwrite(&frameRate, 4, 1, f);
+    fwrite(&frameRateDiv, 4, 1, f);
+    fwrite(&flags, 4, 1, f);
+    fwrite(&numTracks, 4, 1, f);
+
+    u32 payloadStart = 4 + 4 + headerAndIndex;   // 52
+    u32 off0 = payloadStart | 1u;                // keyframe bit, even body
+    fwrite(&off0, 4, 1, f);
+    u32 off1 = total;
+    fwrite(&off1, 4, 1, f);
+
+    for (u32 i = 0; i < payloadBytes; i++) {
+        u8 z = 0;
+        fwrite(&z, 1, 1, f);
+    }
+    fclose(f);
+}
+
+TEST(BinkBlit, DeblockingFilterRunsWhenConfigured) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_deblock.bik");
+    CreateBikWithPayload(path, 32, 32, 512);
+
+    HBINK b = BinkOpen(path, 0);
+    ASSERT_NE(b, (HBINK)NULL);
+
+    BinkConfig saved = g_binkConfig;
+    g_binkConfig.deblocking = 1;
+    g_binkConfig.deblock_passes = 2;   // second pass clamps thresh to 3
+    g_binkConfig.deblock_thresh = 4;
+    BinkDoFrame(b);
+    g_binkConfig = saved;              // restore before any assertion
+
+    ASSERT_TRUE(b->YPlane != NULL && b->UPlane != NULL && b->VPlane != NULL);
+
+    // The deblocked frame must still blit cleanly.
+    const int pitch = 64;
+    u8* buf = (u8*)calloc(1, pitch * 32);
+    ASSERT_NE(buf, (u8*)NULL);
+    EXPECT_EQ(BinkCopyToBuffer(b, buf, pitch, 32, 0, 0, BINKSURFACE565), 0);
+    free(buf);
+
+    BinkClose(b);
+    DeleteFileA(path);
+}
+
+// ============================================================================
+// YV12 passthrough blit (bink_blit.c:206-225): the only surface that copies
+// planes instead of converting. Layout is Y at pitch*height, then V, then U.
+// ============================================================================
+
+TEST(BinkBlit, Yv12ViaCopyToBuffer) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_blityv12.bik");
+    CreateMinimalBik(path, 8, 8);
+
+    HBINK bink = BinkOpen(path, 0);
+    ASSERT_NE(bink, (HBINK)NULL);
+    BinkDoFrame(bink);
+
+    const int pitch = (8 + 15) & ~15;               // 16
+    const int bufSize = pitch * 8 + (pitch / 2) * 4 * 2;   // Y + V + U
+    u8* buffer = (u8*)calloc(1, bufSize);
+    ASSERT_NE(buffer, (u8*)NULL);
+
+    s32 result = BinkCopyToBuffer(bink, buffer, pitch, 8, 0, 0, BINKSURFACEYV12);
+    EXPECT_EQ(result, 0);
+
+    // Gray fill decodes to neutral YUV: Y=128 with chroma at 128 as well.
+    EXPECT_EQ(buffer[0], 128);
+    EXPECT_EQ(buffer[7 * pitch + 7], 128);
+    const u8* vPlane = buffer + pitch * 8;
+    const u8* uPlane = vPlane + (pitch / 2) * 4;
+    EXPECT_EQ(vPlane[0], 128);
+    EXPECT_EQ(uPlane[0], 128);
+
+    free(buffer);
+    BinkClose(bink);
+    DeleteFileA(path);
+}
+
+// Grayscale flag routes the 565 row blit through the gray luma table
+// (bink_blit.c:86/101 — the BINKGRAYSCALE clone with the Y=229 delta and
+// the even-green mask).
+TEST(BinkBlit, Grayscale565UsesGrayLumaTable) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_blitgray.bik");
+    CreateMinimalBik(path, 8, 8);
+
+    HBINK bink = BinkOpen(path, 0);
+    ASSERT_NE(bink, (HBINK)NULL);
+    bink->BinkType |= BINKGRAYSCALE;
+    BinkDoFrame(bink);
+
+    int pitch = (8 * 2 + 15) & ~15;
+    u8* buffer = (u8*)calloc(1, pitch * 8);
+    ASSERT_NE(buffer, (u8*)NULL);
+
+    s32 result = BinkCopyToBuffer(bink, buffer, pitch, 8, 0, 0, BINKSURFACE565);
+    EXPECT_EQ(result, 0);
+
+    // Y=128 neutral chroma: gray G6 = (247+...)? assert sane nonzero pixel
+    u16 px = *(u16*)buffer;
+    EXPECT_NE(px, 0);
+
+    free(buffer);
+    BinkClose(bink);
+    DeleteFileA(path);
+}

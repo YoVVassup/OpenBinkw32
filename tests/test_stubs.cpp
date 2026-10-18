@@ -217,6 +217,84 @@ TEST_F(StubsGlobalTest, YUV_init_NoCrash) {
 }
 
 // ============================================================================
+// YUV_blit_* surface blitters (ordinals 58-80)
+//
+// In this build every one of them is an exported no-op: the real work happens
+// inside bink_blit_to_buffer(), which picks the converter from the surface
+// type itself (bink_blit.c:231). These two tests pin down that contract —
+// all 23 must stay exported, and calling any of them with in-bounds arguments
+// must leave the destination alone. If a blitter is ever implemented for real,
+// the second test is the one that tells you it changed.
+// ============================================================================
+
+namespace {
+
+// 12-argument blitters (stdcall @48).
+const char* const kBlit12[] = {
+    "_YUV_blit_16bpp@48",   "_YUV_blit_16bpp_mask@48",
+    "_YUV_blit_24bpp@48",   "_YUV_blit_24bpp_mask@48",
+    "_YUV_blit_24rbpp@48",  "_YUV_blit_24rbpp_mask@48",
+    "_YUV_blit_32bpp@48",   "_YUV_blit_32bpp_mask@48",
+    "_YUV_blit_32rbpp@48",  "_YUV_blit_32rbpp_mask@48",
+    "_YUV_blit_UYVY@48",    "_YUV_blit_UYVY_mask@48",
+    "_YUV_blit_YUY2@48",    "_YUV_blit_YUY2_mask@48",
+};
+
+// 13-argument blitters (stdcall @52): mask / scratch pointer at the end.
+const char* const kBlit13[] = {
+    "_YUV_blit_16a1bpp@52",  "_YUV_blit_16a1bpp_mask@52",
+    "_YUV_blit_16a4bpp@52",  "_YUV_blit_16a4bpp_mask@52",
+    "_YUV_blit_32abpp@52",   "_YUV_blit_32abpp_mask@52",
+    "_YUV_blit_32rabpp@52",  "_YUV_blit_32rabpp_mask@52",
+    "_YUV_blit_YV12@52",
+};
+
+typedef void (__stdcall *blit12_t)(void*, s32, s32, s32, void*, s32, s32, s32,
+                                   s32, s32, s32, s32);
+typedef void (__stdcall *blit13_t)(void*, s32, s32, s32, void*, s32, s32, s32,
+                                   s32, s32, s32, s32, void*);
+
+}  // namespace
+
+TEST_F(StubsGlobalTest, YUV_blit_AllExportsArePresent) {
+    HMODULE h = LoadBink();
+    for (size_t i = 0; i < sizeof(kBlit12) / sizeof(kBlit12[0]); i++)
+        EXPECT_NE(GetProcAddress(h, kBlit12[i]), (FARPROC)NULL) << kBlit12[i];
+    for (size_t i = 0; i < sizeof(kBlit13) / sizeof(kBlit13[0]); i++)
+        EXPECT_NE(GetProcAddress(h, kBlit13[i]), (FARPROC)NULL) << kBlit13[i];
+}
+
+TEST_F(StubsGlobalTest, YUV_blit_StubsLeaveTheDestinationUntouched) {
+    HMODULE h = LoadBink();
+
+    static uint8_t dst[32 * 8];
+    static uint8_t src[32 * 8];
+    static uint8_t mask[8];
+    const uint8_t sentinel = 0xCD;
+    memset(dst, sentinel, sizeof(dst));
+    memset(src, 0x77, sizeof(src));
+    memset(mask, 0x33, sizeof(mask));
+
+    for (size_t i = 0; i < sizeof(kBlit12) / sizeof(kBlit12[0]); i++) {
+        blit12_t fn = (blit12_t)GetProcAddress(h, kBlit12[i]);
+        ASSERT_NE(fn, (blit12_t)NULL) << kBlit12[i];
+        fn(dst, 32, 32, 8, src, 32, 32, 8, 0, 0, 0, 0);
+    }
+    for (size_t i = 0; i < sizeof(kBlit13) / sizeof(kBlit13[0]); i++) {
+        blit13_t fn = (blit13_t)GetProcAddress(h, kBlit13[i]);
+        ASSERT_NE(fn, (blit13_t)NULL) << kBlit13[i];
+        fn(dst, 32, 32, 8, src, 32, 32, 8, 0, 0, 0, 0, mask);
+    }
+
+    size_t changed = 0;
+    for (size_t i = 0; i < sizeof(dst); i++)
+        if (dst[i] != sentinel) changed++;
+    EXPECT_EQ(changed, (size_t)0)
+        << "YUV_blit_* is a no-op in this build (bink_blit_to_buffer does the "
+           "work); a non-zero count means one of them started writing";
+}
+
+// ============================================================================
 // Handle-dependent functions — StubsTest
 // ============================================================================
 

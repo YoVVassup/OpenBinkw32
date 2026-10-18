@@ -5,11 +5,11 @@
 #include "binkw32.h"
 #include <string.h>
 
-static inline int clamp(int v) {
+static BINK_NOINLINE int clamp(int v) {
     return v < 0 ? 0 : (v > 255 ? 255 : v);
 }
 
-static inline void yuv_to_rgb(int y, int u, int v, int* r, int* g, int* b) {
+static BINK_NOINLINE void yuv_to_rgb(int y, int u, int v, int* r, int* g, int* b) {
     /* BT.601 studio-range; verified byte-exact against the original DLL.
        yy is clamped ONLY at the low end (yy < 0 -> 0): the original does NOT
        clamp the super-white region (Y > 235 keeps yy = y-16 up to 239; final
@@ -38,7 +38,7 @@ static int g_blit_yr_gray[256];   /* grayscale blit yr; the Y=229 entry is 247, 
 static int g_blit_trv[256], g_blit_tgv[256], g_blit_tgu[256], g_blit_tbu[256];
 static int g_blit_ready = 0;
 
-static void blit_init_tables(void) {
+static BINK_NOINLINE void blit_init_tables(void) {
     int i;
     if (g_blit_ready) return;
     for (i = 0; i < 256; ++i) {
@@ -69,12 +69,12 @@ static void blit_row_565_tbl(const u8* yLine, const u8* u0, const u8* v0,
     u16* dstLine, int x0, int outW, int gray);
 
 /* Exact table-driven RGB565 row; no per-pixel div/mul. */
-static blit565_row_fn blit_get_565_row(void) {
+static BINK_NOINLINE blit565_row_fn blit_get_565_row(void) {
     blit_init_tables();
     return blit_row_565_tbl;
 }
 
-static void blit_row_565_tbl(const u8* yLine, const u8* u0, const u8* v0,
+static BINK_NOINLINE void blit_row_565_tbl(const u8* yLine, const u8* u0, const u8* v0,
     u16* dstLine, int x0, int outW, int gray) {
     /* Grayscale (BINKGRAYSCALE) 565 green: the low bit is dropped AFTER the
        >>2, so the 6-bit green is always EVEN and saturates at 62, never 63.
@@ -136,7 +136,7 @@ static void blit_yuv_to_rgb565(BINKSTRUCT* bink, u8* dst, int pitch,
 // RGB888
 // ============================================================================
 
-static void blit_yuv_to_rgb888(BINKSTRUCT* bink, u8* dst, int pitch,
+static BINK_NOINLINE void blit_yuv_to_rgb888(BINKSTRUCT* bink, u8* dst, int pitch,
     int height, int x, int y) {
     int srcW = bink->Width;
     int srcH = bink->Height;
@@ -170,7 +170,7 @@ static void blit_yuv_to_rgb888(BINKSTRUCT* bink, u8* dst, int pitch,
 // RGB8888
 // ============================================================================
 
-static void blit_yuv_to_rgb8888(BINKSTRUCT* bink, u8* dst, int pitch,
+static BINK_NOINLINE void blit_yuv_to_rgb8888(BINKSTRUCT* bink, u8* dst, int pitch,
     int height, int x, int y) {
     int srcW = bink->Width;
     int srcH = bink->Height;
@@ -203,7 +203,7 @@ static void blit_yuv_to_rgb8888(BINKSTRUCT* bink, u8* dst, int pitch,
 // YV12 passthrough
 // ============================================================================
 
-static void blit_yuv_to_yv12(BINKSTRUCT* bink, u8* dst, int pitch, int height) {
+static BINK_NOINLINE void blit_yuv_to_yv12(BINKSTRUCT* bink, u8* dst, int pitch, int height) {
     int srcW = bink->Width;
     int srcH = bink->Height;
     int yS = bink->yStride;

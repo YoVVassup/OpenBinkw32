@@ -11,6 +11,7 @@
 #include <libswresample/swresample.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/channel_layout.h>
+#include <libavutil/opt.h>   // av_opt_set_* used to configure SwrContext
 
 typedef struct {
     AVFormatContext* fmt_ctx;
@@ -78,6 +79,24 @@ static int ffmpeg_open(FfmpegDecoder* d, const char* filename) {
                                  SWS_BILINEAR, NULL, NULL, NULL);
     if (!d->sws_ctx) { avcodec_free_context(&d->dec_ctx); avformat_close_input(&d->fmt_ctx); return -1; }
 
+    // av_frame_alloc() only allocates the struct. sws_scale() needs real plane
+    // storage sized for the destination format — without it the conversion
+    // target has width/height 0 and bink_ffmpeg_decode copies nothing at all.
+    if (d->yuv_frame) {
+        d->yuv_frame->format = AV_PIX_FMT_YUV420P;
+        d->yuv_frame->width  = d->width;
+        d->yuv_frame->height = d->height;
+        if (av_frame_get_buffer(d->yuv_frame, 32) < 0) av_frame_free(&d->yuv_frame);
+    }
+    if (!d->yuv_frame) {
+        av_packet_free(&d->packet);
+        av_frame_free(&d->frame);
+        sws_freeContext(d->sws_ctx);
+        avcodec_free_context(&d->dec_ctx);
+        avformat_close_input(&d->fmt_ctx);
+        return -1;
+    }
+
     // Open audio decoder
     if (d->audio_stream_idx >= 0) {
         AVCodecParameters* apar = d->fmt_ctx->streams[d->audio_stream_idx]->codecpar;
@@ -109,7 +128,7 @@ static int ffmpeg_open(FfmpegDecoder* d, const char* filename) {
     return 0;
 }
 
-static int ffmpeg_read_frame(FfmpegDecoder* d) {
+static BINK_NOINLINE int ffmpeg_read_frame(FfmpegDecoder* d) {
     while (av_read_frame(d->fmt_ctx, d->packet) >= 0) {
         if (d->packet->stream_index == d->video_stream_idx) {
             int ret = avcodec_send_packet(d->dec_ctx, d->packet);
@@ -124,7 +143,7 @@ static int ffmpeg_read_frame(FfmpegDecoder* d) {
     return -1;
 }
 
-static void ffmpeg_close(FfmpegDecoder* d) {
+static BINK_NOINLINE void ffmpeg_close(FfmpegDecoder* d) {
     if (d->swr_ctx) { swr_free(&d->swr_ctx); }
     if (d->sws_ctx) sws_freeContext(d->sws_ctx);
     if (d->packet) av_packet_free(&d->packet);
@@ -195,7 +214,6 @@ int bink_ffmpeg_decode_audio(int handle, int16_t* samples, int max_samples) {
     AVPacket* pkt = av_packet_alloc();
     while (av_read_frame(d->fmt_ctx, pkt) >= 0) {
         if (pkt->stream_index == d->audio_stream_idx) {
-            AVCodecContext* actx = d->fmt_ctx->streams[d->audio_stream_idx]->codecpar;
             // Simple decode: just return PCM data if available
             // For now return 0 (no audio decoded inline)
             break;

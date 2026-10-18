@@ -147,7 +147,7 @@ static void bink_audio_output_close(void) {
 }
 
 // Write decoded audio samples to pending buffer (called from BinkDoFrame)
-static void bink_audio_pending_write(const s16* samples, int numSamples) {
+static BINK_NOINLINE void bink_audio_pending_write(const s16* samples, int numSamples) {
     if (numSamples <= 0) return;
     if (!g_pendingAudio) {
         g_pendingAudioCap = PENDING_AUDIO_MAX_SAMPLES;
@@ -203,7 +203,7 @@ static void bink_audio_pending_flush(void) {
 
 // Reset the pending ring without touching the device (orig SetSoundOnOff's
 // "no device" path rewinds the mixer ring: [0x290]=[0x294]=[0x288], [0x29C]=0).
-static void bink_audio_pending_reset(void) {
+static BINK_NOINLINE void bink_audio_pending_reset(void) {
     g_pendingAudioWrite = 0;
     g_pendingAudioRead = 0;
 }
@@ -433,7 +433,7 @@ static int audio_state_find(void* bink) {
     return -1;
 }
 
-static int audio_state_add(void* bink) {
+static BINK_NOINLINE int audio_state_add(void* bink) {
     if (g_audioStateCount >= MAX_BINK_HANDLES) return -1;
     g_audioState[g_audioStateCount].bink = bink;
     g_audioState[g_audioStateCount].decoders = NULL;
@@ -648,7 +648,7 @@ const char* __stdcall BinkGetErrorString(void) {
 
 typedef struct { u32 tot; } BINKPOOL;
 
-static u32 bink_pool_push(BINKPOOL* p, u32 size) {
+static BINK_NOINLINE u32 bink_pool_push(BINKPOOL* p, u32 size) {
     u32 a = (size + 15u) & ~15u;
     a += (((p->tot >> 5) - ((a >> 5) & 31u) + 1u) & 31u) << 5;
     p->tot += a;
@@ -656,13 +656,13 @@ static u32 bink_pool_push(BINKPOOL* p, u32 size) {
 }
 
 // orig 100026A0: size of one of the nine per-frame scratch blocks
-static u32 bink_blk_size(u32 a, u32 b, u32 c, u32 d) {
+static BINK_NOINLINE u32 bink_blk_size(u32 a, u32 b, u32 c, u32 d) {
     u32 align = (c <= 8u) ? 8u : ((c < 16u) ? 16u : c);
     return ((((a * align) >> 3) + (((b >> 3) * align * d) >> 3)) + 3u) & ~3u;
 }
 
 // orig 10008F54: [ebp-4] stays 1 only when every frame offset is odd
-static int bink_foffs_all_odd(BINKSTRUCT* b) {
+static BINK_NOINLINE int bink_foffs_all_odd(BINKSTRUCT* b) {
     u32 i;
     if (!b->FrameOffsets) return 1;
     for (i = 0; i < b->NumFrames; i++)
@@ -1168,6 +1168,7 @@ void __stdcall BinkClose(HBINK bink) { LOG_ORD(16);
     if (!bink) { return; }
     if (g_memOwner == bink) g_memOwner = NULL;   // stop attributing allocs
 
+
     BinkPause(bink, 1);
 
     if (bink->BackgroundThread == 1) {
@@ -1184,6 +1185,7 @@ void __stdcall BinkClose(HBINK bink) { LOG_ORD(16);
 
     // Free audio from global state
     audio_state_remove(bink);
+
 
     bink_container_close(bink);
 
@@ -1267,7 +1269,7 @@ static u32 bink_mult64anddiv(u32 a, u32 b, u32 c) {
     return (u32)(((unsigned __int64)a * b) / c);
 }
 
-static void bink_inittimer(HBINK bink) {
+static BINK_NOINLINE void bink_inittimer(HBINK bink) {
     // orig: if startsynctime==0, set startsynctime=now, startsyncframe=playedframes-1
     if (bink->playSyncTime == 0) {
         bink->playSyncTime = (u32)RADTimerRead();
@@ -1276,7 +1278,7 @@ static void bink_inittimer(HBINK bink) {
     }
 }
 
-static void bink_resettimer(HBINK bink) {
+static BINK_NOINLINE void bink_resettimer(HBINK bink) {
     bink->playSyncTime = 0;
     bink->playSyncFrame = ((u32*)bink)[128];
     bink->playPausedDiff = 0;
@@ -1355,7 +1357,7 @@ noskip:
     return 0;
 }
 
-static void bink_do_frame_stats(HBINK bink, u32 t0) {
+static BINK_NOINLINE void bink_do_frame_stats(HBINK bink, u32 t0) {
     u32* u = (u32*)bink;
     bink->LastFrameNum = (u32)bink->LastDecoded + 1;
     u[128] += 1;    // playedframes
@@ -2064,7 +2066,7 @@ void* __stdcall BinkOpenTrack(HBINK bink, s32 track) { LOG_ORD(37);
     return NULL;
 }
 
-static int track_obj_lookup(void* obj, void** binkOut, s32* trackOut) {
+static BINK_NOINLINE int track_obj_lookup(void* obj, void** binkOut, s32* trackOut) {
     for (int i = 0; i < MAX_TRACK_OBJS; i++) {
         if (g_trackObjs[i].obj == obj) {
             if (binkOut) *binkOut = g_trackObjs[i].bink;

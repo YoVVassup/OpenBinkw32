@@ -1,0 +1,831 @@
+// ============================================================================
+// test_audio_output.cpp — waveOut sound device (BINKDEV) driver tests
+//
+// These live in the API-test binary on purpose: installing the REAL
+// BinkOpenWaveOut DEVOPEN is a process-wide, one-way switch (orig 10007E50
+// only lets a *different* sound system be installed while no handle has
+// opened a device), and the unit-test binary hands its own tests a stand-in
+// DEVOPEN — pinning g_devOpen there would change what every later unit test
+// opens. Nothing else in this binary installs a sound system, so the real
+// driver can be driven end to end here.
+//
+// Calls go through GetProcAddress with the stdcall-decorated export names,
+// like the neighbouring test_stubs.cpp / test_exports.cpp. The pointer handed
+// to BinkSetSoundSystem must be the GetProcAddress address too: it compares
+// func by identity, and the import-lib thunk an ordinary call would use is a
+// DIFFERENT address.
+// ============================================================================
+
+#include <gtest/gtest.h>
+#include <windows.h>
+#include <mmsystem.h>
+#include <stdio.h>
+#include <string.h>
+#include <vector>
+#include "../include/binkw32.h"
+
+namespace {
+
+// ============================================================================
+// Exported entry points (stdcall-decorated, see src/exports.def)
+// ============================================================================
+
+typedef HBINK (__stdcall* pfn_BinkOpen)(const char*, u32);
+typedef void (__stdcall* pfn_BinkClose)(HBINK);
+typedef s32 (__stdcall* pfn_doframe)(HBINK);
+typedef s32 (__stdcall* pfn_getrects)(HBINK, s32);
+typedef s32 (__stdcall* pfn_copytobuffer)(HBINK, void*, s32, s32, s32, s32, s32);
+typedef void (__stdcall* pfn_getsummary)(HBINK, BINKSUMMARY*);
+typedef s32 (__stdcall* pfn_setsoundsystem)(void*, s32);
+typedef void* (__stdcall* pfn_devopen)(void*);
+typedef void (__stdcall* pfn_setvolume)(HBINK, s32);
+typedef void (__stdcall* pfn_setpan)(HBINK, s32);
+typedef s32 (__stdcall* pfn_setonoff)(HBINK, s32);
+typedef void (__stdcall* pfn_pause)(HBINK, s32);
+typedef void (__stdcall* pfn_service)(HBINK);
+typedef void* (__stdcall* pfn_opentrack)(HBINK, s32);
+typedef s32 (__stdcall* pfn_gettrackdata)(void*, void*);
+typedef void (__stdcall* pfn_closetrack)(void*);
+typedef s32 (__stdcall* pfn_goto)(HBINK, s32, s32);
+typedef void (__stdcall* pfn_nextframe)(HBINK);
+
+HMODULE LoadBinkDll() {
+    static HMODULE h = LoadLibraryA("binkw32.dll");
+    return h;
+}
+
+template <typename T>
+T Resolve(const char* name) {
+    T fn = (T)GetProcAddress(LoadBinkDll(), name);
+    EXPECT_NE(fn, (T)NULL) << "missing export " << name;
+    return fn;
+}
+
+// ============================================================================
+// Handle / device helpers — raw offsets, exactly like the DLL's own code
+// ============================================================================
+
+inline BINKDEV* Dev(HBINK b) { return (BINKDEV*)((u8*)b + BINK_DEV_OFFSET); }
+inline s32 PlayingTrack(HBINK b) { return ((s32*)b)[492 / 4]; }
+inline u32 PlayingTracks(HBINK b) { return ((u32*)b)[560 / 4]; }
+
+bool HaveWaveOut() { return waveOutGetNumDevs() > 0; }
+
+// Packed (left << 16) | right that wo_apply_volume last handed the device.
+DWORD DeviceVolume(HBINK b) {
+    DWORD v = 0xDEADBEEFu;
+    MMRESULT r = waveOutGetVolume((HWAVEOUT)(uintptr_t)Dev(b)->hwave, &v);
+    EXPECT_EQ(r, (MMRESULT)MMSYSERR_NOERROR);
+    return v;
+}
+
+// Registers the real waveOut DEVOPEN. Idempotent: the same func pointer is
+// always accepted, even after a device has been opened.
+s32 RegisterWaveOut() {
+    pfn_setsoundsystem set = Resolve<pfn_setsoundsystem>("_BinkSetSoundSystem@8");
+    pfn_devopen waveOut = Resolve<pfn_devopen>("_BinkOpenWaveOut@4");
+    if (!set || !waveOut) return 0;
+    return set((void*)waveOut, 0);
+}
+
+// ============================================================================
+// Synthetic .bik writers
+// ============================================================================
+
+// One audio track. On disk the track record keeps orig's order (rate in the
+// low half, flags in the high half); BinkContainer swaps it into TrackSizes
+// as (rate << 16) | flags, which puts the 0x8000 open-gate at bit 15.
+void CreateBikWithTrack(const char* path, u16 trackFlags, u32 sampleRate) {
+    FILE* f = fopen(path, "wb");
+    ASSERT_NE(f, (FILE*)NULL);
+
+    u8 marker[4] = {0x42, 0x49, 0x4B, 0x69};
+    fwrite(marker, 1, 4, f);
+
+    u32 numFrames = 5, largestFrame = 1024;
+    u32 width = 64, height = 64, frameRate = 30, frameRateDiv = 1;
+    u32 flags = 0, numTracks = 1;
+    u32 fileSize = 40 + numTracks * 12 + (numFrames + 1) * 4;
+
+    fwrite(&fileSize, 4, 1, f);
+    fwrite(&numFrames, 4, 1, f);
+    fwrite(&largestFrame, 4, 1, f);
+    fwrite(&numFrames, 4, 1, f);
+    fwrite(&width, 4, 1, f);
+    fwrite(&height, 4, 1, f);
+    fwrite(&frameRate, 4, 1, f);
+    fwrite(&frameRateDiv, 4, 1, f);
+    fwrite(&flags, 4, 1, f);
+    fwrite(&numTracks, 4, 1, f);
+
+    // Column-major track block: maxDecodedSize[NT], rate|flags[NT], id[NT].
+    u32 maxDecoded = 69120, trackId = 0;
+    u32 rateAndFlags = sampleRate | ((u32)trackFlags << 16);
+    fwrite(&maxDecoded, 4, 1, f);
+    fwrite(&rateAndFlags, 4, 1, f);
+    fwrite(&trackId, 4, 1, f);
+
+    for (u32 i = 0; i <= numFrames; i++) { u32 off = 0; fwrite(&off, 4, 1, f); }
+    fclose(f);
+}
+
+// No tracks at all -> no gate, no DEVOPEN, playingtrack stays -1.
+void CreatePlainBik(const char* path) {
+    FILE* f = fopen(path, "wb");
+    ASSERT_NE(f, (FILE*)NULL);
+
+    u8 marker[4] = {0x42, 0x49, 0x4B, 0x69};
+    fwrite(marker, 1, 4, f);
+
+    u32 numFrames = 5, largestFrame = 1024;
+    u32 width = 64, height = 64, frameRate = 30, frameRateDiv = 1;
+    u32 flags = 0, numTracks = 0;
+    u32 fileSize = 40 + numTracks * 12 + (numFrames + 1) * 4;
+
+    fwrite(&fileSize, 4, 1, f);
+    fwrite(&numFrames, 4, 1, f);
+    fwrite(&largestFrame, 4, 1, f);
+    fwrite(&numFrames, 4, 1, f);
+    fwrite(&width, 4, 1, f);
+    fwrite(&height, 4, 1, f);
+    fwrite(&frameRate, 4, 1, f);
+    fwrite(&frameRateDiv, 4, 1, f);
+    fwrite(&flags, 4, 1, f);
+    fwrite(&numTracks, 4, 1, f);
+
+    for (u32 i = 0; i <= numFrames; i++) { u32 off = 0; fwrite(&off, 4, 1, f); }
+    fclose(f);
+}
+
+void BikPath(char* buf, const char* name) {
+    GetTempPathA(MAX_PATH, buf);
+    strcat_s(buf, MAX_PATH, name);
+}
+
+HBINK OpenBik(const char* path) { return Resolve<pfn_BinkOpen>("_BinkOpen@8")(path, 0); }
+
+void CloseBik(HBINK b) {
+    if (b) Resolve<pfn_BinkClose>("_BinkClose@4")(b);
+}
+
+void CloseAndDelete(HBINK b, const char* path) {
+    CloseBik(b);
+    DeleteFileA(path);
+}
+
+// Opens `path` inside a void test body and skips the test when the DEVOPEN
+// did not produce a live device (no waveOut endpoint) — every assertion in
+// these tests assumes one. GTEST_SKIP() can only appear in a void function,
+// so this has to be a macro rather than a helper that returns HBINK.
+#define OPEN_DEVICE_OR_SKIP(path)                                    \
+    HBINK b = OpenBik(path);                                         \
+    if (!b) {                                                       \
+        ADD_FAILURE() << "BinkOpen failed for " << path;            \
+        return;                                                     \
+    } else if (!PlayingTracks(b)) {                                 \
+        CloseAndDelete(b, path);                                    \
+        GTEST_SKIP() << "waveOut device did not open";              \
+    }
+
+#define REQUIRE_WAVEOUT()                                                     \
+    do {                                                                      \
+        if (!HaveWaveOut()) GTEST_SKIP() << "no waveOut device on this host"; \
+    } while (0)
+
+// ============================================================================
+// Tests
+// ============================================================================
+
+// BinkOpenWaveOut / BinkOpenDirectSound / BinkOpenMiles are plain funcs that
+// hand back the DEVOPEN (orig 1002A940 / 1002B3F0 / 10029200 — DirectSound
+// and Miles currently return the waveOut driver). BinkSetSoundSystem rejects
+// a NULL func outright.
+TEST(AudioOutput, SoundSystemExportsHandBackDevopen) {
+    pfn_devopen waveOut = Resolve<pfn_devopen>("_BinkOpenWaveOut@4");
+    pfn_devopen direct = Resolve<pfn_devopen>("_BinkOpenDirectSound@4");
+    pfn_devopen miles = Resolve<pfn_devopen>("_BinkOpenMiles@4");
+    ASSERT_NE(waveOut, (pfn_devopen)NULL);
+    ASSERT_NE(direct, (pfn_devopen)NULL);
+    ASSERT_NE(miles, (pfn_devopen)NULL);
+
+    EXPECT_NE(waveOut(NULL), (void*)NULL);
+    EXPECT_NE(direct(NULL), (void*)NULL);
+    EXPECT_NE(miles(NULL), (void*)NULL);
+
+    pfn_setsoundsystem set = Resolve<pfn_setsoundsystem>("_BinkSetSoundSystem@8");
+    ASSERT_NE(set, (pfn_setsoundsystem)NULL);
+    EXPECT_EQ(set(NULL, 0), 0);
+    EXPECT_EQ(RegisterWaveOut(), 1);
+}
+
+// DEVOPEN failure (binkw32.c:67-70): a 0Hz PCM format makes waveOutOpen
+// reject the open, init bails before allocating any buffer and devopen
+// reports failure — orig sets dev+0x28=1 first and still returns 0
+// (1002B42A then 1002B472), which is the order asserted here.
+typedef s32 (__stdcall* pfn_devopen6)(void*, u32, u32, u32, u32, void*);
+TEST(AudioOutput, DevopenFailsWhenWaveOutOpenRejectsTheFormat) {
+    REQUIRE_WAVEOUT();
+
+    pfn_devopen waveOut = Resolve<pfn_devopen>("_BinkOpenWaveOut@4");
+    ASSERT_NE(waveOut, (pfn_devopen)NULL);
+    pfn_devopen6 devopen = (pfn_devopen6)waveOut(NULL);
+    ASSERT_NE(devopen, (pfn_devopen6)NULL);
+
+    BINKDEV dev;
+    memset(&dev, 0, sizeof(dev));
+    EXPECT_EQ(devopen(&dev, 0, 16, 1, 0, NULL), 0) << "0Hz must fail waveOutOpen";
+    EXPECT_EQ(dev.open, 1u) << "orig keeps dev+0x28=1 across the failed open";
+    EXPECT_EQ(dev.hwave, 0u);
+}
+
+// orig 10007E50: [10041B90] counts handles that opened a device; while it is
+// non-zero a DIFFERENT sound system func is rejected (returns 0, keeps the
+// old DEVOPEN), while the installed func stays re-installable.
+TEST(AudioOutput, DifferentSoundSystemRejectedAfterDeviceOpened) {
+    REQUIRE_WAVEOUT();
+    ASSERT_EQ(RegisterWaveOut(), 1);
+
+    char path[MAX_PATH];
+    BikPath(path, "test_audio_swap.bik");
+    CreateBikWithTrack(path, 0x8000, 22050);
+
+    OPEN_DEVICE_OR_SKIP(path);
+
+    pfn_setsoundsystem set = Resolve<pfn_setsoundsystem>("_BinkSetSoundSystem@8");
+    pfn_devopen miles = Resolve<pfn_devopen>("_BinkOpenMiles@4");
+    pfn_devopen waveOut = Resolve<pfn_devopen>("_BinkOpenWaveOut@4");
+
+    EXPECT_EQ(set((void*)miles, 0), 0) << "a different sound system must be rejected";
+    EXPECT_EQ(set((void*)waveOut, 0), 1) << "the installed one stays installable";
+
+    CloseAndDelete(b, path);
+}
+
+// DEVOPEN (orig 1002B3F0): fills the vtable + config, then opens the device.
+// Track 0x8000/22050 on disk = gate set, 8-bit (no 0x4000), mono (no 0x2000).
+TEST(AudioOutput, DevopenConfigures8BitMonoDevice) {
+    REQUIRE_WAVEOUT();
+    ASSERT_EQ(RegisterWaveOut(), 1);
+
+    char path[MAX_PATH];
+    BikPath(path, "test_audio_geom8.bik");
+    CreateBikWithTrack(path, 0x8000, 22050);
+
+    OPEN_DEVICE_OR_SKIP(path);
+
+    EXPECT_EQ(PlayingTrack(b), 0) << "gated track 0 is the playing track";
+    // orig 10008945: (track type bit 30) clear -> 1, set -> 0
+    EXPECT_EQ(((u32*)b)[0x2A4 / 4], 1u);
+
+    BINKDEV* dev = Dev(b);
+    EXPECT_NE(dev->service, (decltype(dev->service))NULL);
+    EXPECT_NE(dev->getPos, (decltype(dev->getPos))NULL);
+    EXPECT_NE(dev->commit, (decltype(dev->commit))NULL);
+    EXPECT_NE(dev->setVolume, (decltype(dev->setVolume))NULL);
+    EXPECT_NE(dev->setPan, (decltype(dev->setPan))NULL);
+    EXPECT_NE(dev->setPause, (decltype(dev->setPause))NULL);
+    EXPECT_NE(dev->setOnOff, (decltype(dev->setOnOff))NULL);
+    EXPECT_NE(dev->close, (decltype(dev->close))NULL);
+
+    EXPECT_EQ(dev->freq, 22050u);
+    EXPECT_EQ(dev->bits, 8u);
+    EXPECT_EQ(dev->channels, 1u);
+    EXPECT_EQ(dev->volume, 0x7FFFu);
+    EXPECT_EQ(dev->pan, 0x7FFFu);
+    EXPECT_EQ(dev->open, 1u);
+    EXPECT_NE(dev->hwave, 0u);
+    EXPECT_NE(dev->hdrs, 0u);
+    EXPECT_NE(dev->sampleBuf, 0u);
+
+    // Mixer geometry (orig 1002B4AA..1002B4F6): one sixteenth of a second per
+    // block, eight of them for the write threshold, both rounded up to 32
+    // bytes; 8-bit output doubles blockBytes.
+    //   bps       = 22050*8*1/8   = 22050
+    //   blockSize = (22050/16 + 31) & ~31 = 1378+31  = 1409 -> 1408
+    //   threshold = (22050/2  + 31) & ~31 = 11025+31 = 11056 -> 11040
+    EXPECT_EQ(dev->blockSize, 1408u);
+    EXPECT_EQ(dev->threshold, 11040u);
+    EXPECT_EQ(dev->blockBytes, 2816u);
+    EXPECT_EQ(dev->curBlock, 0xFFFFFFFFu);
+    EXPECT_EQ(dev->lastBlock, 0xFFFFFFFFu);
+    EXPECT_EQ(dev->blockBytesDone, 0u);
+    EXPECT_EQ(dev->blockCount, 0u);
+
+    CloseAndDelete(b, path);
+}
+
+// Same DEVOPEN with track type bit30 (0x4000 = 16-bit) and bit29
+// (0x2000 = stereo) set: bits/channels derive from the flags, and blockBytes
+// stops being doubled.
+TEST(AudioOutput, DevopenGeometryFor16BitStereo) {
+    REQUIRE_WAVEOUT();
+    ASSERT_EQ(RegisterWaveOut(), 1);
+
+    char path[MAX_PATH];
+    BikPath(path, "test_audio_geom16.bik");
+    CreateBikWithTrack(path, (u16)(0x8000 | 0x4000 | 0x2000), 44100);
+
+    OPEN_DEVICE_OR_SKIP(path);
+
+    EXPECT_EQ(((u32*)b)[0x2A4 / 4], 0u) << "bit30 set -> 0 (orig 10008945)";
+
+    BINKDEV* dev = Dev(b);
+    EXPECT_EQ(dev->freq, 44100u);
+    EXPECT_EQ(dev->bits, 16u);
+    EXPECT_EQ(dev->channels, 2u);
+
+    //   bps       = 44100*16*2/8  = 176400
+    //   blockSize = (176400/16 + 31) & ~31 = 11025+31 = 11056 -> 11040
+    //   threshold = (88200  + 31) & ~31 = 88231     -> 88224
+    EXPECT_EQ(dev->blockSize, 11040u);
+    EXPECT_EQ(dev->threshold, 88224u);
+    EXPECT_EQ(dev->blockBytes, 11040u) << "16-bit output keeps blockSize";
+
+    CloseAndDelete(b, path);
+}
+
+// BinkSetVolume -> wo_setVolume (orig 1002B7C0): the API value arrives in
+// 0..0x10000, gets stored as (v+1)*32767/65536, then wo_apply_volume packs
+// (left<<16)|right for waveOutSetVolume — observable via waveOutGetVolume
+// because pan defaults to the dead-centre 0x7FFF (left == right).
+TEST(AudioOutput, SetVolumeScalesAndReachesTheDevice) {
+    REQUIRE_WAVEOUT();
+    ASSERT_EQ(RegisterWaveOut(), 1);
+
+    char path[MAX_PATH];
+    BikPath(path, "test_audio_volume.bik");
+    CreateBikWithTrack(path, 0x8000, 22050);
+
+    OPEN_DEVICE_OR_SKIP(path);
+
+    pfn_setvolume setVol = Resolve<pfn_setvolume>("_BinkSetVolume@8");
+
+    setVol(b, 0);
+    EXPECT_EQ(Dev(b)->volume, 0u) << "1*32767/65536 = 0";
+    EXPECT_EQ(DeviceVolume(b), 0u);
+
+    setVol(b, 0x10000);
+    EXPECT_EQ(Dev(b)->volume, 0x7FFFu) << "0x10000 clamps to 0xFFFF, +1 -> 0x10000";
+    EXPECT_EQ(DeviceVolume(b), 0x7FFF7FFFu);
+
+    setVol(b, 0x8000);
+    EXPECT_EQ(Dev(b)->volume, 16383u) << "0x8001*32767/65536 = 16383";
+    EXPECT_EQ(DeviceVolume(b), 0x3FFF3FFFu);
+
+    setVol(b, -1);   // (u32)-1 >= 0x10000 -> clamped to 0xFFFF -> full volume
+    EXPECT_EQ(Dev(b)->volume, 0x7FFFu);
+    EXPECT_EQ(DeviceVolume(b), 0x7FFF7FFFu);
+
+    CloseAndDelete(b, path);
+}
+
+// BinkSetPan -> wo_setPan (orig 1002B890): stored raw, clamped to
+// 0..0x10000; below centre the LEFT side is scaled down, above it the right.
+TEST(AudioOutput, SetPanClampsAndSplitsChannels) {
+    REQUIRE_WAVEOUT();
+    ASSERT_EQ(RegisterWaveOut(), 1);
+
+    char path[MAX_PATH];
+    BikPath(path, "test_audio_pan.bik");
+    CreateBikWithTrack(path, 0x8000, 22050);
+
+    OPEN_DEVICE_OR_SKIP(path);
+
+    pfn_setvolume setVol = Resolve<pfn_setvolume>("_BinkSetVolume@8");
+    pfn_setpan setPan = Resolve<pfn_setpan>("_BinkSetPan@8");
+    setVol(b, 0x10000);                       // dev->volume = 0x7FFF
+    ASSERT_EQ(Dev(b)->volume, 0x7FFFu);
+
+    setPan(b, 0);                             // right-only
+    EXPECT_EQ(Dev(b)->pan, 0u);
+    EXPECT_EQ(DeviceVolume(b), 0x00007FFFu);
+
+    setPan(b, 0x4000);                        // left scaled to 0x4000
+    EXPECT_EQ(Dev(b)->pan, 0x4000u);
+    EXPECT_EQ(DeviceVolume(b), 0x40007FFFu);
+
+    setPan(b, 0x10000);                       // left-only
+    EXPECT_EQ(Dev(b)->pan, 0x10000u);
+    EXPECT_EQ(DeviceVolume(b), 0x7FFF0000u);
+
+    setPan(b, 0x20000);                       // clamped to 0x10000
+    EXPECT_EQ(Dev(b)->pan, 0x10000u);
+    EXPECT_EQ(DeviceVolume(b), 0x7FFF0000u);
+
+    CloseAndDelete(b, path);
+}
+
+// BinkPause / BinkService drive slots 5 and 7 of the vtable; getPos/commit
+// are not reachable through any export, so they are called through the
+// (public) BINKDEV layout exactly the way the API would.
+TEST(AudioOutput, PauseServicePosCommitFollowTheVtable) {
+    REQUIRE_WAVEOUT();
+    ASSERT_EQ(RegisterWaveOut(), 1);
+
+    char path[MAX_PATH];
+    BikPath(path, "test_audio_service.bik");
+    CreateBikWithTrack(path, 0x8000, 22050);
+
+    OPEN_DEVICE_OR_SKIP(path);
+
+    BINKDEV* dev = Dev(b);
+    pfn_pause pause = Resolve<pfn_pause>("_BinkPause@8");
+    pfn_service service = Resolve<pfn_service>("_BinkService@4");
+
+    pause(b, 1);
+    EXPECT_EQ(dev->paused, 1u);
+    EXPECT_EQ(dev->service(dev), 0) << "paused device reports no free block";
+    pause(b, 1);                              // unchanged state (RA2 calls it every frame)
+
+    pause(b, 0);
+    EXPECT_EQ(dev->paused, 0u);
+    EXPECT_EQ(dev->service(dev), 1) << "fresh device has free blocks";
+    service(b);                               // public path dispatches to dev->service
+
+    void* pos = NULL;
+    s32 size = 0;
+    EXPECT_EQ(dev->getPos(dev, &pos, &size), 0) << "curBlock == -1 -> idle answer";
+    dev->curBlock = 0;
+    EXPECT_EQ(dev->getPos(dev, &pos, &size), 1);
+    EXPECT_EQ(pos, (void*)(uintptr_t)dev->sampleBuf);
+    EXPECT_EQ(size, (s32)dev->blockSize);
+    dev->curBlock = 0xFFFFFFFFu;
+
+    EXPECT_EQ(dev->commit(dev, 64), 0) << "nothing to commit while idle";
+    dev->curBlock = 1;
+    EXPECT_EQ(dev->commit(dev, 64), 1);
+    dev->curBlock = 0xFFFFFFFFu;
+
+    CloseAndDelete(b, path);
+}
+
+// wo_setOnOff (orig 1002B8C0): mode 0 tears the device down keeping the
+// config, mode 1 reopens it, anything else just reports dev+0x28.
+TEST(AudioOutput, SoundOnOffClosesAndReopensTheDevice) {
+    REQUIRE_WAVEOUT();
+    ASSERT_EQ(RegisterWaveOut(), 1);
+
+    char path[MAX_PATH];
+    BikPath(path, "test_audio_onoff.bik");
+    CreateBikWithTrack(path, 0x8000, 22050);
+
+    OPEN_DEVICE_OR_SKIP(path);
+
+    BINKDEV* dev = Dev(b);
+    pfn_setonoff setOnOff = Resolve<pfn_setonoff>("_BinkSetSoundOnOff@8");
+    pfn_setvolume setVol = Resolve<pfn_setvolume>("_BinkSetVolume@8");
+
+    EXPECT_EQ(setOnOff(b, 1), 1) << "already open -> mode 1 answers dev+0x28";
+
+    EXPECT_EQ(setOnOff(b, 0), 0) << "mode 0 tears the device down";
+    EXPECT_EQ(dev->open, 0u);
+    EXPECT_EQ(dev->hwave, 0u);
+    EXPECT_EQ(dev->freq, 22050u) << "config survives the teardown";
+
+    setVol(b, 0x10000);                       // apply_volume must bail: no device
+    EXPECT_EQ(dev->volume, 0x7FFFu);
+    EXPECT_EQ(setOnOff(b, 7), 0) << "query mode answers dev+0x28";
+
+    EXPECT_EQ(setOnOff(b, 1), 1) << "mode 1 reopens";
+    EXPECT_EQ(dev->open, 1u);
+    EXPECT_NE(dev->hwave, 0u);
+    EXPECT_EQ(setOnOff(b, 7), 1);
+
+    CloseAndDelete(b, path);                  // wo_close with a live device
+}
+
+// No gate bit -> no DEVOPEN -> playingtrack == -1: every control export must
+// bail before touching the device block. BinkPause still runs its timing
+// bookkeeping (u[140] == 0 path -> bink_resettimer).
+TEST(AudioOutput, ControlCallsWithoutADeviceReturnEarly) {
+    char path[MAX_PATH];
+    BikPath(path, "test_audio_nodev.bik");
+    CreatePlainBik(path);
+
+    HBINK b = OpenBik(path);
+    ASSERT_NE(b, (HBINK)NULL);
+    EXPECT_EQ(PlayingTrack(b), -1);
+    EXPECT_EQ(PlayingTracks(b), 0u) << "handle is memset at open";
+    EXPECT_EQ(((u32*)b)[140], 0u);
+
+    Resolve<pfn_setvolume>("_BinkSetVolume@8")(b, 0x8000);   // -> binkw32.c:2137
+    Resolve<pfn_setpan>("_BinkSetPan@8")(b, 0x8000);         // -> :2145
+    EXPECT_EQ(Resolve<pfn_setonoff>("_BinkSetSoundOnOff@8")(b, 1), 0);  // -> :2175
+
+    pfn_pause pause = Resolve<pfn_pause>("_BinkPause@8");
+    pause(b, 1);
+    EXPECT_EQ(b->Paused, 1) << "timing bookkeeping ran without a device";
+    pause(b, 0);
+    EXPECT_EQ(b->Paused, 0);
+
+    Resolve<pfn_service>("_BinkService@4")(b);               // -> :2252
+
+    CloseAndDelete(b, path);
+}
+
+// End to end: a real movie decodes audio into the pending ring during
+// BinkDoFrame and BinkCopyToBuffer flushes it into waveOut — the write path,
+// the pending ring and the device consumption are all only reachable this
+// way. Frame 0..N (never BinkGoto: catch-up sets g_gotoAudioSuppress and
+// skips the pending writes).
+TEST(AudioOutput, RealFileDecodePushesPcmIntoWaveOut) {
+    REQUIRE_WAVEOUT();
+    ASSERT_EQ(RegisterWaveOut(), 1);
+
+    const char* path = BINK_TEST_DATA_DIR "/ra2mdre00.bik";
+    if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
+        GTEST_SKIP() << "ra2mdre00.bik not present at " << path;
+
+    HBINK b = OpenBik(path);
+    ASSERT_NE(b, (HBINK)NULL);
+    if (!PlayingTracks(b)) {
+        CloseBik(b);
+        GTEST_SKIP() << "ra2mdre00.bik has no gated audio track";
+    }
+
+    BINKSUMMARY summary;
+    memset(&summary, 0, sizeof(summary));
+    Resolve<pfn_getsummary>("_BinkGetSummary@8")(b, &summary);
+    ASSERT_GT(summary.Width, 0);
+    ASSERT_GT(summary.Height, 0);
+
+    const int w = summary.Width, h = summary.Height;
+    const int pitch = (w * 2 + 15) & ~15;      // 16-byte aligned, 16bpp
+    void* buffer = VirtualAlloc(NULL, (SIZE_T)pitch * h, MEM_COMMIT, PAGE_READWRITE);
+    ASSERT_NE(buffer, (void*)NULL);
+
+    pfn_doframe doFrame = Resolve<pfn_doframe>("_BinkDoFrame@4");
+    pfn_getrects rects = Resolve<pfn_getrects>("_BinkGetRects@8");
+    pfn_copytobuffer copy = Resolve<pfn_copytobuffer>("_BinkCopyToBuffer@28");
+    pfn_opentrack openTrack = Resolve<pfn_opentrack>("_BinkOpenTrack@8");
+    pfn_gettrackdata getTrackData = Resolve<pfn_gettrackdata>("_BinkGetTrackData@8");
+    pfn_closetrack closeTrack = Resolve<pfn_closetrack>("_BinkCloseTrack@4");
+
+    // Registered-track readback: only an eager decode above can fill
+    // trackBytes, so this is the one place BinkGetTrackData's data path runs.
+    void* track = openTrack(b, 0);
+    ASSERT_NE(track, (void*)NULL);
+    static u8 trackBuf[(1u << 22) + 16];    // GetTrackData clamps to bufSize (4MB cap)
+    s32 trackMaxBytes = 0;
+
+    const int frames = summary.TotalFrames < 15 ? summary.TotalFrames : 15;
+    for (int i = 0; i < frames; i++) {
+        doFrame(b);
+        ASSERT_EQ(rects(b, 0), 1) << "frame " << i << " must decode (LastDecoded set)";
+        s32 r = copy(b, buffer, pitch, h, 0, 0, BINKSURFACE565);
+        ASSERT_TRUE(r == 0 || r == 1) << "CopyToBuffer returned " << r;
+        s32 n = getTrackData(track, trackBuf);
+        ASSERT_GE(n, 0) << "frame " << i;
+        if (n > trackMaxBytes) trackMaxBytes = n;
+    }
+
+    EXPECT_GT(trackMaxBytes, 0)
+        << "no frame produced audio bytes for BinkGetTrackData";
+    closeTrack(track);
+
+    EXPECT_EQ(Dev(b)->open, 1u);
+    Sleep(50);                                 // let the device drain a block
+    MMTIME mt;
+    memset(&mt, 0, sizeof(mt));
+    mt.wType = TIME_SAMPLES;
+    HWAVEOUT hw = (HWAVEOUT)(uintptr_t)Dev(b)->hwave;
+    EXPECT_EQ(waveOutGetPosition(hw, &mt, sizeof(mt)), (MMRESULT)MMSYSERR_NOERROR);
+    EXPECT_GT(mt.u.sample, 0u) << "no PCM reached the waveOut device";
+
+    VirtualFree(buffer, 0, MEM_RELEASE);
+    CloseBik(b);
+}
+
+// Native BinkGoto catch-up (binkw32.c:1737-1753) on a real decodable stream:
+// forward continue (LastDecoded behind the target), the backwards keyframe
+// rewind, and the position-only BINKGOTOQUICK route.
+TEST(AudioOutput, RealFileGotoWalksForwardAndBackward) {
+    const char* path = BINK_TEST_DATA_DIR "/ra2mdre00.bik";
+    if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
+        GTEST_SKIP() << "ra2mdre00.bik not present at " << path;
+
+    HBINK b = OpenBik(path);
+    ASSERT_NE(b, (HBINK)NULL);
+
+    pfn_doframe doFrame = Resolve<pfn_doframe>("_BinkDoFrame@4");
+    pfn_goto gotoFn = Resolve<pfn_goto>("_BinkGoto@12");
+
+    ASSERT_EQ(doFrame(b), 0);              // LastDecoded = 0; FrameNum does
+    EXPECT_EQ(b->LastDecoded, 0);          // NOT advance natively (NextFrame does)
+    EXPECT_EQ(b->FrameNum, 0u);
+
+    // Forward: LastDecoded (0) is behind target-1 -> continue branch decodes
+    // frames 1..8, leaving the next DoFrame to decode frame 9 exactly once.
+    EXPECT_EQ(gotoFn(b, 10, 0), 0);
+    EXPECT_EQ(b->FrameNum, 9u);
+    EXPECT_EQ(b->LastDecoded, 8);
+    ASSERT_EQ(doFrame(b), 0);
+    EXPECT_EQ(b->LastDecoded, 9);
+
+    // Backwards: LastDecoded ahead of target -> keyframe rewind, no catch-up
+    // (target-1 < 0) so LastDecoded stays stale until the next decode.
+    EXPECT_EQ(gotoFn(b, 1, 0), 0);
+    EXPECT_EQ(b->FrameNum, 0u);
+    EXPECT_EQ(b->LastDecoded, 9);
+    ASSERT_EQ(doFrame(b), 0);
+    EXPECT_EQ(b->LastDecoded, 0);
+
+    // BINKGOTOQUICK: position only, no catch-up, LastDecoded untouched.
+    EXPECT_EQ(gotoFn(b, 5, 1), 0);
+    EXPECT_EQ(b->FrameNum, 4u);
+    EXPECT_EQ(b->LastDecoded, 0);
+
+    CloseBik(b);
+}
+
+// BinkOpen while another movie already owns a live waveOut device takes the
+// "reset waveOut for new video" branch (binkw32.c:922-926): the previous
+// device is torn down before the new one opens. Only a second gated open can
+// reach it — the first open sees g_waveOut == NULL.
+TEST(AudioOutput, SecondOpenResetsLiveWaveOutForNewVideo) {
+    REQUIRE_WAVEOUT();
+    ASSERT_EQ(RegisterWaveOut(), 1);
+
+    const char* path = BINK_TEST_DATA_DIR "/ra2mdre00.bik";
+    if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
+        GTEST_SKIP() << "ra2mdre00.bik not present at " << path;
+
+    HBINK first = OpenBik(path);
+    ASSERT_NE(first, (HBINK)NULL);
+    if (!PlayingTracks(first)) {
+        CloseBik(first);
+        GTEST_SKIP() << "ra2mdre00.bik has no gated audio track";
+    }
+    EXPECT_EQ(Dev(first)->open, 1u) << "device must be live before second open";
+
+    HBINK second = OpenBik(path);
+    ASSERT_NE(second, (HBINK)NULL) << "second open must succeed after reset";
+    EXPECT_EQ(Dev(second)->open, 1u) << "second device opened after 925 close";
+
+    // Close the new owner first; the first handle still carries a stale
+    // open/hwave pair that wo_close clears without touching the device.
+    CloseBik(second);
+    CloseBik(first);
+}
+
+// Duration clamp (binkw32.c:1525-1534): trackTotal = NumFrames*frd*sr/fr is
+// rewritten tiny (fps 300/1), so frame0's real multi-block audio packet
+// overruns it (1533 truncates) and frame1 starts already past the cap
+// (1531 stops output). BinkGetTrackData reads back the stored PCM: clamped
+// small, then zero.
+TEST(AudioOutput, RealFileDurationClampTruncatesThenStopsOutput) {
+    const char* src = BINK_TEST_DATA_DIR "/ra2mdre00.bik";
+    if (GetFileAttributesA(src) == INVALID_FILE_ATTRIBUTES)
+        GTEST_SKIP() << "ra2mdre00.bik not present at " << src;
+
+    FILE* f = fopen(src, "rb");
+    ASSERT_NE(f, (FILE*)NULL);
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    std::vector<u8> raw((size_t)size);
+    ASSERT_EQ(fread(raw.data(), 1, (size_t)size, f), (size_t)size);
+    fclose(f);
+    const u8* p = raw.data();
+
+    u32 numFrames = *(const u32*)(p + 8);
+    u32 largest = *(const u32*)(p + 12);
+    u32 width = *(const u32*)(p + 20);
+    u32 height = *(const u32*)(p + 24);
+    u32 flags = *(const u32*)(p + 36);
+    u32 nt = *(const u32*)(p + 40);
+    ASSERT_EQ(nt, 1u) << "ra2mdre00.bik is expected to be single-track";
+    ASSERT_GE(numFrames, 2u);
+
+    u32 idx = 44 + nt * 12;
+    u32 off0 = *(const u32*)(p + idx) & ~1u;   // bit0 = keyframe flag
+    u32 off1 = *(const u32*)(p + idx + 4) & ~1u;
+    ASSERT_GT(off1, off0);
+    ASSERT_LE((long)off1, size);
+    u32 payloadLen = off1 - off0;
+    ASSERT_GT(payloadLen, 100u);
+    ASSERT_LT(payloadLen, 1024u * 1024u) << "do_frame caps frames at 1MB";
+
+    // Rewrite as a 2-frame file with FrameRate 300/1: trackTotal drops to
+    // sr/150 samples (147 at 22050), far below frame0's real packet.
+    char path[MAX_PATH];
+    BikPath(path, "test_durclamp.bik");
+    FILE* w = fopen(path, "wb");
+    ASSERT_NE(w, (FILE*)NULL);
+    u8 marker[4] = {0x42, 0x49, 0x4B, 0x69};
+    fwrite(marker, 1, 4, w);
+    u32 data0 = 4 + 40 + 12 + 12;          // marker+hdr+track+index = 68
+    u32 two = 2, rateNum = 300, rateDen = 1;
+    // Header size field = fileSize - 8 (native Bink convention): do_frame uses
+    // bink->FileSize as frameEnd for the final frame.
+    u32 fileSize = data0 + 2 * payloadLen - 8;
+    fwrite(&fileSize, 4, 1, w);
+    fwrite(&two, 4, 1, w);
+    fwrite(&largest, 4, 1, w);
+    fwrite(&two, 4, 1, w);
+    fwrite(&width, 4, 1, w);
+    fwrite(&height, 4, 1, w);
+    fwrite(&rateNum, 4, 1, w);
+    fwrite(&rateDen, 4, 1, w);
+    fwrite(&flags, 4, 1, w);
+    fwrite(&nt, 4, 1, w);
+    fwrite(p + 44, 12, 1, w);              // track record verbatim (gate/sr/max)
+
+    u32 i0 = data0, i1 = data0 + payloadLen, i2 = data0 + 2 * payloadLen;
+    fwrite(&i0, 4, 1, w);
+    fwrite(&i1, 4, 1, w);
+    fwrite(&i2, 4, 1, w);
+    fwrite(p + off0, 1, payloadLen, w);     // frame0 payload
+    fwrite(p + off0, 1, payloadLen, w);     // frame1 reuses the same packet
+    fclose(w);
+
+    HBINK b = OpenBik(path);
+    ASSERT_NE(b, (HBINK)NULL);
+
+    pfn_doframe doFrame = Resolve<pfn_doframe>("_BinkDoFrame@4");
+    pfn_nextframe nextFrame = Resolve<pfn_nextframe>("_BinkNextFrame@4");
+    pfn_opentrack openTrack = Resolve<pfn_opentrack>("_BinkOpenTrack@8");
+    pfn_gettrackdata getTrackData = Resolve<pfn_gettrackdata>("_BinkGetTrackData@8");
+
+    void* track = openTrack(b, 0);
+    ASSERT_NE(track, (void*)NULL);
+    static u8 clampBuf[(1u << 22) + 16];
+
+    doFrame(b);                                   // frame0: clamp at 1533
+    s32 n0 = getTrackData(track, clampBuf);
+    EXPECT_GT(n0, 0);
+    EXPECT_LT(n0, 2048) << "frame0 PCM must be truncated to trackTotal";
+
+    nextFrame(b);
+    ASSERT_EQ(b->FrameNum, 1u);
+    doFrame(b);                                   // frame1: cut off at 1531
+    s32 n1 = getTrackData(track, clampBuf);
+    EXPECT_EQ(n1, 0) << "output must stop once trackOut reaches trackTotal";
+
+    Resolve<pfn_closetrack>("_BinkCloseTrack@4")(track);
+    CloseAndDelete(b, path);
+}
+
+// ============================================================================
+// Pending-write OOM drop (binkw32.c:161-173): the first capacity doubling
+// (PENDING_AUDIO_MAX_SAMPLES 7680 -> 15360 samples) has its realloc malloc
+// hooked to fail, and the frame's excess must be dropped instead of crashing
+// (the 172 branch). The loop deliberately does NOT call BinkCopyToBuffer, so
+// the pending ring keeps every decoded sample and must grow after a few
+// frames (ra2mdre00: 22050/15 = 1470 samples/frame -> grow at frame ~6).
+// Track flags sit at header offset 50 of the single-track record and pick
+// the channel count the grow size is computed from.
+// ============================================================================
+
+static unsigned g_pending_grow_size = 0;
+static int g_fail_grow = 0;
+static void* fail_grow_alloc(unsigned int size) {
+    if (g_fail_grow && size == g_pending_grow_size) return NULL;
+    return malloc(size);
+}
+static void plain_free_grow(void* p) { free(p); }
+
+TEST(AudioOutput, PendingWriteGrowOutOfMemoryDropsExcess) {
+    REQUIRE_WAVEOUT();
+    ASSERT_EQ(RegisterWaveOut(), 1);
+
+    const char* path = BINK_TEST_DATA_DIR "/ra2mdre00.bik";
+    if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
+        GTEST_SKIP() << "ra2mdre00.bik not present at " << path;
+
+    FILE* f = fopen(path, "rb");
+    ASSERT_NE(f, (FILE*)NULL);
+    u16 trackFlags = 0;
+    ASSERT_EQ(fseek(f, 50, SEEK_SET), 0);
+    ASSERT_EQ(fread(&trackFlags, 2, 1, f), 1u);
+    fclose(f);
+    const int ch = (trackFlags & 0x2000) ? 2 : 1;
+    // Observed (allocation probe): without an interleaved BinkNextFrame the
+    // eager audio decode front-loads enough samples that the first grow step
+    // is the 30720-sample realloc, i.e. 30720 * ch * 2 bytes at stereo.
+    g_pending_grow_size = (unsigned)(30720 * ch * (int)sizeof(s16));
+    g_fail_grow = 1;
+
+    HBINK b = OpenBik(path);
+    ASSERT_NE(b, (HBINK)NULL);
+    if (!PlayingTracks(b)) {
+        g_fail_grow = 0;
+        CloseBik(b);
+        GTEST_SKIP() << "ra2mdre00.bik has no gated audio track";
+    }
+
+    pfn_doframe doFrame = Resolve<pfn_doframe>("_BinkDoFrame@4");
+    typedef void (__stdcall* pfn_radsetmemory)(void*, void*);
+    pfn_radsetmemory radSet = Resolve<pfn_radsetmemory>("_RADSetMemory@8");
+    radSet((void*)fail_grow_alloc, (void*)plain_free_grow);
+
+    for (int i = 0; i < 30; i++) {
+        EXPECT_EQ(doFrame(b), 0) << "frame " << i;   // keep restoring on failure
+    }
+
+    radSet(NULL, NULL);              // restore before teardown
+    g_fail_grow = 0;
+    CloseBik(b);
+}
+
+}  // namespace

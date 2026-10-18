@@ -20,10 +20,25 @@ extern "C" {
 
 #define BINKAPI __stdcall
 // Calling convention — Bink DLL uses __stdcall (Windows API convention)
-// ============================================================================
+// ==========================================================================
 
 #ifndef BINKAPI
 #define __stdcall
+#endif
+
+// ============================================================================
+// noinline — keeps out-of-line copies of small statics so coverage tools
+// see their bodies (MSVC /O2 otherwise inlines them without usable line info)
+// ============================================================================
+
+#ifndef BINK_NOINLINE
+#if defined(_MSC_VER)
+#define BINK_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__)
+#define BINK_NOINLINE __attribute__((noinline))
+#else
+#define BINK_NOINLINE
+#endif
 #endif
 
 // ============================================================================

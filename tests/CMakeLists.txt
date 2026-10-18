@@ -25,6 +25,13 @@ set(UNIT_TEST_SOURCES
     test_bitstream.cpp
     test_huffman.cpp
     test_video_decoder.cpp
+    test_rdft.cpp
+    test_audio.cpp
+    test_vlc.cpp
+    test_config.cpp
+    test_video.cpp
+    test_util.cpp
+    test_ffmpeg.cpp
 )
 
 set(UNIT_TEST_IMPL_SOURCES
@@ -39,6 +46,7 @@ set(UNIT_TEST_IMPL_SOURCES
     ${CMAKE_SOURCE_DIR}/src/bink_vlc.c
     ${CMAKE_SOURCE_DIR}/src/bink_config.c
     ${CMAKE_SOURCE_DIR}/src/binkw32.c
+    ${CMAKE_SOURCE_DIR}/src/bink_ffmpeg.c
 )
 
 add_executable(openbinkw32_tests
@@ -50,6 +58,10 @@ target_include_directories(openbinkw32_tests PRIVATE ${CMAKE_SOURCE_DIR}/include
 target_compile_definitions(openbinkw32_tests PRIVATE
     _CRT_SECURE_NO_WARNINGS
     BINK_STATIC_BUILD
+    # Container/media fixtures used by the FFmpeg backend tests (both the
+    # decodable ones and the deliberately-unopenable ones). Baked in at
+    # configure time so tests don't hardcode a drive letter.
+    "BINK_TEST_FIXTURE_DIR=\"${CMAKE_SOURCE_DIR}/tests/fixtures\""
 )
 target_compile_options(openbinkw32_tests PRIVATE /W3 /WX-)
 # Match the DLL: audio sources keep orig's x87 float semantics (see top-level
@@ -60,6 +72,17 @@ set_source_files_properties(
     PROPERTIES COMPILE_OPTIONS "/arch:IA32"
 )
 target_link_libraries(openbinkw32_tests PRIVATE GTest::gtest_main kernel32 user32 winmm)
+
+# bink_ffmpeg.c compiles to an empty TU without USE_FFMPEG (it is fully
+# #ifdef'd), so mirror the DLL's FFmpeg wiring whenever it is enabled.
+if(USE_FFMPEG AND FFMPEG_DIR)
+    target_include_directories(openbinkw32_tests PRIVATE ${FFMPEG_DIR}/include)
+    target_compile_definitions(openbinkw32_tests PRIVATE USE_FFMPEG)
+    target_link_directories(openbinkw32_tests PRIVATE ${FFMPEG_DIR}/lib)
+    target_link_libraries(openbinkw32_tests PRIVATE
+        avformat avcodec avutil swscale swresample avfilter
+    )
+endif()
 
 add_test(NAME openbinkw32_tests COMMAND openbinkw32_tests)
 
@@ -73,6 +96,7 @@ add_test(NAME openbinkw32_tests COMMAND openbinkw32_tests)
 set(API_TEST_SOURCES
     test_stubs.cpp
     test_exports.cpp
+    test_audio_output.cpp
 )
 
 add_executable(openbinkw32_apitests
@@ -87,14 +111,21 @@ target_compile_definitions(openbinkw32_apitests PRIVATE
     # gracefully when a fixture is genuinely absent.
     "BINK_TEST_DATA_DIR=\"${CMAKE_SOURCE_DIR}/third-party\""
 )
-target_link_libraries(openbinkw32_apitests PRIVATE GTest::gtest_main openbinkw32 kernel32 user32)
+# winmm: test_audio_output.cpp observes the device through waveOutGetVolume /
+# waveOutGetPosition / waveOutGetNumDevs.
+target_link_libraries(openbinkw32_apitests PRIVATE GTest::gtest_main openbinkw32 kernel32 user32 winmm)
 
 add_test(NAME openbinkw32_apitests COMMAND openbinkw32_apitests)
 
-# Copy DLL to API test directory so LoadLibraryA("binkw32.dll") works
+# Copy DLL to API test directory so LoadLibraryA("binkw32.dll") works.
+# The PDB travels with it: OpenCppCoverage (and any debugger) can only map
+# DLL lines back to sources when binkw32.pdb sits next to binkw32.dll.
 add_custom_command(TARGET openbinkw32_apitests POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         $<TARGET_FILE:openbinkw32>
         $<TARGET_FILE_DIR:openbinkw32_apitests>/binkw32.dll
-    COMMENT "Copying binkw32.dll to API test directory"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_PDB_FILE:openbinkw32>
+        $<TARGET_FILE_DIR:openbinkw32_apitests>/binkw32.pdb
+    COMMENT "Copying binkw32.dll (+pdb) to API test directory"
 )
