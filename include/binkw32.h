@@ -10,6 +10,8 @@
 // This header defines the public API that the DLL exports.
 // ============================================================================
 
+#include "bink_bitstream.h"   // BINKIO_STATE — embedded in BINKSTRUCT at +0x110
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -126,6 +128,7 @@ typedef struct {
                                         // consumes the BinkSetFrameRate
                                         // override when this is set (10008135)
 #define BINKNOFRAMEBUFFERS  0x00400000
+#define BINKNOTHREADEDIO    0x08000000  // RAD bink.h: no background IO thread
 
 // ============================================================================
 // Surface types (flags & 0xF for BinkCopyToBuffer)
@@ -160,6 +163,8 @@ typedef struct {
 #define BINKGRAYSCALE       0x00020000  // file is grayscale; orig ExpandBink skips U/V planes
 #define BINKNOSKIP          0x00080000
 #define BINKOLDFRAMEFORMAT  0x00008000  // BIKf/g/h: no per-plane size prefixes
+#define BINKRBINVERT        0x00010000  // BIKf/BIKg marker bit: orig blit swaps the
+                                        // trv<->tbu / tgv<->tgu chroma tables
 
 // Scaling flags (bits 28-31)
 #define BINKVIDEODOUBLING   0x10000000
@@ -289,7 +294,14 @@ typedef struct BINK {
     // continue to use b->NumTracks and are unaffected by the offset change.
     u8 _padA[64];           // +0xB0 .. +0xF0
     u32 NumTracks;          // +0xF0  orig's track count slot
-    u8 _padB[648];          // +0xF4 .. +0x37C
+    // Orig embeds the whole I/O state (0xCC bytes, sub_100011B0) at bink+0x110
+    // and the ring pointer/size right after it (+476/+480). Carving the same
+    // window here makes the summary/realtime slots we already read (u[77]
+    // +308 prefetchedBytes .. u[86] +344 unread) alias onto the live io
+    // counters exactly like orig — no copy/sync anywhere.
+    u8 _padB0[28];          // +0xF4 .. +0x110
+    BINKIO_STATE io;        // +0x110 (272) .. +0x1DC (476)
+    u8 _padB1[416];         // +0x1DC .. +0x37C
 
     // --- Orig playtime / pacing state (was inside _padding) ---
     // Mirrors BinkWait / shouldskip / BinkNextFrame machinery. These are
@@ -446,7 +458,9 @@ s32 BINKAPI BinkShouldSkip(HBINK bink);
 
 // --- Info ---
 void BINKAPI BinkGetSummary(HBINK bink, BINKSUMMARY* summary);
-void BINKAPI BinkGetRealtime(HBINK bink, BINKSUMMARY* summary, s32 gran);
+// orig A7E0 (:16212) returns int — the oldest BackRead sample of the window;
+// the export is stdcall @12 so the wider return does not change the ABI.
+s32 BINKAPI BinkGetRealtime(HBINK bink, BINKSUMMARY* summary, s32 gran);
 void BINKAPI BinkGetPalette(HBINK bink);
 s32 BINKAPI BinkGetFrameBuffersInfo(HBINK bink, void* info);
 s32 BINKAPI BinkRegisterFrameBuffers(HBINK bink, void* buffers);

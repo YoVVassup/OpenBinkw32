@@ -774,7 +774,9 @@ int read_block_types(BINKBITSTREAM* bs, BinkBundle* b) {
 
 // ============================================================================
 // read_colors — decode color bundle
-// (matches FFmpeg's read_colors, no version < 'i' transform)
+// (matches FFmpeg's read_colors; for version < 'i' — BIKf/BIKg/BIKh — each
+// value is sign-extended from bit 6 and biased: sign=(int8)v>>7;
+// v=((v&0x7F)^sign)-sign; v+=0x80)
 // ============================================================================
 
 static int read_colors(BINKBITSTREAM* bs, BinkBundle* b, BINKVIDEODECODER* dec) {
@@ -797,6 +799,11 @@ static int read_colors(BINKBITSTREAM* bs, BinkBundle* b, BINKVIDEODECODER* dec) 
         dec->colLastVal = GET_HUFF(bs, dec->colHigh[dec->colLastVal]);
         v = GET_HUFF(bs, b->tree);
         v = (dec->colLastVal << 4) | v;
+        if (dec->oldColors) {
+            int sign = ((int8_t)v) >> 7;
+            v = ((v & 0x7F) ^ sign) - sign;
+            v += 0x80;
+        }
         memset(b->cur_dec, (uint8_t)v, t);
         b->cur_dec += t;
     } else {
@@ -811,6 +818,11 @@ static int read_colors(BINKBITSTREAM* bs, BinkBundle* b, BINKVIDEODECODER* dec) 
             dec->colLastVal = GET_HUFF(bs, dec->colHigh[dec->colLastVal]);
             v = GET_HUFF(bs, b->tree);
             v = (dec->colLastVal << 4) | v;
+            if (dec->oldColors) {
+                int sign = ((int8_t)v) >> 7;
+                v = ((v & 0x7F) ^ sign) - sign;
+                v += 0x80;
+            }
             *b->cur_dec++ = (uint8_t)v;
         }
     }
@@ -2138,9 +2150,13 @@ int bink_video_decoder_decode_frame(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, in
     // Alpha is full-resolution like Y; motion refs prev frame's alpha.
     if (dec->hasAlpha && dec->aPlane) {
         int alphaRet;
-        bink_bs_skip(bs, 32); // alpha plane size prefix (orig uses it for the
-                               // size-jump; FFmpeg skips — no corpus file to
-                               // verify the jump against)
+        // FFmpeg: skip the 32-bit alpha size prefix only for version >= 'i';
+        // BIKf/g/h have no prefix (old format + alpha does not exist in the
+        // wild; orig ExpandBink always jumps — kept FFmpeg-compatible).
+        if (!dec->oldFrameFormat)
+            bink_bs_skip(bs, 32); // alpha plane size prefix (orig uses it for the
+                                   // size-jump; FFmpeg skips — no corpus file to
+                                   // verify the jump against)
         alphaRet = bink_decode_plane(dec, dec->aPlane, dec->refA,
                                      dec->yStride, dec->width, dec->height,
                                      0, bs);
@@ -2156,9 +2172,13 @@ int bink_video_decoder_decode_frame(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, in
         }
     }
 
-    // Read 32-bit Y size prefix before Y plane (orig uses it to position the
-    // next plane: U starts at video_start + y_size, not at Y consumption end)
-    uint32_t ySize = bink_bs_read_bits(bs, 32);
+    // Read 32-bit Y size prefix before Y plane (new format only: orig
+    // ExpandBink skips the +4 / size-jump entirely when flags & 0x8000 —
+    // old frame format planes are separated by align32 alone; FFmpeg also
+    // skips the read for version < 'i').
+    uint32_t ySize = 0;
+    if (!dec->oldFrameFormat)
+        ySize = bink_bs_read_bits(bs, 32);
 
     // Decode 3 planes: Y(0), U(1), V(2)
     // Version 'i' uses YUV plane order
@@ -2181,17 +2201,29 @@ int bink_video_decoder_decode_frame(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, in
             planeH = dec->height;
             isChroma = 0;
             break;
-        case 1: // First chroma plane in bitstream → V (FFmpeg swap_planes for version >= 'h')
-            dst = dec->vPlane;
-            prev = dec->refV;
+        case 1: // First chroma plane in bitstream: V for version >= 'h'
+            // (BIKi/BIKh, swapPlanes); U for BIKf/BIKg (FFmpeg).
+            if (dec->swapPlanes) {
+                dst = dec->vPlane;
+                prev = dec->refV;
+            } else {
+                dst = dec->uPlane;
+                prev = dec->refU;
+            }
             stride = dec->uvStride;
             planeW = dec->width / 2;
             planeH = dec->height / 2;
             isChroma = 1;
             break;
-        case 2: // Second chroma plane in bitstream → U (FFmpeg swap_planes for version >= 'h')
-            dst = dec->uPlane;
-            prev = dec->refU;
+        case 2: // Second chroma plane in bitstream: U for version >= 'h';
+                // V for BIKf/BIKg.
+            if (dec->swapPlanes) {
+                dst = dec->uPlane;
+                prev = dec->refU;
+            } else {
+                dst = dec->vPlane;
+                prev = dec->refV;
+            }
             stride = dec->uvStride;
             planeW = dec->width / 2;
             planeH = dec->height / 2;
@@ -2233,7 +2265,7 @@ int bink_video_decoder_decode_frame(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, in
         //  - U->V: orig uses the plane decoder's dword-granular end pointer,
         //    which equals ceil32(consumption) — same as align below.
         if (plane_idx < 2) {
-            if (plane_idx == 0 && !dec->hasAlpha) {
+            if (plane_idx == 0 && !dec->hasAlpha && !dec->oldFrameFormat) {
                 uint32_t target = ySize * 8u;
                 int bits_read = bink_bs_bits_read(bs);
                 int aligned = (bits_read + 31) & ~31;

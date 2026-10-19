@@ -44,6 +44,25 @@ static s16* g_pendingAudio = NULL;
 static int g_pendingAudioCap = 0;   // capacity in samples (grows as needed)
 static int g_pendingAudioWrite = 0;
 static int g_pendingAudioRead = 0;
+// Serializes the pending ring and the waveOut device between the main
+// thread (DoFrame write / CopyToBuffer+Wait flush / SetSoundOnOff close)
+// and the background 10ms audio service (orig sub_10008BB0's Interlocked
+// lock at bink+672). Critical section, not a spin: flush may block inside
+// waveOut waiting for a free header.
+static CRITICAL_SECTION g_audioCS;
+static volatile LONG g_audioCSState = 0;   // 0=uninit, 1=initializing, 2=ready
+static void audio_cs_enter(void) {
+    if (g_audioCSState != 2) {
+        if (InterlockedCompareExchange(&g_audioCSState, 1, 0) == 0) {
+            InitializeCriticalSection(&g_audioCS);
+            InterlockedExchange(&g_audioCSState, 2);
+        } else {
+            while (g_audioCSState != 2) Sleep(0);
+        }
+    }
+    EnterCriticalSection(&g_audioCS);
+}
+static void audio_cs_leave(void) { LeaveCriticalSection(&g_audioCS); }
 
 // Set while BinkGoto catch-up decodes intermediate frames — audio is decoded
 // (to advance decoder state) but not written to the pending buffer
@@ -125,6 +144,8 @@ static int bink_audio_output_write(const s16* samples, int numSamples) {
 
 static void bink_audio_output_close(void) {
     if (!g_waveOut) return;
+    audio_cs_enter();
+    if (!g_waveOut) { audio_cs_leave(); return; }   // re-check under the lock
     // Flush any remaining pending tail (partial final chunk) before reset,
     // otherwise the last < BINK_AUDIO_BUFFER_SAMPLES samples are lost.
     if (g_pendingAudio && g_pendingAudioWrite > g_pendingAudioRead) {
@@ -144,11 +165,13 @@ static void bink_audio_output_close(void) {
     g_pendingAudioCap = 0;
     g_pendingAudioWrite = 0;
     g_pendingAudioRead = 0;
+    audio_cs_leave();
 }
 
 // Write decoded audio samples to pending buffer (called from BinkDoFrame)
 static BINK_NOINLINE void bink_audio_pending_write(const s16* samples, int numSamples) {
     if (numSamples <= 0) return;
+    audio_cs_enter();
     if (!g_pendingAudio) {
         g_pendingAudioCap = PENDING_AUDIO_MAX_SAMPLES;
         g_pendingAudio = (s16*)bink_malloc(g_pendingAudioCap * g_waveChannels * sizeof(s16));
@@ -177,11 +200,17 @@ static BINK_NOINLINE void bink_audio_pending_write(const s16* samples, int numSa
                numSamples * g_waveChannels * sizeof(s16));
         g_pendingAudioWrite += numSamples;
     }
+    audio_cs_leave();
 }
 
 // Flush pending audio to waveOut (called from BinkCopyToBuffer)
 static void bink_audio_pending_flush(void) {
-    if (!g_pendingAudio || g_pendingAudioWrite <= 0) return;
+    if (!g_pendingAudio || g_pendingAudioWrite <= g_pendingAudioRead) return;
+    audio_cs_enter();
+    if (!g_pendingAudio || g_pendingAudioWrite <= g_pendingAudioRead) {
+        audio_cs_leave();
+        return;
+    }
     int avail = g_pendingAudioWrite - g_pendingAudioRead;
     while (avail >= BINK_AUDIO_BUFFER_SAMPLES) {
         // Stop at the first deferred chunk — the rest stays pending and is
@@ -199,13 +228,100 @@ static void bink_audio_pending_flush(void) {
     }
     g_pendingAudioWrite = avail;
     g_pendingAudioRead = 0;
+    audio_cs_leave();
 }
 
 // Reset the pending ring without touching the device (orig SetSoundOnOff's
 // "no device" path rewinds the mixer ring: [0x290]=[0x294]=[0x288], [0x29C]=0).
 static BINK_NOINLINE void bink_audio_pending_reset(void) {
+    audio_cs_enter();
     g_pendingAudioWrite = 0;
     g_pendingAudioRead = 0;
+    audio_cs_leave();
+}
+
+// ============================================================================
+// Background IO/audio thread
+//
+// orig sub_10008F90 (:15049) loop, spawned by sub_1000B440 (:17002) and
+// reaped by sub_1000B4C0 (:17036); BinkOpen gates the spawn at
+// hexrays :14654-14666 and BinkClose does the +596 stop/ack handshake at
+// :16001-16008.
+// ============================================================================
+
+typedef void (BINKAPI* BINKBGENTRY)(u32 bink, u32 arg);
+
+typedef struct {
+    BINKBGENTRY entry;
+    u32 param;
+    u32 arg3;
+    HANDLE thread;
+    DWORD tid;
+} BINKTPOOL;   // orig radmalloc(20) package
+
+static void BINKAPI bink_bg_loop(u32 binkU, u32 arg) {
+    BINKSTRUCT* bink = (BINKSTRUCT*)(uintptr_t)binkU;
+    u32* u = (u32*)bink;
+    u32 nextAudio = 0;
+    (void)arg;
+    if (u[149] != 1) {                  // stop already latched before we ran
+        u[149] = 2;
+        return;
+    }
+    do {
+        // +32 merged flags (orig reads the OR of open+header flags): a
+        // NOTHREADEDIO or preloaded file has no ring to feed, so idle.
+        if (((((u32*)bink)[8] | bink->OpenFlags) & 0x8000000u) || u[66]) {
+            Sleep(10);
+        } else {
+            bink->io.prefetch(&bink->io);
+            // orig :15066 — back off once the ring is over half claimed:
+            // 100 * (unread + 1) / (available + 1) > 50 (u[86] / u[85]
+            // are io->unread / io->available through the +0x110 embed).
+            if (100u * (u[86] + 1u) / (u[85] + 1u) > 0x32u)
+                Sleep(5);
+        }
+        {
+            u32 now = (u32)RADTimerRead();
+            if (now > nextAudio) {       // 10ms audio service (orig sub_10008BB0)
+                nextAudio = now + 10;
+                if (((s32*)bink)[492/4] != -1)
+                    bink_audio_pending_flush();
+            }
+        }
+    } while (u[149] == 1);
+    u[149] = 2;                          // ack for BinkClose (:15078)
+}
+
+static DWORD WINAPI bink_bg_start(LPVOID pkg) {
+    BINKTPOOL* t = (BINKTPOOL*)pkg;
+    if (t->entry) t->entry(t->param, t->arg3);
+    return 0;
+}
+
+// orig sub_1000B440: package {entry, param, arg3, thread, tid}
+static void* bink_thread_spawn(BINKBGENTRY entry, u32 param, u32 arg3) {
+    BINKTPOOL* t = (BINKTPOOL*)bink_malloc(sizeof(BINKTPOOL));
+    if (!t) return NULL;
+    t->entry = entry;
+    t->param = param;
+    t->arg3 = arg3;
+    t->tid = 0;
+    t->thread = CreateThread(NULL, 0, bink_bg_start, t, 0, &t->tid);
+    if (!t->thread) {
+        bink_free(t);
+        return NULL;
+    }
+    return t;
+}
+
+// orig sub_1000B4C0: CloseHandle + free (the +596 spin is the wait)
+static void bink_thread_free(void* pkg) {
+    BINKTPOOL* t = (BINKTPOOL*)pkg;
+    if (t) {
+        if (t->thread) CloseHandle(t->thread);
+        bink_free(t);
+    }
 }
 
 // ============================================================================
@@ -493,14 +609,14 @@ static s32 g_soundTrackSelect = -1;
 static s32 g_frameRateOverride = -1;   // [1003A070] — -1 means "no override"
 static s32 g_frameRateDiv = 0;         // [10041A7C]
 // BinkSetIOSize global ([1003A074]) — IO buffer size hint.
-static s32 g_ioSize = 0;
+static s32 g_ioSize = -1;   // -1 = unset (orig dword_1003A074 init; one-shot
 // BinkSetIO global ([10041B94]) — custom IO read/write callback pair.
 // Orig treats this as a BINKFILEIO* with read/write/seek members; we just
 // stash the pointer so BinkOpen can consult it.
 static void* g_ioFunc = NULL;
 // BinkSetSimulate global ([1003A078]) — speed multiplier for the skip
 // threshold. 0 = normal speed, higher = skip more aggressively.
-static s32 g_simulateSpeed = 0;
+static s32 g_simulateSpeed = -1;   // -1 = unset; one-shot IO speed (bytes/ms)
 static s32 g_pauseState = 0;
 #define LOG_ORD(n) do { g_lastFunc = #n; g_lastOrd = n; \
      } while(0)
@@ -751,6 +867,28 @@ static u32 bink_compute_mem(BINKSTRUCT* b, u32 openFlags) {
     return mem;
 }
 
+// orig :14416-14430 + :14454-14459 — BinkGetRealtime's7 stat rings: u[150]
+// (= rounded fps) dwords each, pointers in u[152..158] (+608..+632), shift
+// length u[151] = 4*fps-4. Orig batch-allocates them alongside the handle via
+// sub_10007D50/sub_10007DB0 (one radmalloc for handle+rings+tables, freed with
+// the handle at :16031) and zeroes the first dword of six rings; we malloc one
+// zeroed block (whole-array zeroing is a safe superset — a fresh heap page is
+// zero in orig too) and free it in BinkClose.
+static void bink_realtime_rings_init(HBINK bink) {
+    u32* u = (u32*)bink;
+    u32* rings;
+    int i;
+    if (!u[150]) return;
+    u[151] = 4 * u[150] - 4;
+    for (i = 0; i < 7; i++) u[152 + i] = 0;
+    rings = (u32*)bink_malloc(7 * 4 * u[150]);
+    if (rings) {
+        memset(rings, 0, 7 * 4 * u[150]);
+        for (i = 0; i < 7; i++)
+            u[152 + i] = (u32)(uintptr_t)(rings + i * u[150]);
+    }
+}
+
 // ============================================================================
 // Core API: Open/Close
 // ============================================================================
@@ -867,7 +1005,8 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
                             u32 fps = (frd > 0) ? (bink->FrameRate + frd / 2) / frd : 1;
                             ((u32*)bink)[150] = fps ? fps : 1;
                         }
-                        ((u32*)bink)[146] = (u32)RADTimerRead() - openT0;
+                        bink_realtime_rings_init(bink);   // orig :14416-14430
+    ((u32*)bink)[146] = (u32)RADTimerRead() - openT0;
                         // no audio tracks parsed on this path: +560 stays 0,
                         // +492 = -1 (sound unavailable), matching orig.
                         ((s32*)bink)[492/4] = -1;
@@ -886,6 +1025,11 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
         bink_free(bink);
         return NULL;
     }
+    // orig :14453 — serviceArg (+24 of io) = the BINK handle itself: the IO
+    // lock-wait spins (orig :8078, ours bink_io_wait) call
+    // BinkService(serviceArg) so the audio ring keeps flowing while the main
+    // thread waits for a background prefetch to release the lock.
+    bink->io.serviceArg = (DWORD)(uintptr_t)bink;
     // FrameRate/FrameRateDiv and FrameOffsets are now valid (set by container).
     // u[150] (+600): rounded frames-per-second = (fr + frd/2)/frd, min 1 —
     // orig :14416-14420. Replaces the hardcoded 15 placeholder at :430.
@@ -895,6 +1039,7 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
         u32 fps = (frd > 0) ? (fr + frd / 2) / frd : 1;
         if (fps == 0) fps = 1;
         u[150] = fps;
+        bink_realtime_rings_init(bink);   // orig :14416-14430 (7 rings)
         // Highest-1-second rate (orig sub_10008EF0 :14991): max bytes in any
         // `fps`-frame window over the keyframe-offset index -> +244 (u[61]),
         // argmax index -> +248 (u[62]). +1E0 (u[120]) is seeded with the raw
@@ -1019,6 +1164,13 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
             // Grayscale: orig ExpandBink :9119 skips U/V decode when bit 0x20000
             // (BINKGRAYSCALE); file encodes only the Y plane.
             dec->isGrayscale = !!(bink->BinkType & BINKGRAYSCALE);
+            // BIKf/BIKg/BIKh (container ORs from the MARKER): old frame format
+            // (0x8000) — no Y size-prefix/size-jump; f/g (0x10000) also read
+            // Y,U,V instead of Y,V,U (FFmpeg swap_planes = version >= 'h').
+            // Color values carry the pre-'i' sign-extend bias for all three.
+            dec->oldFrameFormat = !!(bink->BinkType & 0x8000);
+            dec->swapPlanes = !(bink->BinkType & 0x10000);
+            dec->oldColors = dec->oldFrameFormat;
             if (dec->hasAlpha) {
                 int ySize = dec->yStride * ((dec->height + 7) & ~7) + 4096;
                 dec->aPlane = (u8*)bink_malloc(ySize);
@@ -1149,11 +1301,86 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
         bink->playTwoFramesTime = bink_mult64anddiv(2000, bink->FrameRateDiv, bink->FrameRate);
     else
         bink->playTwoFramesTime = 2000;
+    // --- orig IO section (hexrays :14667-14710): seed/align/ring/setup ---
+    // u[120] (+1E0) already carries the sub_10008EF0 seed; align it through
+    // the io vtable exactly like orig (lock dance is free before the bg
+    // thread exists), then arm the streaming ring. compute_mem below
+    // re-derives +14C/+150 from the same aligned value, so summary[27]/[28]
+    // stay in lockstep with the live io.bufferSize (+60).
+    {
+        u32* u = (u32*)bink;
+        u32 speed = 0;
+        if ((flags & 0x1000000u) && g_ioSize != -1) {
+            u[120] = (u32)g_ioSize;        // BinkSetIOSize one-shot override
+            g_ioSize = -1;
+        }
+        u[120] = bink->io.align(&bink->io, (int)u[120]);
+        if ((flags & 0x400000u) && g_simulateSpeed != -1) {
+            speed = (u32)g_simulateSpeed;  // BinkSetSimulate one-shot
+            g_simulateSpeed = -1;
+        }
+        if (((flags & 0x2000u) != 0) ||
+            u[120] >= 9u * (bink->FileSize - 8u) / 10u) {
+            // Orig preload (hexrays :14690-14709): stage the payload tail
+            // into +264 through setup(0,0)/read_block/close, then
+            // sub_10008AF0 (:14793) serves every frame from that buffer.
+            u32 off0 = (bink->FrameOffsets && bink->NumFrames)
+                    ? (bink->FrameOffsets[0] & ~1u) : 0u;
+            u32 tail = bink->FileSize - off0;      // orig +40 - off0 + 8
+            u8* preload = bink_malloc(tail);
+            flags |= 0x2000u;
+            bink->BinkType |= 0x2000u;             // orig *(+32) |= 0x2000
+            if (preload) {
+                u[66] = (u32)(uintptr_t)preload;   // orig +264 staging buffer
+                bink->io.setup(&bink->io, NULL, 0, bink->FileSize, (int)speed);
+                bink->io.read_block(&bink->io, 0, (int8_t*)(intptr_t)off0,
+                                    preload, tail);
+                bink->io.close(&bink->io);         // orig (:14707)
+                u[80] = 0;                         // orig +320 readBlockTime
+            } else if (g_binkLog) {
+                // orig fails the open here (hexrays :14711-14717, OOM);
+                // degrade instead: io stays unarmed and read_block falls
+                // back to direct ReadFile exactly like the pre-B1 path.
+                BINK_LOG( "BinkOpen: preload buffer alloc failed (%u bytes)\n",
+                          tail );
+                BINK_FFLUSH();
+            }
+        } else {
+            void* ring = bink_malloc(u[120]);
+            u[119] = (u32)(uintptr_t)ring; // orig +476 ring pointer
+            if (!ring) u[120] = 0;
+            // readAhead: orig passes +40+8 = hdr.Size+8 = our FileSize.
+            bink->io.setup(&bink->io, ring, u[120], bink->FileSize, (int)speed);
+        }
+    }
+    ((u32*)bink)[141] = 1;   // orig LABEL_84 (:14551) +564 set alongside twoframes
     ((u32*)bink)[146] = (u32)RADTimerRead() - openT0;
+    // Orig LABEL_84 (:14554-14560): synchronous ring prewarm, sampled after
+    // the open time. Skipped when the payload is preloaded (+264 held) or
+    // open-flag 0x200000 is set.
+    if (!((u32*)bink)[66] && !(flags & 0x200000u) &&
+        bink->io.prefetch(&bink->io)) {
+        while (bink->io.prefetch(&bink->io)) {}
+    }
     // HighestMemAmount (+568/u[142]): replay orig's push-pool accounting
     // (bink_malloc's running sum is overwritten by the exact value here).
     ((u32*)bink)[142] = bink_compute_mem(bink, flags);
     g_memOwner = NULL;   // HighestMemAmount tracks open-time buffers only
+    // orig :14654-14666 — background thread gate + spawn. Skips only when
+    // (NOTHREADEDIO or preloaded) AND no sound track is assigned; failure
+    // unwinds through BinkClose exactly like orig (:14665).
+    if (((((u32*)bink)[8] | flags) & 0x8000000u) || ((u32*)bink)[66]) {
+        if (((s32*)bink)[492/4] == -1)
+            return bink;
+    }
+    ((u32*)bink)[149] = 1;   // orig +596: running, closes with 0->wait->2
+    ((u32*)bink)[64] = (u32)(uintptr_t)
+        bink_thread_spawn(bink_bg_loop, (u32)(uintptr_t)bink, 0);
+    if (!((u32*)bink)[64]) {
+        ((u32*)bink)[149] = 0;
+        BinkClose(bink);
+        return NULL;
+    }
     return bink;
 }
 
@@ -1171,9 +1398,16 @@ void __stdcall BinkClose(HBINK bink) { LOG_ORD(16);
 
     BinkPause(bink, 1);
 
-    if (bink->BackgroundThread == 1) {
-        bink->BackgroundThread = 0;
-        while (!bink->BackgroundThread) Sleep(1);
+    // orig :16001-16008 — +596 stop/ack handshake (was the local
+    // BackgroundThread +0x3C flag, which orig never used for this), then
+    // orig sub_1000B4C0: CloseHandle + free of the +256 spawn package.
+    if (((u32*)bink)[149] == 1) {
+        ((u32*)bink)[149] = 0;
+        while (((u32*)bink)[149] == 0) Sleep(1);
+    }
+    if (((u32*)bink)[64]) {
+        bink_thread_free((void*)(uintptr_t)((u32*)bink)[64]);
+        ((u32*)bink)[64] = 0;
     }
 
 #ifdef USE_FFMPEG
@@ -1188,6 +1422,13 @@ void __stdcall BinkClose(HBINK bink) { LOG_ORD(16);
 
 
     bink_container_close(bink);
+
+    // orig batch-alloc ties the7 realtime rings (+608..+632) to the handle
+    // block freed at :16031; free our single ring block via u[152] (base).
+    if (((u32*)bink)[152]) {
+        bink_free((void*)(uintptr_t)((u32*)bink)[152]);
+        ((u32*)bink)[152] = 0;
+    }
 
     if (bink->YPlane) { bink_free(bink->YPlane); bink->YPlane = NULL; }
     if (bink->UPlane) { bink_free(bink->UPlane); bink->UPlane = NULL; }
@@ -1372,12 +1613,10 @@ static BINK_NOINLINE void bink_do_frame_stats(HBINK bink, u32 t0) {
 
 s32 __stdcall BinkDoFrame(HBINK bink) { LOG_ORD(20);
     if (!bink) return 0;
-    u32* uu = (u32*)bink;
-    // orig: u[130](+520) = DoFrame entry time (:15672), u[135](+540) = that
-    // value (:15705) — the pending "frame start" A530 measures against to find
-    // the slowest frame.
-    uu[130] = (u32)RADTimerRead();
-    uu[135] = uu[130];
+    // NOTE: the u[130]/u[135] stamps (+520/+540), the prefetchFlag latch and
+    // the realtime ring snapshot live inside bink_do_frame_impl behind its
+    // "already decoded" gate — mirrors orig :15669-15673/:15705 (a redundant
+    // BinkDoFrame does not re-stamp).
     // orig binkread.c:1282 — DoFrame ONLY clears the flag; the skip decision is
     // made inside BinkCopyToBuffer (binkread.c:2840), so a late frame still
     // decodes but is not blitted and the last shown frame freezes.
@@ -1390,12 +1629,51 @@ s32 __stdcall BinkDoFrame(HBINK bink) { LOG_ORD(20);
     return r;
 }
 
+// orig :15673-15686 — push the current cumulative counters into the7
+// realtime rings (u[152..158], u[150] = fps dwords each, newest at [0]):
+// shift each ring one slot toward higher indices by u[151] bytes (=4*fps-4),
+// then store the fresh sample at [0]. Ring order follows orig's push order:
+// +520 DoFrame stamp, +572 VideoDecomp, +576 AudioDecomp, +580 BlitTime,
+// io+48 ReadTime, io+52 IdleRead, io+56 BackRead.
+static void bink_realtime_rings_snapshot(HBINK bink, u32 t0) {
+    u32* u = (u32*)bink;
+    u32* rr[7];
+    u32 vals[7];
+    int i;
+    rr[0] = (u32*)(uintptr_t)u[152]; vals[0] = t0;
+    rr[1] = (u32*)(uintptr_t)u[154]; vals[1] = u[143];
+    rr[2] = (u32*)(uintptr_t)u[153]; vals[2] = u[144];
+    rr[3] = (u32*)(uintptr_t)u[155]; vals[3] = u[145];
+    rr[4] = (u32*)(uintptr_t)u[156]; vals[4] = u[80];
+    rr[5] = (u32*)(uintptr_t)u[157]; vals[5] = u[81];
+    rr[6] = (u32*)(uintptr_t)u[158]; vals[6] = u[82];
+    for (i = 0; i < 7; i++) {
+        if (!rr[i]) continue;
+        memcpy(rr[i] + 1, rr[i], u[151]);
+        rr[i][0] = vals[i];
+    }
+}
+
 // Decode frame at bink->FrameNum (native path). Also used by BinkGoto
 // catch-up. Sets bink->LastDecoded on success.
 static s32 bink_do_frame_impl(HBINK bink) {
+    u32 t0;
+    u32* uu;
     if (!bink) return 0;
+    // orig gate (BinkDoFrame :15669): a1[160] != a1[3] — everything below runs
+    // only for a frame that was not decoded yet (orig's u[160] bookkeeping is
+    // our LastDecoded; both are written together at decode completion).
     if (bink->LastDecoded == (s32)bink->FrameNum) return 0;
-    u32 t0 = (u32)RADTimerRead();
+    t0 = (u32)RADTimerRead();
+    uu = (u32*)bink;
+    // orig :15672/:15705 — DoFrame entry stamp (+520) and the slowest-frame
+    // "pending start" (+540) that A530 measures against.
+    uu[130] = t0;
+    uu[135] = t0;
+    // orig :15671 — latch: bg prefetch during the decode window counts as
+    // BackReadTime (io+56), not IdleReadTime (io+52).
+    bink->io.prefetchFlag = 1;
+    bink_realtime_rings_snapshot(bink, t0);
 
     BINKVIDEODECODER* dec = (BINKVIDEODECODER*)bink->VideoDecoder;
     if (g_binkLog) {
@@ -1425,6 +1703,7 @@ static s32 bink_do_frame_impl(HBINK bink) {
         bink->FrameNum++;
         ((u32*)bink)[143] += (u32)RADTimerRead() - t0;
         bink_do_frame_stats(bink, t0);
+        bink->io.prefetchFlag = 0;  // orig :15822 (tail of the decode gate)
         return 0;
     }
 #endif
@@ -1449,23 +1728,40 @@ static s32 bink_do_frame_impl(HBINK bink) {
             }
 
             if (absOffset > 0) {
-                LARGE_INTEGER li;
-                li.QuadPart = absOffset;
-                SetFilePointerEx(bink->FileHandle, li, NULL, FILE_BEGIN);
-
                 u32 frameEnd = (bink->FrameNum + 1 < (s32)bink->NumFrames)
                     ? (bink->FrameOffsets[bink->FrameNum + 1] & 0xFFFFFFFE) + bink->HandleBaseOffset
                     : bink->FileSize;
                 u32 frameSize = frameEnd - absOffset;
                 if (frameSize > 0 && frameSize < 1024 * 1024) {
-                    u8* frameBuf = (u8*)bink_malloc(frameSize);
+                    u32 preload = ((u32*)bink)[66];
+                    u8* frameBuf;
+                    int frameOwned = 1;
+                    if (preload) {
+                        // orig sub_10008AF0 (hexrays :14793): preloaded
+                        // files hand back a pointer into the +264 staging
+                        // buffer — no copy, no io traffic.
+                        u32 off0 = bink->FrameOffsets[0] & ~1u;
+                        frameBuf = (u8*)(uintptr_t)(preload +
+                                                    (frameOffset - off0));
+                        frameOwned = 0;
+                    } else {
+                        frameBuf = (u8*)bink_malloc(frameSize);
+                    }
                     if (frameBuf) {
-                        DWORD bytesRead = 0;
-                        u32 rt0 = (u32)RADTimerRead();
-                        ReadFile(bink->FileHandle, frameBuf, frameSize, &bytesRead, NULL);
-                        // account total bytes/time read -> TotalReadSpeed (s[19])
-                        ((u32*)bink)[77] += bytesRead;          // +308 bytes
-                        ((u32*)bink)[79] += (u32)RADTimerRead() - rt0;  // +316 time
+                        if (frameOwned) {
+                        // orig sub_10008AF0 (hexrays :14800): the frame comes
+                        // back through io->read_block(reserved=frameNum,
+                        // seek=offset[n]&~1) — the ring path tallies +308
+                        // prefetchedBytes / +316 readTimeTotal / +320
+                        // readBlockTime itself, so the manual ReadFile
+                        // accounting is gone (u[77]/u[79]/u[80] ARE those io
+                        // fields since the +0x110 embed). seekPos is kept
+                        // relative to the io base (+120) so a BinkSetFileOffset
+                        // override still lands on absOffset.
+                        bink->io.read_block(&bink->io, (int)bink->FrameNum,
+                            (int8_t*)(intptr_t)(u32)(absOffset - bink->io.baseOffset),
+                            frameBuf, frameSize);
+                        }
 
                         u8* videoData = frameBuf;
                         u32 videoSize = frameSize;
@@ -1604,7 +1900,7 @@ static s32 bink_do_frame_impl(HBINK bink) {
                         }
 
                         bink->LastDecoded = (s32)bink->FrameNum;
-                        bink_free(frameBuf);
+                        if (frameOwned) bink_free(frameBuf);
                     }
                 }
             }
@@ -1624,6 +1920,7 @@ static s32 bink_do_frame_impl(HBINK bink) {
         if (dev->service) dev->service(dev);
     }
     if (bink->LastDecoded == (s32)bink->FrameNum) bink_do_frame_stats(bink, t0);
+    bink->io.prefetchFlag = 0;          // orig :15822 (tail of the decode gate)
     return 0;
 }
 
@@ -1635,6 +1932,9 @@ s32 __stdcall BinkDoFramePlane(HBINK bink, s32 plane) {
 void __stdcall BinkNextFrame(HBINK bink) { LOG_ORD(33);
     if (!bink) return;
     u32* u = (u32*)bink;
+    // orig :15836/:15845 — wrap the advance in the prefetchFlag latch so bg
+    // prefetch during the call counts as BackReadTime, not IdleReadTime.
+    bink->io.prefetchFlag = 1;
     bink_timeblitframe(bink, (u32)RADTimerRead());  // orig A110 flush (:15838)
     // binkw32_1.0q hexrays:15828-15847 — binary's BinkNextFrame does NOT run
     // shouldskip and does NOT clear skipped_status (both are source-only): it
@@ -1653,6 +1953,7 @@ void __stdcall BinkNextFrame(HBINK bink) { LOG_ORD(33);
     if (bink->FrameNum >= (s32)bink->NumFrames) {
         bink->FrameNum = 0;
     }
+    bink->io.prefetchFlag = 0;   // orig :15845
 }
 
 s32 __stdcall BinkWait(HBINK bink) { LOG_ORD(53);
@@ -1694,6 +1995,9 @@ s32 __stdcall BinkWait(HBINK bink) { LOG_ORD(53);
 
 s32 __stdcall BinkGoto(HBINK bink, s32 frame, s32 flags) { LOG_ORD(30);
     if (!bink) return 0;
+    // orig :15959 — latch on entry; every exit path clears it
+    // (:15967 LABEL_15 ×3, :15990 tail).
+    bink->io.prefetchFlag = 1;
     // Original BinkGoto is 1-based: goto(N) positions so the next BinkDoFrame
     // decodes frame N-1. Verified against the original DLL (probes 2026-09-28):
     //   goto(1)->frame0, goto(2)->frame1; absolute (not relative), idempotent;
@@ -1719,9 +2023,13 @@ s32 __stdcall BinkGoto(HBINK bink, s32 frame, s32 flags) { LOG_ORD(30);
                 bink_ffmpeg_seek(ffHandle, target);
         }
 #endif
+        bink->io.prefetchFlag = 0;   // orig :15967 (LABEL_15)
         return 0;
     }
-    if ((s32)bink->FrameNum == target) return (s32)bink->NumFrames;
+    if ((s32)bink->FrameNum == target) {
+        bink->io.prefetchFlag = 0;   // orig :15967 (LABEL_15)
+        return (s32)bink->NumFrames;
+    }
     bink->LastFrameNum = bink->FrameNum + 1;
 #ifdef USE_FFMPEG
     if (bink->useFFmpeg) {
@@ -1730,6 +2038,7 @@ s32 __stdcall BinkGoto(HBINK bink, s32 frame, s32 flags) { LOG_ORD(30);
             bink_ffmpeg_seek(ffHandle, target);
         if (target > 0) bink->LastDecoded = target - 1;
         bink->FrameNum = (u32)target;
+        bink->io.prefetchFlag = 0;   // orig :15967 (LABEL_15)
         return 0;
     }
 #endif
@@ -1755,6 +2064,7 @@ s32 __stdcall BinkGoto(HBINK bink, s32 frame, s32 flags) { LOG_ORD(30);
         g_gotoAudioSuppress = 0;
     }
     bink->FrameNum = (u32)target;
+    bink->io.prefetchFlag = 0;          // orig :15990 (Goto tail)
     return 0;
 }
 
@@ -1831,12 +2141,21 @@ s32 __stdcall BinkCopyToBuffer(HBINK bink, void* buffer, s32 pitch,
     LOG_ORD(18);
     s32 ret = 0;
     if (!bink || !buffer) return 0;
+    // orig hexrays:15108 — latch io->prefetchFlag (+312 = io+40) for the whole
+    // blit window: bg/main prefetch sampled while it is set accumulates into
+    // prefetchTimeB (b[82]/+328 = TotalBackReadTime / backT), otherwise into
+    // prefetchTimeA (idleT). Cleared on every exit (:15191, :15619).
+    bink->io.prefetchFlag = 1;
     // orig (binkread.c:2811-2814): a skipped frame (playSkipStatus==2) is not
     // blitted — the last shown frame freezes — and CopyToBuffer returns 1.
-    if (bink->playSkipStatus == 2)
+    if (bink->playSkipStatus == 2) {
+        bink->io.prefetchFlag = 0;
         return 1;
-    if (bink_suppress_blit(bink, flags, &ret))
+    }
+    if (bink_suppress_blit(bink, flags, &ret)) {
+        bink->io.prefetchFlag = 0;
         return 1;
+    }
     bink_blit_to_buffer(bink, buffer, pitch, height, x, y, flags);
     // Close the blit-timer window BEFORE flushing audio: orig's TotalBlitTime
     // (+580) measures decode-end -> blit only, and orig's audio push is async,
@@ -1844,6 +2163,7 @@ s32 __stdcall BinkCopyToBuffer(HBINK bink, void* buffer, s32 pitch,
     // no-op if u[131] is already 0.)
     bink_timeblitframe(bink, (u32)RADTimerRead());
     bink_audio_pending_flush();  // Output audio AFTER video frame displayed
+    bink->io.prefetchFlag = 0;   // orig :15619
     return ret;
 }
 
@@ -1928,16 +2248,19 @@ void __stdcall BinkGetSummary(HBINK bink, BINKSUMMARY* summary) { if (!bink || !
     s[30] = b[62] + 1;                            // Highest1SecFrame
 }
 
-void __stdcall BinkGetRealtime(HBINK bink, BINKSUMMARY* summary, s32 gran) {
-    if (!bink || !summary) return;
-    bink_timeblitframe(bink, (u32)RADTimerRead());  // orig A110 flush (:16224)
+s32 __stdcall BinkGetRealtime(HBINK bink, BINKSUMMARY* summary, s32 gran) {
+    u32 *u, *s, v4, v5, i;
+    u32 *r152, *r154, *r153, *r155, *r156, *r157, *r158;
+    s32 ret = 0;
+    if (!bink || !summary) return 0;
+    bink_timeblitframe(bink, (u32)RADTimerRead());  // orig A110 flush (:16223)
     bink_slowest_frame(bink, (u32)RADTimerRead());  // orig A530 (:16224)
-    u32* u = (u32*)bink;
-    u32* s = (u32*)summary;
-    u32 v4 = (u32)gran;
-    if (v4 == 0 || v4 >= u[150]) v4 = u[150] - 1;
-    u32 v5 = u[3] + 1;
-    if (v4 > v5) {
+    u = (u32*)bink;
+    s = (u32*)summary;
+    v4 = (u32)gran;
+    if (v4 == 0 || v4 >= u[150]) v4 = u[150] - 1;   // orig :16226-16227
+    v5 = u[3] + 1;            // orig reads the 1-based frame number at +12
+    if (v4 > v5) {            // orig :16229-16233 — never look back past frame 1
         v4 = v5 - 1;
         if (v5 == 1) v4 = 1;
     }
@@ -1945,24 +2268,49 @@ void __stdcall BinkGetRealtime(HBINK bink, BINKSUMMARY* summary, s32 gran) {
     s[1] = u[5];
     s[2] = u[5];
     s[3] = v4;
-    s[4] = 0;
-    s[5] = 0;
-    s[6] = 0;
-    s[7] = 0;
-    s[8] = 0;
-    s[9] = 0;
-    s[10] = 0;
     s[11] = u[85];
     s[12] = u[86];
+    // s[13] = realtime read rate = FileFR * bytes of the last v4 frames /
+    // (v4 * FRdiv) — orig :16240-16244 indexes FrameOffsets by the 1-based
+    // frame number (ours u[3]+1); the bounds restrict the reachable domain.
     s[13] = 0;
     if (bink->FrameOffsets && v4 > 0 && u[148] > 0) {
-        u32 i = u[3] + 1;
-        if (i >= v4 && i < u[2]) {
+        i = u[3] + 1;
+        if (i >= v4 && i <= u[2]) {
             u32 d = bink->FrameOffsets[i] - bink->FrameOffsets[i - v4];
             s[13] = (u32)((unsigned long long)u[147] * d
                 / ((unsigned long long)v4 * u[148]));
         }
     }
+    // Window deltas from the7 rings (orig :16246-16258): current cumulative
+    // counter minus the counter v4 frames ago. s[4] (DoFrame-stamp delta) is
+    // forced to 1 when both samples are equal (orig :16247-16250). The
+    // function returns the OLDEST BackRead sample (orig :16256-16259).
+    r152 = (u32*)(uintptr_t)u[152];   // +520  DoFrame stamp
+    r154 = (u32*)(uintptr_t)u[154];   // +572  TotalVideoDecompTime
+    r153 = (u32*)(uintptr_t)u[153];   // +576  TotalAudioDecompTime
+    r155 = (u32*)(uintptr_t)u[155];   // +580  TotalBlitTime
+    r156 = (u32*)(uintptr_t)u[156];   // +320  TotalReadTime
+    r157 = (u32*)(uintptr_t)u[157];   // +324  TotalIdleReadTime
+    r158 = (u32*)(uintptr_t)u[158];   // +328  TotalBackReadTime
+    s[4] = 0;
+    if (r152) {
+        u32 newest = r152[0], oldest = r152[v4];
+        s[4] = newest - oldest;
+        if (newest == oldest) s[4] = 1;
+    }
+    s[5] = 0; if (r154) s[5] = r154[0] - r154[v4];
+    s[6] = 0; if (r153) s[6] = r153[0] - r153[v4];
+    s[10] = 0; if (r155) s[10] = r155[0] - r155[v4];
+    s[7] = 0; if (r156) s[7] = r156[0] - r156[v4];
+    s[8] = 0; if (r157) s[8] = r157[0] - r157[v4];
+    if (r158) {
+        ret = (s32)r158[v4];
+        s[9] = r158[0] - r158[v4];
+    } else {
+        s[9] = 0;
+    }
+    return ret;
 }
 
 void __stdcall BinkGetPalette(HBINK bink) { (void)bink; }

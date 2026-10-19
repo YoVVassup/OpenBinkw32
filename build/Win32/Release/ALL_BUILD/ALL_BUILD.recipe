@@ -2,16 +2,28 @@
 <Project>
   <ProjectOutputs>
     <ProjectOutput>
-      <FullPath>D:\Git\openbinkw32\build\Release\ZERO_CHECK</FullPath>
+      <FullPath>E:\Git\openbinkw32\build\Release\ZERO_CHECK</FullPath>
     </ProjectOutput>
     <ProjectOutput>
-      <FullPath>D:\Git\openbinkw32\build\bin\Release\binkw32.dll</FullPath>
+      <FullPath>E:\Git\openbinkw32\build\Release\dct_pcm_dump.exe</FullPath>
     </ProjectOutput>
     <ProjectOutput>
-      <FullPath>D:\Git\openbinkw32\build\tests\Release\openbinkw32_tests.exe</FullPath>
+      <FullPath>E:\Git\openbinkw32\build\bin\Release\binkw32.dll</FullPath>
     </ProjectOutput>
     <ProjectOutput>
-      <FullPath>D:\Git\openbinkw32\build\Release\ALL_BUILD</FullPath>
+      <FullPath>E:\Git\openbinkw32\build\tests\Release\openbinkw32_apitests.exe</FullPath>
+    </ProjectOutput>
+    <ProjectOutput>
+      <FullPath>E:\Git\openbinkw32\build\tests\Release\openbinkw32_tests.exe</FullPath>
+    </ProjectOutput>
+    <ProjectOutput>
+      <FullPath>E:\Git\openbinkw32\build\Release\test_bink_player.exe</FullPath>
+    </ProjectOutput>
+    <ProjectOutput>
+      <FullPath>E:\Git\openbinkw32\build\Release\test_dll_api.exe</FullPath>
+    </ProjectOutput>
+    <ProjectOutput>
+      <FullPath>E:\Git\openbinkw32\build\Release\ALL_BUILD</FullPath>
     </ProjectOutput>
   </ProjectOutputs>
   <ContentFiles />

@@ -1,8 +1,8 @@
 ^D:\GIT\OPENBINKW32\BUILD\_DEPS\GOOGLETEST-SUBBUILD\CMAKEFILES\821B3C7419BFA5600EF49F6595726539\GOOGLETEST-POPULATE-MKDIR.RULE
 setlocal
-"C:\Program Files\JetBrains\CLion2026.1\bin\cmake\win\x64\bin\cmake.exe" -Dcfgdir=/Debug -P D:/Git/openbinkw32/build/_deps/googletest-subbuild/googletest-populate-prefix/tmp/googletest-populate-mkdirs.cmake
+"C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -Dcfgdir=/Debug -P D:/Git/openbinkw32/build/_deps/googletest-subbuild/googletest-populate-prefix/tmp/googletest-populate-mkdirs.cmake
 if %errorlevel% neq 0 goto :cmEnd
-"C:\Program Files\JetBrains\CLion2026.1\bin\cmake\win\x64\bin\cmake.exe" -E touch D:/Git/openbinkw32/build/_deps/googletest-subbuild/googletest-populate-prefix/src/googletest-populate-stamp/Debug/googletest-populate-mkdir
+"C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -E touch D:/Git/openbinkw32/build/_deps/googletest-subbuild/googletest-populate-prefix/src/googletest-populate-stamp/Debug/googletest-populate-mkdir
 if %errorlevel% neq 0 goto :cmEnd
 :cmEnd
 endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
@@ -16,9 +16,9 @@ cd D:\Git\openbinkw32\build\_deps
 if %errorlevel% neq 0 goto :cmEnd
 D:
 if %errorlevel% neq 0 goto :cmEnd
-"C:\Program Files\JetBrains\CLion2026.1\bin\cmake\win\x64\bin\cmake.exe" -DCMAKE_MESSAGE_LOG_LEVEL=VERBOSE -P D:/Git/openbinkw32/build/_deps/googletest-subbuild/googletest-populate-prefix/tmp/googletest-populate-gitclone.cmake
+"C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -DCMAKE_MESSAGE_LOG_LEVEL=VERBOSE -P D:/Git/openbinkw32/build/_deps/googletest-subbuild/googletest-populate-prefix/tmp/googletest-populate-gitclone.cmake
 if %errorlevel% neq 0 goto :cmEnd
-"C:\Program Files\JetBrains\CLion2026.1\bin\cmake\win\x64\bin\cmake.exe" -E touch D:/Git/openbinkw32/build/_deps/googletest-subbuild/googletest-populate-prefix/src/googletest-populate-stamp/Debug/googletest-populate-download
+"C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -E touch D:/Git/openbinkw32/build/_deps/googletest-subbuild/googletest-populate-prefix/src/googletest-populate-stamp/Debug/googletest-populate-download
 if %errorlevel% neq 0 goto :cmEnd
 :cmEnd
 endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
@@ -32,7 +32,7 @@ cd D:\Git\openbinkw32\build\_deps\googletest-src
 if %errorlevel% neq 0 goto :cmEnd
 D:
 if %errorlevel% neq 0 goto :cmEnd
-"C:\Program Files\JetBrains\CLion2026.1\bin\cmake\win\x64\bin\cmake.exe" -Dcan_fetch=YES -DCMAKE_MESSAGE_LOG_LEVEL=VERBOSE -P D:/Git/openbinkw32/build/_deps/googletest-subbuild/googletest-populate-prefix/tmp/googletest-populate-gitupdate.cmake
+"C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -Dcan_fetch=YES -DCMAKE_MESSAGE_LOG_LEVEL=VERBOSE -P D:/Git/openbinkw32/build/_deps/googletest-subbuild/googletest-populate-prefix/tmp/googletest-populate-gitupdate.cmake
 if %errorlevel% neq 0 goto :cmEnd
 :cmEnd
 endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
@@ -42,9 +42,9 @@ exit /b %1
 if %errorlevel% neq 0 goto :VCEnd
 ^D:\GIT\OPENBINKW32\BUILD\_DEPS\GOOGLETEST-SUBBUILD\CMAKEFILES\821B3C7419BFA5600EF49F6595726539\GOOGLETEST-POPULATE-PATCH.RULE
 setlocal
-"C:\Program Files\JetBrains\CLion2026.1\bin\cmake\win\x64\bin\cmake.exe" -E echo_append
+"C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -E echo_append
 if %errorlevel% neq 0 goto :cmEnd
-"C:\Program Files\JetBrains\CLion2026.1\bin\cmake\win\x64\bin\cmake.exe" -E touch D:/Git/openbinkw32/build/_deps/googletest-subbuild/googletest-populate-prefix/src/googletest-populate-stamp/Debug/googletest-populate-patch
+"C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -E touch D:/Git/openbinkw32/build/_deps/googletest-subbuild/googletest-populate-prefix/src/googletest-populate-stamp/Debug/googletest-populate-patch
 if %errorlevel% neq 0 goto :cmEnd
 :cmEnd
 endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
@@ -58,9 +58,9 @@ cd D:\Git\openbinkw32\build\_deps\googletest-build
 if %errorlevel% neq 0 goto :cmEnd
 D:
 if %errorlevel% neq 0 goto :cmEnd
-"C:\Program Files\JetBrains\CLion2026.1\bin\cmake\win\x64\bin\cmake.exe" -E echo_append
+"C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -E echo_append
 if %errorlevel% neq 0 goto :cmEnd
-"C:\Program Files\JetBrains\CLion2026.1\bin\cmake\win\x64\bin\cmake.exe" -E touch D:/Git/openbinkw32/build/_deps/googletest-subbuild/googletest-populate-prefix/src/googletest-populate-stamp/Debug/googletest-populate-configure
+"C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -E touch D:/Git/openbinkw32/build/_deps/googletest-subbuild/googletest-populate-prefix/src/googletest-populate-stamp/Debug/googletest-populate-configure
 if %errorlevel% neq 0 goto :cmEnd
 :cmEnd
 endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
@@ -74,9 +74,9 @@ cd D:\Git\openbinkw32\build\_deps\googletest-build
 if %errorlevel% neq 0 goto :cmEnd
 D:
 if %errorlevel% neq 0 goto :cmEnd
-"C:\Program Files\JetBrains\CLion2026.1\bin\cmake\win\x64\bin\cmake.exe" -E echo_append
+"C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -E echo_append
 if %errorlevel% neq 0 goto :cmEnd
-"C:\Program Files\JetBrains\CLion2026.1\bin\cmake\win\x64\bin\cmake.exe" -E touch D:/Git/openbinkw32/build/_deps/googletest-subbuild/googletest-populate-prefix/src/googletest-populate-stamp/Debug/googletest-populate-build
+"C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -E touch D:/Git/openbinkw32/build/_deps/googletest-subbuild/googletest-populate-prefix/src/googletest-populate-stamp/Debug/googletest-populate-build
 if %errorlevel% neq 0 goto :cmEnd
 :cmEnd
 endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
@@ -90,9 +90,9 @@ cd D:\Git\openbinkw32\build\_deps\googletest-build
 if %errorlevel% neq 0 goto :cmEnd
 D:
 if %errorlevel% neq 0 goto :cmEnd
-"C:\Program Files\JetBrains\CLion2026.1\bin\cmake\win\x64\bin\cmake.exe" -E echo_append
+"C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -E echo_append
 if %errorlevel% neq 0 goto :cmEnd
-"C:\Program Files\JetBrains\CLion2026.1\bin\cmake\win\x64\bin\cmake.exe" -E touch D:/Git/openbinkw32/build/_deps/googletest-subbuild/googletest-populate-prefix/src/googletest-populate-stamp/Debug/googletest-populate-install
+"C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -E touch D:/Git/openbinkw32/build/_deps/googletest-subbuild/googletest-populate-prefix/src/googletest-populate-stamp/Debug/googletest-populate-install
 if %errorlevel% neq 0 goto :cmEnd
 :cmEnd
 endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
@@ -106,9 +106,9 @@ cd D:\Git\openbinkw32\build\_deps\googletest-build
 if %errorlevel% neq 0 goto :cmEnd
 D:
 if %errorlevel% neq 0 goto :cmEnd
-"C:\Program Files\JetBrains\CLion2026.1\bin\cmake\win\x64\bin\cmake.exe" -E echo_append
+"C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -E echo_append
 if %errorlevel% neq 0 goto :cmEnd
-"C:\Program Files\JetBrains\CLion2026.1\bin\cmake\win\x64\bin\cmake.exe" -E touch D:/Git/openbinkw32/build/_deps/googletest-subbuild/googletest-populate-prefix/src/googletest-populate-stamp/Debug/googletest-populate-test
+"C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -E touch D:/Git/openbinkw32/build/_deps/googletest-subbuild/googletest-populate-prefix/src/googletest-populate-stamp/Debug/googletest-populate-test
 if %errorlevel% neq 0 goto :cmEnd
 :cmEnd
 endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
@@ -118,11 +118,11 @@ exit /b %1
 if %errorlevel% neq 0 goto :VCEnd
 ^D:\GIT\OPENBINKW32\BUILD\_DEPS\GOOGLETEST-SUBBUILD\CMAKEFILES\D204141E6E4366AB7B092E7C1AB799C9\GOOGLETEST-POPULATE-COMPLETE.RULE
 setlocal
-"C:\Program Files\JetBrains\CLion2026.1\bin\cmake\win\x64\bin\cmake.exe" -E make_directory D:/Git/openbinkw32/build/_deps/googletest-subbuild/CMakeFiles/Debug
+"C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -E make_directory D:/Git/openbinkw32/build/_deps/googletest-subbuild/CMakeFiles/Debug
 if %errorlevel% neq 0 goto :cmEnd
-"C:\Program Files\JetBrains\CLion2026.1\bin\cmake\win\x64\bin\cmake.exe" -E touch D:/Git/openbinkw32/build/_deps/googletest-subbuild/CMakeFiles/Debug/googletest-populate-complete
+"C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -E touch D:/Git/openbinkw32/build/_deps/googletest-subbuild/CMakeFiles/Debug/googletest-populate-complete
 if %errorlevel% neq 0 goto :cmEnd
-"C:\Program Files\JetBrains\CLion2026.1\bin\cmake\win\x64\bin\cmake.exe" -E touch D:/Git/openbinkw32/build/_deps/googletest-subbuild/googletest-populate-prefix/src/googletest-populate-stamp/Debug/googletest-populate-done
+"C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -E touch D:/Git/openbinkw32/build/_deps/googletest-subbuild/googletest-populate-prefix/src/googletest-populate-stamp/Debug/googletest-populate-done
 if %errorlevel% neq 0 goto :cmEnd
 :cmEnd
 endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
@@ -140,7 +140,7 @@ exit /b %1
 if %errorlevel% neq 0 goto :VCEnd
 ^D:\GIT\OPENBINKW32\BUILD\_DEPS\GOOGLETEST-SUBBUILD\CMAKELISTS.TXT
 setlocal
-"C:\Program Files\JetBrains\CLion2026.1\bin\cmake\win\x64\bin\cmake.exe" -SD:/Git/openbinkw32/build/_deps/googletest-subbuild -BD:/Git/openbinkw32/build/_deps/googletest-subbuild --check-stamp-file D:/Git/openbinkw32/build/_deps/googletest-subbuild/CMakeFiles/generate.stamp
+"C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -SD:/Git/openbinkw32/build/_deps/googletest-subbuild -BD:/Git/openbinkw32/build/_deps/googletest-subbuild --check-stamp-file D:/Git/openbinkw32/build/_deps/googletest-subbuild/CMakeFiles/generate.stamp
 if %errorlevel% neq 0 goto :cmEnd
 :cmEnd
 endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone

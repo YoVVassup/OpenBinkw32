@@ -1,4 +1,4 @@
 # CMake generation dependency list for this directory.
-C:/Program Files/JetBrains/CLion2026.1/bin/cmake/win/x64/share/cmake-4.2/Modules/CMakeDependentOption.cmake
-C:/Program Files/JetBrains/CLion2026.1/bin/cmake/win/x64/share/cmake-4.2/Modules/GNUInstallDirs.cmake
+C:/Program Files/Microsoft Visual Studio/18/Enterprise/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/share/cmake-4.2/Modules/CMakeDependentOption.cmake
+C:/Program Files/Microsoft Visual Studio/18/Enterprise/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/share/cmake-4.2/Modules/GNUInstallDirs.cmake
 D:/Git/openbinkw32/build/_deps/googletest-src/CMakeLists.txt

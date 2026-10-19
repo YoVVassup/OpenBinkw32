@@ -1,6 +1,6 @@
 ^D:\GIT\OPENBINKW32\BUILD\_DEPS\GOOGLETEST-SRC\GOOGLEMOCK\CMAKELISTS.TXT
 setlocal
-"C:\Program Files\JetBrains\CLion2026.1\bin\cmake\win\x64\bin\cmake.exe" -SD:/Git/openbinkw32 -BD:/Git/openbinkw32/build --check-stamp-file D:/Git/openbinkw32/build/_deps/googletest-build/googlemock/CMakeFiles/generate.stamp
+"C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -SD:/Git/openbinkw32 -BE:/Git/openbinkw32/build --check-stamp-file D:/Git/openbinkw32/build/_deps/googletest-build/googlemock/CMakeFiles/generate.stamp
 if %errorlevel% neq 0 goto :cmEnd
 :cmEnd
 endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone

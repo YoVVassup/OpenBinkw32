@@ -26,16 +26,21 @@ extern void bink_free(void* ptr);
 // File I/O helpers
 // ============================================================================
 
-static int read_bytes(HBINK bink, void* handle, void* buf, u32 size) {
-    DWORD read = 0;
-    u32 rt0 = (u32)RADTimerRead();
-    BOOL ok = ReadFile(handle, buf, size, &read, NULL) && read == size;
-    // account total bytes/time read -> TotalReadSpeed (s[19]): +308 / +316
-    if (bink) {
-        ((u32*)bink)[77] += read;
-        ((u32*)bink)[79] += (u32)RADTimerRead() - rt0;
-    }
-    return ok;
+static int read_bytes(HBINK bink, void* buf, u32 size) {
+    // Sequential container reads ride the I/O state (seekPos=-1 keeps the
+    // position the previous read left behind — orig sub_10001270 style).
+    // sub_10001270 does NOT tally +36/+44: those counters only ever see
+    // read_block/prefetch traffic, so the old manual u[77]/u[79] accounting
+    // is gone (it would corrupt the io fields now living at +308/+316).
+    return bink->io.read(&bink->io, (int8_t*)-1, buf, size) == size;
+}
+
+// Orig error paths close the I/O state (hexrays LABEL_77: io->close), which
+// skips CloseHandle for borrowed handles (+116). Only valid once
+// bink_io_init succeeded (vtable non-NULL).
+static void container_io_close(BINKSTRUCT* bink) {
+    if (bink->io.read && bink->io.close)
+        bink->io.close(&bink->io);
 }
 
 static int seek_set(void* handle, u32 offset) {
@@ -93,61 +98,59 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
 
     bink_log_init();
 
-    if (useHandle) {
-        hFile = (HANDLE)(intptr_t)(void*)filename;
-        
-    } else {
-        hFile = CreateFileA(filename, GENERIC_READ, FILE_SHARE_READ,
-                            NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    }
-
-    if (hFile == INVALID_HANDLE_VALUE) {
-        
+    // Orig BinkOpen tail (hexrays :14766-14773): the I/O state init runs
+    // BEFORE the first byte is read — sub_100011B0 opens the file (or
+    // borrows the BINKFILEHANDLE and records its current position as the
+    // base offset at +120), then the header comes back through io->read.
+    if (!bink_io_init(&bink->io, filename, flags)) {
         BinkSetError("Error opening file.");
         return 0;
     }
+
+    hFile = bink->io.hFile;
 
     DWORD fileSize = GetFileSize(hFile, NULL);
     
 
     bink->FileHandle = hFile;
     bink->UseHandle = useHandle;
-
-    // For BINKFILEHANDLE: record where .bik data starts in the .mix file
-    if (useHandle) {
-        LARGE_INTEGER li;
-        li.QuadPart = 0;
-        LARGE_INTEGER pos;
-        if (SetFilePointerEx(hFile, li, &pos, FILE_CURRENT)) {
-            bink->HandleBaseOffset = (u32)pos.QuadPart;
-        } else {
-            bink->HandleBaseOffset = 0;
-        }
-        
-    } else {
-        bink->HandleBaseOffset = 0;
-    }
+    // Borrowed handles: base = the position the game left us at (io init
+    // recorded it); name opens start at 0.
+    bink->HandleBaseOffset = bink->io.baseOffset;
 
     // Read BIK marker from current position (game already positioned the handle)
     u32 marker = 0;
-    read_bytes(bink, hFile, &marker, 4);
+    read_bytes(bink, &marker, 4);
     
 
     if (marker != 0x664B4942 && marker != 0x674B4942 &&
         marker != 0x684B4942 && marker != 0x694B4942) {
         
         BinkSetError("Not a Bink file.");
-        if (!useHandle) CloseHandle(hFile);
+        container_io_close(bink);
         return 0;
     }
 
     // Read 40-byte BINKHDR (after the 4-byte marker)
-    if (!read_bytes(bink, hFile, &hdr, sizeof(BINKHDR))) {
+    if (!read_bytes(bink, &hdr, sizeof(BINKHDR))) {
         
         BinkSetError("Error reading Bink header.");
-        if (!useHandle) CloseHandle(hFile);
+        container_io_close(bink);
         return 0;
     }
+
+    // Orig BinkOpen (Hex-Rays :14387-14729) derives old-format bits from the
+    // MARKER, not the header Flags word: BIKf/BIKg -> flags |= 0x18000
+    // (BINKOLDFRAMEFORMAT|BINKRBINVERT), BIKh -> flags |= 0x8000, BIKi ->
+    // none; the file's own 0x18000 bits are masked off first (orig computes
+    // v5 from open flags & header 0x20000 only). 0x10000 (RBINVERT) also
+    // selects the non-swapped U/V bitstream order (FFmpeg swap_planes =
+    // version >= 'h').
+    hdr.Flags &= ~0x18000u;
+    if (marker == 0x664B4942 || marker == 0x674B4942)
+        hdr.Flags |= 0x18000;
+    else if (marker == 0x684B4942)
+        hdr.Flags |= 0x8000;
 
     
 
@@ -231,13 +234,13 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
             !bink->TrackIDs || !bink->TrackMaxSizes) {
             BinkSetError("Out of memory for audio track info.");
             if (trackInfo) bink_free(trackInfo);
-            if (!useHandle) CloseHandle(hFile);
+            container_io_close(bink);
             return 0;
         }
-        if (!read_bytes(bink, hFile, trackInfo, nt * 12)) {
+        if (!read_bytes(bink, trackInfo, nt * 12)) {
             BinkSetError("Error reading audio track info.");
             bink_free(trackInfo);
-            if (!useHandle) CloseHandle(hFile);
+            container_io_close(bink);
             return 0;
         }
         for (u32 i = 0; i < nt; i++) {
@@ -259,21 +262,16 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
     if (!bink->FrameOffsets) {
         
         BinkSetError("Out of memory for frame index.");
-        if (!useHandle) CloseHandle(hFile);
+        container_io_close(bink);
         return 0;
     }
 
-    DWORD bytesToRead = indexSize;
-    DWORD bytesRead = 0;
-    u32 rt0 = (u32)RADTimerRead();
-    BOOL readOk = ReadFile(hFile, bink->FrameOffsets, bytesToRead, &bytesRead, NULL);
-    ((u32*)bink)[77] += bytesRead;                 // +308 bytes
-    ((u32*)bink)[79] += (u32)RADTimerRead() - rt0;  // +316 time
-    
-    if (!readOk || bytesRead != bytesToRead) {
+    // Orig reads the frame index through io->read too (hexrays :14560-14597,
+    // seekPos=-1) — no +308/+316 tally there, so drop the manual accounting.
+    if (bink->io.read(&bink->io, (int8_t*)-1, bink->FrameOffsets, indexSize) != indexSize) {
         
         bink_free(bink->FrameOffsets);
-        if (!useHandle) CloseHandle(hFile);
+        container_io_close(bink);
         return 0;
     }
 
@@ -294,11 +292,23 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
 void bink_container_close(BINKSTRUCT* bink) {
     if (!bink) return;
 
-    // (void*)1 is the FFmpeg-mode sentinel set by BinkOpen (binkw32.c:846) —
-    // container_open never ran on that path, so there is no real handle here.
-    if (bink->FileHandle && bink->FileHandle != INVALID_HANDLE_VALUE &&
-        bink->FileHandle != (void*)1 && !bink->UseHandle) {
-        CloseHandle(bink->FileHandle);
+    // Orig BinkClose (:16014-16024): with no preload buffer held it calls
+    // io->close ((bink+292)) and radfree's the +476 ring; a held preload
+    // skips close (it already ran at open, hexrays :14707) and radfree's
+    // +264 instead. Borrowed handles (+116) stay open either way. FFmpeg mode
+    // never ran container_open, so io.read is NULL and close is a no-op.
+    {
+        u32* u = (u32*)bink;
+        if (u[66]) {
+            bink_free((void*)(uintptr_t)u[66]);   // orig radfree(+264)
+            u[66] = 0;
+        } else {
+            container_io_close(bink);
+        }
+        if (u[119]) {
+            bink_free((void*)(uintptr_t)u[119]);  // orig radfree(+476)
+            u[119] = 0;
+        }
     }
 
     if (bink->FrameOffsets) bink_free(bink->FrameOffsets);

@@ -7,39 +7,59 @@
 		<BuildType Name="RelWithDebInfo"/>
 		<Platform Name="Win32"/>
 	</Configurations>
-	<Project Path="_deps/googletest-build/googlemock/gmock.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="97c5da0b-f32a-32e2-83f9-3567e712877f">
+	<Project Path="dct_pcm_dump.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="59bc49f0-f8ba-3086-ac41-b28ce39e5818">
 		<BuildDependency Project="ZERO_CHECK.vcxproj"/>
 	</Project>
-	<Project Path="_deps/googletest-build/googlemock/gmock_main.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="2082fe41-faa3-3871-bf3e-d6d92c0075d2">
+	<Project Path="D:/Git/openbinkw32/build/_deps/googletest-build/googlemock/gmock.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="51584965-116d-3084-94e1-0b5fbcd9c981">
 		<BuildDependency Project="ZERO_CHECK.vcxproj"/>
 	</Project>
-	<Project Path="_deps/googletest-build/googletest/gtest.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="6dea3414-4468-38b8-ac7a-4b2b263290ae">
+	<Project Path="D:/Git/openbinkw32/build/_deps/googletest-build/googlemock/gmock_main.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="bf50a5c2-25f1-319f-908b-ebc20652ec84">
 		<BuildDependency Project="ZERO_CHECK.vcxproj"/>
 	</Project>
-	<Project Path="_deps/googletest-build/googletest/gtest_main.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="d53df8c6-c16e-300e-ae22-4c733e2bd16d">
-		<BuildDependency Project="ZERO_CHECK.vcxproj"/>
-		<BuildDependency Project="_deps/googletest-build/googletest/gtest.vcxproj"/>
-	</Project>
-	<Project Path="openbinkw32.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="eb71bf90-1cb4-3d91-ae01-ce8cf741aa28">
+	<Project Path="D:/Git/openbinkw32/build/_deps/googletest-build/googletest/gtest.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="7d67ab2e-d630-363e-8a99-037fdf9a670b">
 		<BuildDependency Project="ZERO_CHECK.vcxproj"/>
 	</Project>
-	<Project Path="tests/openbinkw32_tests.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="e31b8702-d889-302e-925c-e9f445c7c5af">
+	<Project Path="D:/Git/openbinkw32/build/_deps/googletest-build/googletest/gtest_main.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="9a117a95-d05f-34bd-8b14-948143dc0d18">
 		<BuildDependency Project="ZERO_CHECK.vcxproj"/>
-		<BuildDependency Project="_deps/googletest-build/googletest/gtest.vcxproj"/>
-		<BuildDependency Project="_deps/googletest-build/googletest/gtest_main.vcxproj"/>
+		<BuildDependency Project="D:/Git/openbinkw32/build/_deps/googletest-build/googletest/gtest.vcxproj"/>
+	</Project>
+	<Project Path="openbinkw32.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="9ec4fa5c-54f9-3d18-8438-71a1c6afadcd">
+		<BuildDependency Project="ZERO_CHECK.vcxproj"/>
+	</Project>
+	<Project Path="tests/openbinkw32_apitests.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="a3b21a3c-6765-368d-99b4-a541c8f8ca62">
+		<BuildDependency Project="ZERO_CHECK.vcxproj"/>
+		<BuildDependency Project="D:/Git/openbinkw32/build/_deps/googletest-build/googletest/gtest.vcxproj"/>
+		<BuildDependency Project="D:/Git/openbinkw32/build/_deps/googletest-build/googletest/gtest_main.vcxproj"/>
+		<BuildDependency Project="openbinkw32.vcxproj"/>
+	</Project>
+	<Project Path="tests/openbinkw32_tests.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="7c6d9a9f-6b77-36ac-9cb3-9be65428564c">
+		<BuildDependency Project="ZERO_CHECK.vcxproj"/>
+		<BuildDependency Project="D:/Git/openbinkw32/build/_deps/googletest-build/googletest/gtest.vcxproj"/>
+		<BuildDependency Project="D:/Git/openbinkw32/build/_deps/googletest-build/googletest/gtest_main.vcxproj"/>
+	</Project>
+	<Project Path="test_bink_player.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="901d64ef-500b-3418-beb2-e289640388b9">
+		<BuildDependency Project="ZERO_CHECK.vcxproj"/>
+		<BuildDependency Project="openbinkw32.vcxproj"/>
+	</Project>
+	<Project Path="test_dll_api.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="3c887337-0609-36b2-aeb3-f4d67c832264">
+		<BuildDependency Project="ZERO_CHECK.vcxproj"/>
 		<BuildDependency Project="openbinkw32.vcxproj"/>
 	</Project>
 	<Folder Name="/CMakePredefinedTargets/">
-		<Project Path="ALL_BUILD.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="57543173-9b7c-334d-8d53-72c050f6b5a3" DefaultStartup="true">
+		<Project Path="ALL_BUILD.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="8869b57f-73fd-3e26-9631-a20d67a274f7" DefaultStartup="true">
 			<BuildDependency Project="ZERO_CHECK.vcxproj"/>
-			<BuildDependency Project="_deps/googletest-build/googlemock/gmock.vcxproj"/>
-			<BuildDependency Project="_deps/googletest-build/googlemock/gmock_main.vcxproj"/>
-			<BuildDependency Project="_deps/googletest-build/googletest/gtest.vcxproj"/>
-			<BuildDependency Project="_deps/googletest-build/googletest/gtest_main.vcxproj"/>
+			<BuildDependency Project="dct_pcm_dump.vcxproj"/>
+			<BuildDependency Project="D:/Git/openbinkw32/build/_deps/googletest-build/googlemock/gmock.vcxproj"/>
+			<BuildDependency Project="D:/Git/openbinkw32/build/_deps/googletest-build/googlemock/gmock_main.vcxproj"/>
+			<BuildDependency Project="D:/Git/openbinkw32/build/_deps/googletest-build/googletest/gtest.vcxproj"/>
+			<BuildDependency Project="D:/Git/openbinkw32/build/_deps/googletest-build/googletest/gtest_main.vcxproj"/>
 			<BuildDependency Project="openbinkw32.vcxproj"/>
+			<BuildDependency Project="tests/openbinkw32_apitests.vcxproj"/>
 			<BuildDependency Project="tests/openbinkw32_tests.vcxproj"/>
+			<BuildDependency Project="test_bink_player.vcxproj"/>
+			<BuildDependency Project="test_dll_api.vcxproj"/>
 		</Project>
-		<Project Path="INSTALL.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="4e22e4fd-c85e-3508-9234-c55debf0daa6">
+		<Project Path="INSTALL.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="85de13ee-25ab-3716-b6a0-30f766bba2de">
 			<BuildDependency Project="ALL_BUILD.vcxproj"/>
 			<BuildDependency Project="ZERO_CHECK.vcxproj"/>
 			<Build Solution="Debug|*" Project="false"/>
@@ -47,6 +67,6 @@
 			<Build Solution="MinSizeRel|*" Project="false"/>
 			<Build Solution="RelWithDebInfo|*" Project="false"/>
 		</Project>
-		<Project Path="ZERO_CHECK.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="c2d4c258-8ef5-3bb7-9eeb-af0684984cfa"/>
+		<Project Path="ZERO_CHECK.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="1d47be4e-8568-3f0e-8543-ace8978e951d"/>
 	</Folder>
 </Solution>

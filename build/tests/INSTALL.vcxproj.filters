@@ -1,13 +1,13 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="18.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
-    <CustomBuild Include="D:\Git\openbinkw32\build\CMakeFiles\6fbcd42e6addae5e7d0c243512c4f46b\INSTALL_force.rule">
+    <CustomBuild Include="E:\Git\openbinkw32\build\CMakeFiles\bee61d5578b9d23a699b7572abbd0ec6\INSTALL_force.rule">
       <Filter>CMake Rules</Filter>
     </CustomBuild>
   </ItemGroup>
   <ItemGroup>
     <Filter Include="CMake Rules">
-      <UniqueIdentifier>{25739DA3-33F3-37B2-A943-1FB7BE2A410B}</UniqueIdentifier>
+      <UniqueIdentifier>{5D4D7595-90A4-324E-9725-4FE87F38245A}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
 </Project>

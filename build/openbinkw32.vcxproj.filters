@@ -1,47 +1,59 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="18.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
-    <ClCompile Include="D:\Git\openbinkw32\src\binkw32.c">
+    <ClCompile Include="E:\Git\openbinkw32\src\binkw32.c">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="D:\Git\openbinkw32\src\bink_container.c">
+    <ClCompile Include="E:\Git\openbinkw32\src\bink_container.c">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="D:\Git\openbinkw32\src\bink_video.c">
+    <ClCompile Include="E:\Git\openbinkw32\src\bink_video.c">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="D:\Git\openbinkw32\src\bink_audio.c">
+    <ClCompile Include="E:\Git\openbinkw32\src\bink_audio.c">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="D:\Git\openbinkw32\src\bink_blit.c">
+    <ClCompile Include="E:\Git\openbinkw32\src\bink_rdft.c">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="D:\Git\openbinkw32\src\bink_bitstream.c">
+    <ClCompile Include="E:\Git\openbinkw32\src\bink_blit.c">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="D:\Git\openbinkw32\src\bink_huffman.c">
+    <ClCompile Include="E:\Git\openbinkw32\src\bink_bitstream.c">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="D:\Git\openbinkw32\src\bink_video_decoder.c">
+    <ClCompile Include="E:\Git\openbinkw32\src\bink_huffman.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="E:\Git\openbinkw32\src\bink_video_decoder.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="E:\Git\openbinkw32\src\bink_vlc.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="E:\Git\openbinkw32\src\bink_config.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="E:\Git\openbinkw32\src\bink_ffmpeg.c">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <CustomBuild Include="D:\Git\openbinkw32\CMakeLists.txt" />
+    <CustomBuild Include="E:\Git\openbinkw32\CMakeLists.txt" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="D:\Git\openbinkw32\src\exports.def">
+    <None Include="E:\Git\openbinkw32\src\exports.def">
       <Filter>Source Files</Filter>
     </None>
   </ItemGroup>
   <ItemGroup>
-    <ResourceCompile Include="D:\Git\openbinkw32\src\version_info.rc">
+    <ResourceCompile Include="E:\Git\openbinkw32\src\version_info.rc">
       <Filter>Source Files</Filter>
     </ResourceCompile>
   </ItemGroup>
   <ItemGroup>
     <Filter Include="Source Files">
-      <UniqueIdentifier>{72EC5B31-5113-3953-A71D-4CBC851B9A11}</UniqueIdentifier>
+      <UniqueIdentifier>{2545BD90-5A9C-3B75-81F0-533316614314}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
 </Project>

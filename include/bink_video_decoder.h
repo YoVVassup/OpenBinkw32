@@ -131,6 +131,20 @@ typedef struct {
     // U/V decode when (a13 & 0x20000) (BINKGRAYSCALE).
     int isGrayscale;
 
+    // Old frame format (BIKf/BIKg/BIKh markers -> BINKOLDFRAMEFORMAT 0x8000,
+    // orig Hex-Rays :14387-14729 ORs it from the MARKER, not the header
+    // Flags word).  Old format: no Y size-prefix / size-jump (planes are
+    // separated by align32 only).
+    int oldFrameFormat;
+
+    // Plane order in the bitstream: version >= 'h' (BIKh/BIKi) reads Y,V,U;
+    // BIKf/BIKg read Y,U,V (FFmpeg swap_planes).
+    int swapPlanes;
+
+    // Color values carry the pre-'i' sign-extend bias ((v&0x7F)^sign - sign
+    // + 0x80); BIKf/BIKg/BIKh only.
+    int oldColors;
+
     // Bundles for current plane
     BinkBundle bundle[BINK_NB_SRC];
 

@@ -91,6 +91,7 @@ static BOOL LoadBinkDll(const char* dllPath) {
 }
 
 int main(int argc, char* argv[]) {
+    setvbuf(stdout, NULL, _IONBF, 0);  /* unbuffered: hang diagnosis */
     if (argc < 2) {
         printf("Usage: %s <bik_file> [group]\n", argv[0]);
         printf("  group: 5 (default, 1.0q) or 7 (1.9u)\n");
@@ -123,7 +124,14 @@ int main(int argc, char* argv[]) {
 
     // Open video
     printf("\nOpening video...\n");
-    HBINK bink = g_BinkOpen(bikFile, 0);
+    HBINK bink = NULL;
+    {
+        unsigned int openFlags = 0;
+        const char* flagsEnv = getenv("BINK_OPEN_FLAGS");
+        if (flagsEnv) openFlags = (unsigned int)strtoul(flagsEnv, NULL, 0);
+        if (openFlags) printf("Open flags: 0x%08X\n", openFlags);
+        bink = g_BinkOpen(bikFile, openFlags);
+    }
     if (!bink) {
         printf("ERROR: BinkOpen failed\n");
         return 1;
@@ -149,24 +157,61 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    // Play first 100 frames
+    // Play first 100 frames (override with argv[3], e.g. 200 for blit benches)
     int maxFrames = (totalFrames < 100) ? totalFrames : 100;
+    if (argc > 3) {
+        int requested = atoi(argv[3]);
+        if (requested > 0) maxFrames = (totalFrames < (unsigned)requested) ? totalFrames : requested;
+    }
+    /* argv[4] == "notail": bench mode — stop after the timing print.
+       argv[4] == "nowait": skip BinkWait in the loop (max-speed decode). */
+    int benchMode = (argc > 4 && strcmp(argv[4], "notail") == 0);
+    int skipWait = (argc > 4 && strcmp(argv[4], "nowait") == 0) ||
+                   (argc > 5 && strcmp(argv[5], "nowait") == 0);
     printf("\nPlaying %d frames...\n", maxFrames);
 
-    for (int frame = 0; frame < maxFrames; frame++) {
-        g_BinkDoFrame(bink);
+    {
+        LARGE_INTEGER qpc0, qpcF, qpcHz;
+        QueryPerformanceFrequency(&qpcHz);
+        QueryPerformanceCounter(&qpc0);
 
-        int result = g_BinkCopyToBuffer(bink, buffer, pitch, h, 0, 0, BINKSURFACE565);
-        if (result) {
-            printf("Frame %d: BinkCopyToBuffer returned %d\n", frame, result);
+        for (int frame = 0; frame < maxFrames; frame++) {
+            g_BinkDoFrame(bink);
+
+            int result = g_BinkCopyToBuffer(bink, buffer, pitch, h, 0, 0, BINKSURFACE565);
+            if (result) {
+                printf("Frame %d: BinkCopyToBuffer returned %d\n", frame, result);
+            }
+
+            if (!skipWait) g_BinkWait(bink);
+            g_BinkNextFrame(bink);
+
+            if (frame % 30 == 0) {
+                printf("  Frame %d/%d\n", frame, maxFrames);
+            }
         }
 
-        g_BinkWait(bink);
-        g_BinkNextFrame(bink);
+        QueryPerformanceCounter(&qpcF);
+        printf("Wall: %.1fms for %d frames\n",
+            1000.0 * (double)(qpcF.QuadPart - qpc0.QuadPart) / (double)qpcHz.QuadPart,
+            maxFrames);
+    }
 
-        if (frame % 30 == 0) {
-            printf("  Frame %d/%d\n", frame, maxFrames);
-        }
+    // BINKSUMMARY field offsets (s32 fields): +52 TotalBlitTime,
+    // +60 TotalVideoDecompTime, +64 TotalAudioDecompTime
+    {
+        unsigned char timing[128] = {0};
+        g_BinkGetSummary(bink, timing);
+        printf("Timing: blit=%ums decomp=%ums audio=%ums\n",
+            *(unsigned int*)(timing + 52), *(unsigned int*)(timing + 60),
+            *(unsigned int*)(timing + 64));
+    }
+
+    if (benchMode) {
+        printf("Bench done (notail)\n");
+        VirtualFree(buffer, 0, MEM_RELEASE);
+        g_BinkClose(bink);
+        return 0;
     }
 
     // Test BinkGoto

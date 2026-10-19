@@ -162,14 +162,15 @@ TEST(BinkContainer, MultipleOpens) {
 static void CreateBikWithTrack(const char* path, u32 width, u32 height,
                                u32 numFrames, u16 trackFlags,
                                u32 headerFlags = 0, u32 fpsNum = 30,
-                               u32 fpsDen = 1, u32 frameDataBytes = 0) {
+                               u32 fpsDen = 1, u32 frameDataBytes = 0,
+                               u8 markerVer = 0x69) {
     FILE* f = fopen(path, "wb");
     ASSERT_NE(f, (FILE*)NULL);
 
-    u8 marker[4] = {0x42, 0x49, 0x4B, 0x69};
+    u8 marker[4] = {0x42, 0x49, 0x4B, markerVer};
     fwrite(marker, 1, 4, f);
 
-    u32 fileSize = 40 + 12 + (numFrames + 1) * 4 + frameDataBytes;
+    u32 fileSize = 48 + (numFrames + 1) * 4 + frameDataBytes;  // Size = len - 8
     u32 largestFrame = 1024;
     u32 frameRate = fpsNum, frameRateDiv = fpsDen, flags = headerFlags,
         numTracks = 1;
@@ -199,7 +200,11 @@ static void CreateBikWithTrack(const char* path, u32 width, u32 height,
     // block after the offset table: DoFrame only reads/decodes a frame when
     // absOffset > 0 and frameSize is in (0, 1MB), and bit 0 of every frame
     // offset doubles as the keyframe flag (frameOffset & ~1 is the file pos).
-    u32 dataStart = 40 + 12 + (numFrames + 1) * 4;
+    // Orig-valid layout (gray_dct.bik): header 4 + 40 + track*12 = 56, table
+    // right after, payload right after the table — the sentinel at 56+table
+    // must NOT be overwritten by the payload (orig derives the last frame's
+    // frameSize from the sentinel and silently skips the decode otherwise).
+    u32 dataStart = 4 + 40 + 12 + (numFrames + 1) * 4;
     for (u32 i = 0; i <= numFrames; i++) {
         u32 offset = 0;
         if (frameDataBytes > 0) {
@@ -1215,7 +1220,7 @@ TEST(BinkContainer, AlphaFlagDecodeRunsAlphaPlanePaths) {
     FILE* f = fopen(path, "r+b");
     ASSERT_NE(f, (FILE*)NULL);
     for (u32 i = 0; i < 4; i++) {
-        fseek(f, (long)(40 + 12 + (4 + 1) * 4 + i * sizeof(frame)), SEEK_SET);
+        fseek(f, (long)(4 + 40 + 12 + (4 + 1) * 4 + i * sizeof(frame)), SEEK_SET);
         fwrite(frame, 1, sizeof(frame), f);
     }
     fclose(f);
@@ -1228,6 +1233,197 @@ TEST(BinkContainer, AlphaFlagDecodeRunsAlphaPlanePaths) {
     }
     BinkClose(b);
     DeleteFileA(path);
+}
+
+// ============================================================================
+// Old frame format (BIKf/BIKg/BIKh markers): BinkOpen derives the format
+// bits from the MARKER, not the header Flags (bink_container.c:152-163 —
+// mask 0x18000 first, then f/g -> 0x18000 (OLDFRAMEFORMAT|RBINVERT),
+// h -> 0x8000, i -> none). The decoder then (bink_video_decoder.c) skips
+// the 32-bit Y size-prefix and the size-jump (planes are align32-only,
+// :2179-2181/:2268), picks bitstream chroma order by swapPlanes (f/g ->
+// Y,U,V; h -> Y,V,U, :2206-2226), and read_colors applies the pre-'i'
+// sign+bias transform when oldColors (:802-806). Bundle t-counts are
+// gated by CHECK_READ_VAL (cur_ptr == cur_dec): row0 reads every bundle's
+// t, but t == 0 parks cur_ptr = data+4 which gates that bundle out of all
+// later rows; only consumed bundles (BT/CLR under FILL blocks) re-read
+// their t each row.
+//
+// Craft — 16x16 (Y bw=bh=2, chroma bw=bh=1), 1 keyframe, all trees literal
+// (vlc_num = 0 -> 4-bit identity). init_lengths: every bundle len is 10
+// except chroma SBT = log2((8>>4)+511)+1 = 9:
+//   Y  : 23 trees (92b) + row0 [BT15 SBT10 CLR19 6x t=0 -> 60] +
+//        row1 [BT15 CLR19] = 230b -> align32 -> 256b
+//   U/V: 23 trees (92b) + [BT15 SBT9 CLR19 60] = 195b each; U -> align32
+//        (256+195=451 -> 480b), V -> 675b total after the 32-bit
+//        audioSize(0) dword the NumTracks=1 loop eats before bs setup.
+// Colors: raw = target - 0x80 for targets >= 0x80 (read_colors adds 0x80
+// back for v < 128): Y=0xC0 -> 0x40, chroma1=0x80 -> 0x00,
+// chroma2=0xA0 -> 0x20. 16x16 because FILL writes a full 8x8 block into
+// each chroma plane (8x8 file -> 4x4 chroma plane, overflow).
+// ============================================================================
+
+static void CraftOldFormatFillFrame(u8* frame, int len, u8 yColor,
+                                    u8 c1Color, u8 c2Color) {
+    memset(frame, 0, len);
+    int pos = 0;
+    int row, p, k;
+    u8 cRaw[2];
+
+    PutBitsLsb(frame, &pos, 0, 32);           // audioSize = 0 (1 track)
+    yColor = (u8)(yColor - 0x80);             // inverse oldColors (v < 128)
+    cRaw[0] = (u8)(c1Color - 0x80);
+    cRaw[1] = (u8)(c2Color - 0x80);
+
+    pos += 92;                                // 23 literal bundle trees
+    for (row = 0; row < 2; row++) {           // Y: bh = (16+7)>>3 = 2
+        PutBitsLsb(frame, &pos, 2, 10);       // BT t = bw
+        PutBitsLsb(frame, &pos, 1, 1);        //   fill mode
+        PutBitsLsb(frame, &pos, 6, 4);        //   v = 6 (BINK_FILL)
+        if (row == 0)
+            PutBitsLsb(frame, &pos, 0, 10);   // SBT t = 0 (gates row1)
+        PutBitsLsb(frame, &pos, 2, 10);       // CLR t = bw
+        PutBitsLsb(frame, &pos, 1, 1);        //   fill mode
+        PutBitsLsb(frame, &pos, yColor >> 4, 4);   // colHigh nibble
+        PutBitsLsb(frame, &pos, yColor & 15, 4);   // colour nibble
+        if (row == 0) {                       // PAT/X/Y/IDC/IEDC/RUN t=0
+            for (k = 0; k < 6; k++)
+                PutBitsLsb(frame, &pos, 0, 10);
+        }
+    }
+    while (pos & 31)                          // align32 between planes
+        PutBitsLsb(frame, &pos, 0, 1);
+
+    for (p = 0; p < 2; p++) {                 // chroma planes
+        pos += 92;                            // 23 literal bundle trees
+        PutBitsLsb(frame, &pos, 1, 10);       // BT t = 1 (bw=1)
+        PutBitsLsb(frame, &pos, 1, 1);        //   fill mode
+        PutBitsLsb(frame, &pos, 6, 4);        //   BINK_FILL
+        PutBitsLsb(frame, &pos, 0, 9);        // SBT t = 0 (chroma len 9)
+        PutBitsLsb(frame, &pos, 1, 10);       // CLR t = 1
+        PutBitsLsb(frame, &pos, 1, 1);        //   fill mode
+        PutBitsLsb(frame, &pos, cRaw[p] >> 4, 4);
+        PutBitsLsb(frame, &pos, cRaw[p] & 15, 4);
+        for (k = 0; k < 6; k++)               // PAT/X/Y/IDC/IEDC/RUN t=0
+            PutBitsLsb(frame, &pos, 0, 10);
+        if (p == 0)
+            while (pos & 31)                  // align32 before last plane
+                PutBitsLsb(frame, &pos, 0, 1);
+    }
+}
+
+TEST(BinkContainer, OldFormatMarkersDecodeFillFrames) {
+    BinkSetSoundSystem((void*)dummy_sound_system, 0);
+
+    struct { u8 marker; u32 flags; int swap; u8 uColor; u8 vColor; } cases[] = {
+        { 0x66, 0x18000, 0, 0x80, 0xA0 },   // BIKf: bitstream Y,U,V
+        { 0x67, 0x18000, 0, 0x80, 0xA0 },   // BIKg: same as BIKf
+        { 0x68, 0x8000,  1, 0xA0, 0x80 },   // BIKh: bitstream Y,V,U
+    };
+
+    for (size_t ci = 0; ci < 3; ci++) {
+        char path[MAX_PATH];
+        GetTempPathA(MAX_PATH, path);
+        strcat_s(path, "test_oldfmt.bik");
+        CreateBikWithTrack(path, 16, 16, 1, 0x8000, 0, 30, 1, 128,
+                           cases[ci].marker);
+
+        u8 frame[128];
+        CraftOldFormatFillFrame(frame, (int)sizeof(frame), 0xC0, 0x80, 0xA0);
+        FILE* f = fopen(path, "r+b");
+        ASSERT_NE(f, (FILE*)NULL);
+        fseek(f, (long)(4 + 40 + 12 + (1 + 1) * 4), SEEK_SET);   // dataStart
+        fwrite(frame, 1, sizeof(frame), f);
+        fclose(f);
+
+        HBINK b = BinkOpen(path, 0);
+        ASSERT_NE(b, (HBINK)NULL) << "marker #" << ci;
+        EXPECT_EQ(b->BinkType & 0x18000u, cases[ci].flags)
+            << "marker #" << ci << ": container must derive flags from marker";
+        ASSERT_NE(b->VideoDecoder, (void*)NULL);
+        BINKVIDEODECODER* dec = (BINKVIDEODECODER*)b->VideoDecoder;
+        EXPECT_EQ(dec->oldFrameFormat, 1);
+        EXPECT_EQ(dec->oldColors, 1);
+        EXPECT_EQ(dec->swapPlanes, cases[ci].swap) << "marker #" << ci;
+
+        EXPECT_EQ(BinkDoFrame(b), 0) << "marker #" << ci;
+
+        // Raw decoder planes (bypass blit/deblock): FILL must have written
+        // the oldColors-transformed colours, in marker-order plane slots.
+        int x, y;
+        for (y = 0; y < 16; y++)
+            for (x = 0; x < 16; x++)
+                ASSERT_EQ(dec->yPlane[y * dec->yStride + x], 0xC0)
+                    << "marker #" << ci << " Y at " << x << "," << y;
+        for (y = 0; y < 8; y++) {
+            for (x = 0; x < 8; x++) {
+                ASSERT_EQ(dec->uPlane[y * dec->uvStride + x], cases[ci].uColor)
+                    << "marker #" << ci << " U at " << x << "," << y;
+                ASSERT_EQ(dec->vPlane[y * dec->uvStride + x], cases[ci].vColor)
+                    << "marker #" << ci << " V at " << x << "," << y;
+            }
+        }
+
+        BinkClose(b);
+        DeleteFileA(path);
+    }
+}
+
+// ============================================================================
+// RBINVERT blit parity (orig sub_1000D610, hexrays :18719-18760): BIKf/BIKg
+// swap the blit chroma tables trv<->tbu and tgv<->tgu, so the RGB565 pixel
+// for Y=0xC0 / U=0x80 / V=0xA0 is 0xFE19 (measured on orig_x.dll), while
+// BIKh keeps the standard order and lands on 0xCE1F (its bitstream planes are
+// U=0xA0 / V=0x80). Covers both blit paths: x=0 runs blit_row_565_sse2, x=1
+// (x0 != 0) falls back to blit_row_565_tbl.
+// ============================================================================
+
+TEST(BinkContainer, OldFormatBlitMatchesOrigRbinvertPixels) {
+    BinkSetSoundSystem((void*)dummy_sound_system, 0);
+
+    struct { u8 marker; u16 expect; const char* what; } cases[] = {
+        { 0x66, 0xFE19, "BIKf (RBINVERT)" },
+        { 0x67, 0xFE19, "BIKg (RBINVERT)" },
+        { 0x68, 0xCE1F, "BIKh (standard)" },
+    };
+
+    for (size_t ci = 0; ci < 3; ci++) {
+        char path[MAX_PATH];
+        GetTempPathA(MAX_PATH, path);
+        strcat_s(path, "test_oldfmt_blit.bik");
+        CreateBikWithTrack(path, 16, 16, 1, 0x8000, 0, 30, 1, 128,
+                           cases[ci].marker);
+
+        u8 frame[128];
+        CraftOldFormatFillFrame(frame, (int)sizeof(frame), 0xC0, 0x80, 0xA0);
+        FILE* f = fopen(path, "r+b");
+        ASSERT_NE(f, (FILE*)NULL);
+        fseek(f, (long)(4 + 40 + 12 + (1 + 1) * 4), SEEK_SET);   // dataStart
+        fwrite(frame, 1, sizeof(frame), f);
+        fclose(f);
+
+        HBINK b = BinkOpen(path, 0);
+        ASSERT_NE(b, (HBINK)NULL) << cases[ci].what;
+        ASSERT_EQ(BinkDoFrame(b), 0) << cases[ci].what;
+
+        const int pitch = 40;   /* x=1 blit writes cols 1..16 -> >= 34 bytes */
+        static u8 buf[40 * 16];
+
+        memset(buf, 0, sizeof(buf));
+        ASSERT_EQ(BinkCopyToBuffer(b, buf, pitch, 16, 0, 0, BINKSURFACE565), 0)
+            << cases[ci].what;
+        EXPECT_EQ(*(u16*)buf, cases[ci].expect)
+            << cases[ci].what << " (sse2 path)";
+
+        memset(buf, 0, sizeof(buf));
+        ASSERT_EQ(BinkCopyToBuffer(b, buf, pitch, 16, 1, 0, BINKSURFACE565), 0)
+            << cases[ci].what;
+        EXPECT_EQ(*(u16*)(buf + 2), cases[ci].expect)
+            << cases[ci].what << " (tbl path)";
+
+        BinkClose(b);
+        DeleteFileA(path);
+    }
 }
 
 // ============================================================================
@@ -1268,9 +1464,11 @@ TEST(BinkOpenAlloc, AlphaPlaneAllocFailureDegradesToNoAlpha) {
 }
 
 // ============================================================================
-// BackgroundThread close handshake (binkw32.c:1174-1176): close clears the
-// flag, then spins until the background thread observes the stop and
-// acknowledges by writing 1 back.
+// Background thread close handshake (binkw32.c, orig :16001-16008): close
+// clears +596 (u[149]), then spins until the background thread observes the
+// stop and acknowledges by writing 2 back. NOTHREADEDIO on a sound-less
+// file suppresses the real spawn (orig :14654 gate), so the ack must come
+// from the helper thread below, not from a real bg loop.
 // ============================================================================
 
 TEST(BinkContainer, CloseHandshakeWaitsForBackgroundThreadAck) {
@@ -1279,18 +1477,82 @@ TEST(BinkContainer, CloseHandshakeWaitsForBackgroundThreadAck) {
     char path[MAX_PATH];
     GetTempPathA(MAX_PATH, path);
     strcat_s(path, "test_bgthread.bik");
+    CreateMinimalBik(path, 8, 8, 2);
+
+    HBINK b = BinkOpen(path, BINKNOTHREADEDIO);
+    ASSERT_NE(b, (HBINK)NULL);
+    u32* u = (u32*)b;
+    EXPECT_EQ(u[64], 0u);   // orig +256: gate suppressed the spawn
+    EXPECT_EQ(u[149], 0u);  // orig +596: idle
+    u[149] = 1;
+
+    std::thread ack([b]() {
+        u32* u = (u32*)b;
+        while (u[149] == 1) Sleep(1);
+        u[149] = 2;         // acknowledge the stop (orig :15078)
+    });
+    BinkClose(b);           // blocks until the ack lands
+    ack.join();
+
+    DeleteFileA(path);
+}
+
+// ============================================================================
+// Spawn gate (orig :14654-14666): a sound-assigned file always spawns the
+// bg loop; (NOTHREADEDIO || preloaded) with no sound track skips it.
+// ============================================================================
+
+TEST(BinkContainer, BinkOpenSpawnsBackgroundThreadWhenSoundAssigned) {
+    BinkSetSoundSystem((void*)dummy_sound_system, 0);
+
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_bgspawn.bik");
     CreateBikWithTrack(path, 8, 8, 2, 0x8000);
 
     HBINK b = BinkOpen(path, 0);
     ASSERT_NE(b, (HBINK)NULL);
-    b->BackgroundThread = 1;
+    u32* u = (u32*)b;
+    EXPECT_NE(u[64], 0u);   // orig +256 spawn package
+    EXPECT_EQ(u[149], 1u);  // orig +596 running
+    BinkClose(b);           // 0 -> wait -> 2 handshake, then free package
 
-    std::thread ack([b]() {
-        while (b->BackgroundThread != 0) Sleep(1);
-        b->BackgroundThread = 1;   // acknowledge the stop
-    });
-    BinkClose(b);                  // blocks at 1176 until the ack lands
-    ack.join();
+    DeleteFileA(path);
+}
+
+TEST(BinkContainer, NotThreadedIoWithoutSoundSkipsTheSpawn) {
+    BinkSetSoundSystem((void*)dummy_sound_system, 0);
+
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_bgntio.bik");
+    CreateMinimalBik(path, 8, 8, 2);
+
+    HBINK b = BinkOpen(path, BINKNOTHREADEDIO);
+    ASSERT_NE(b, (HBINK)NULL);
+    u32* u = (u32*)b;
+    EXPECT_EQ(u[64], 0u);
+    EXPECT_EQ(u[149], 0u);
+    BinkClose(b);
+
+    DeleteFileA(path);
+}
+
+TEST(BinkContainer, PreloadWithoutSoundSkipsTheSpawn) {
+    BinkSetSoundSystem((void*)dummy_sound_system, 0);
+
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_bgpreload.bik");
+    CreateMinimalBik(path, 8, 8, 2);
+
+    HBINK b = BinkOpen(path, BINKPRELOADALL);
+    ASSERT_NE(b, (HBINK)NULL);
+    u32* u = (u32*)b;
+    EXPECT_NE(u[66], 0u);   // orig +264 staging buffer held
+    EXPECT_EQ(u[64], 0u);   // no bg thread
+    EXPECT_EQ(u[149], 0u);
+    BinkClose(b);
 
     DeleteFileA(path);
 }
@@ -1480,5 +1742,118 @@ TEST(BinkContainer, FrameIndexAllocFailureFailsOpen) {
     HBINK b = BinkOpen(path, 0);
     RADSetMemory(NULL, NULL);
     EXPECT_EQ(b, (HBINK)NULL);
+    DeleteFileA(path);
+}
+
+// ============================================================================
+// BinkGetRealtime stat rings (Stage C3, orig A7E0 :16211-16260): the7 rings
+// at +608..+632 hold fps-wide cumulative-counter history, snapshotted once per
+// decoded frame in bink_do_frame_impl (orig :15669-15686).
+// ============================================================================
+
+TEST(BinkContainer, RealtimeRingsAllocatedForFpsWindow) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_rt_ring.bik");
+    CreateMinimalBik(path, 320, 240, 10);
+
+    HBINK bink = BinkOpen(path, 0);
+    ASSERT_NE(bink, (HBINK)NULL);
+    u32* u = (u32*)bink;
+    EXPECT_EQ(u[150], 30u);                 // +600: window = rounded fps (:14416)
+    EXPECT_EQ(u[151], 4u * 30 - 4);         // +604: shift length (:14422)
+    for (int i = 0; i < 7; i++)
+        EXPECT_NE(u[152 + i], 0u) << "ring pointer " << i;   // +608..+632
+    BinkClose(bink);
+    DeleteFileA(path);
+}
+
+TEST(BinkContainer, GetRealtimeGranClampAndWindowDeltas) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_rt_gran.bik");
+    CreateMinimalBik(path, 320, 240, 10);
+
+    HBINK bink = BinkOpen(path, 0);
+    ASSERT_NE(bink, (HBINK)NULL);
+
+    BINKSUMMARY s;
+    // No frame decoded: the 1-based frame count is 1, so the gran clamp chain
+    // (orig :16226-16233) yields 1 no matter how large gran is; the zeroed
+    // rings make the s[4] equal-sample rule force FileFrameRateDiv = 1
+    // (orig :16247-16250). Return value = oldest BackRead sample = 0.
+    memset(&s, 0, sizeof(s));
+    EXPECT_EQ(BinkGetRealtime(bink, &s, 1000), 0);
+    EXPECT_EQ(s.FileFrameRate, 1);
+    EXPECT_EQ(s.FileFrameRateDiv, 1);
+
+    for (int i = 0; i < 3; i++) {
+        ASSERT_EQ(BinkDoFrame(bink), 0) << "frame " << i;
+        BinkNextFrame(bink);
+    }
+    // u[3] = 3 (0-based) -> v5 = 4: gran 0 opens at fps-1 = 29 and clamps
+    // down to v5-1 = 3 (orig :16229-16231).
+    memset(&s, 0, sizeof(s));
+    BinkGetRealtime(bink, &s, 0);
+    EXPECT_EQ(s.FileFrameRate, 3);
+
+    // gran = 1 stays 1; the one-frame stamp delta is >= 1 ms (forced to 1
+    // when both stamps land in the same millisecond).
+    memset(&s, 0, sizeof(s));
+    s32 ret = BinkGetRealtime(bink, &s, 1);
+    EXPECT_EQ(s.FileFrameRate, 1);
+    EXPECT_GE(s.FileFrameRateDiv, 1);       // s[4]: DoFrame stamp window delta
+    EXPECT_GE(s.FrameRate, 0);              // s[5]: video decomp window delta
+    EXPECT_GE(s.TotalFrames, 0);            // s[8]: idle-read window delta
+    EXPECT_GE(ret, 0);                      // oldest BackRead sample
+
+    BinkClose(bink);
+    DeleteFileA(path);
+}
+
+// prefetchFlag (+312 = u[78] = io.prefetchFlag): every work call latches it
+// on entry and clears it on exit (orig DoFrame :15671/:15822, NextFrame
+// :15836/:15845, Goto :15959/:15967/:15990, CopyToBuffer :15108/:15619) so bg
+// prefetch splits into BackRead vs IdleRead. A missed clear would swap the
+// two buckets permanently — assert it stays cleared after each call.
+TEST(BinkContainer, PrefetchFlagClearedAfterApiCalls) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_rt_flag.bik");
+    CreateMinimalBik(path, 8, 8, 6);
+
+    HBINK bink = BinkOpen(path, 0);
+    ASSERT_NE(bink, (HBINK)NULL);
+    u32* u = (u32*)bink;
+    EXPECT_EQ(u[78], 0u);           // +312: never latched at open
+
+    BinkDoFrame(bink);
+    EXPECT_EQ(u[78], 0u);           // orig :15822
+    BinkNextFrame(bink);
+    EXPECT_EQ(u[78], 0u);           // orig :15845
+    BinkGoto(bink, 3, 0);
+    EXPECT_EQ(u[78], 0u);           // orig :15990
+    BinkGoto(bink, 1, 1);           // BINKGOTOQUICK exit (:15967)
+    EXPECT_EQ(u[78], 0u);
+    BinkGoto(bink, 1, 0);           // already-there early out (:15967)
+    EXPECT_EQ(u[78], 0u);
+
+    BinkClose(bink);
+    DeleteFileA(path);
+}
+
+// serviceArg (io+24 = +296): orig :14453 stores the handle itself so the IO
+// lock-wait spins (orig :8078 / bink_bitstream.c bink_io_wait) can pump
+// BinkService(serviceArg) while the background prefetch holds the lock.
+TEST(BinkContainer, ServiceArgSetToBinkForIoWaitServicing) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_svcarg.bik");
+    CreateMinimalBik(path, 8, 8, 4);
+
+    HBINK bink = BinkOpen(path, 0);
+    ASSERT_NE(bink, (HBINK)NULL);
+    EXPECT_EQ(bink->io.serviceArg, (DWORD)(uintptr_t)bink);
+    BinkClose(bink);
     DeleteFileA(path);
 }

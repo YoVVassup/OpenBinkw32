@@ -670,7 +670,7 @@ static void CreateBikWithPayload(const char* path, u32 width, u32 height,
     u32 numFrames = 1;
     u32 indexEntries = 2;
     u32 headerAndIndex = 40 + indexEntries * 4;
-    u32 total = 4 + 4 + headerAndIndex + payloadBytes;
+    u32 total = 4 + headerAndIndex + payloadBytes;    // actual file length
     u32 fileSize = total - 8;          // excludes marker + size field
     u32 largestFrame = 1024;
     u32 frameRate = 30, frameRateDiv = 1, flags = 0, numTracks = 0;
@@ -686,10 +686,10 @@ static void CreateBikWithPayload(const char* path, u32 width, u32 height,
     fwrite(&flags, 4, 1, f);
     fwrite(&numTracks, 4, 1, f);
 
-    u32 payloadStart = 4 + 4 + headerAndIndex;   // 52
+    u32 payloadStart = 4 + headerAndIndex;   // 52
     u32 off0 = payloadStart | 1u;                // keyframe bit, even body
     fwrite(&off0, 4, 1, f);
-    u32 off1 = total;
+    u32 off1 = total;                            // sentinel = file length
     fwrite(&off1, 4, 1, f);
 
     for (u32 i = 0; i < payloadBytes; i++) {
@@ -792,4 +792,65 @@ TEST(BinkBlit, Grayscale565UsesGrayLumaTable) {
     free(buffer);
     BinkClose(bink);
     DeleteFileA(path);
+}
+
+// ============================================================================
+// SSE2 565 row vs scalar table row — byte-exact parity sweep.
+// blit_row_565_sse2 recomputes the same integer formulas as the C tables
+// (bink_blit.c); the dispatch picks it at runtime when SSE2 is present.
+// Sweep random Y/U/V over widths 1..129 (covers the <8 tail and the 8-px
+// main loop) in both color and grayscale modes and require identical output.
+// ============================================================================
+
+extern "C" {
+void blit_init_tables(void);
+void blit_row_565_tbl(const u8* yLine, const u8* u0, const u8* v0,
+    u16* dstLine, int x0, int outW, int gray);
+void blit_row_565_sse2(const u8* yLine, const u8* u0, const u8* v0,
+    u16* dstLine, int x0, int outW, int gray);
+}
+
+TEST(BinkBlit, Sse2RowMatchesScalarOnRandomData) {
+    unsigned int seed = 0xC0FFEEu;
+    int widths[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129};
+    int grayModes[] = {0, 1};
+    int rows = 64;
+    u8 yLine[160], uLine[80], vLine[80];
+    u16 ref[160], sse[160];
+
+    blit_init_tables();
+
+    for (int gi = 0; gi < 2; ++gi) {
+        for (int wi = 0; wi < (int)(sizeof(widths) / sizeof(widths[0])); ++wi) {
+            int w = widths[wi];
+            for (int row = 0; row < rows; ++row) {
+                int i;
+                for (i = 0; i < w; ++i) {
+                    seed = seed * 1664525u + 1013904223u;
+                    yLine[i] = (u8)(seed >> 24);
+                }
+                for (i = 0; i < (w + 1) / 2; ++i) {
+                    seed = seed * 1664525u + 1013904223u;
+                    uLine[i] = (u8)(seed >> 24);
+                    seed = seed * 1664525u + 1013904223u;
+                    vLine[i] = (u8)(seed >> 24);
+                }
+                /* force the known quirk pixels into the stream */
+                if (row == 0 && w > 229) { yLine[229] = 229; uLine[114] = 128; vLine[114] = 128; }
+                if (row == 1 && w > 233) { yLine[233] = 255; }
+                if (row == 2) { memset(yLine, 0, w); memset(uLine, 0, (w + 1) / 2); memset(vLine, 0, (w + 1) / 2); }
+                if (row == 3) { memset(yLine, 255, w); memset(uLine, 255, (w + 1) / 2); memset(vLine, 255, (w + 1) / 2); }
+
+                memset(ref, 0xCD, sizeof(ref));
+                memset(sse, 0xCD, sizeof(sse));
+                blit_row_565_tbl(yLine, uLine, vLine, ref, 0, w, grayModes[gi]);
+                blit_row_565_sse2(yLine, uLine, vLine, sse, 0, w, grayModes[gi]);
+                for (i = 0; i < w; ++i) {
+                    ASSERT_EQ(ref[i], sse[i])
+                        << "gray=" << grayModes[gi] << " w=" << w
+                        << " row=" << row << " col=" << i;
+                }
+            }
+        }
+    }
 }

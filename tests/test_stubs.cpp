@@ -472,7 +472,10 @@ TEST_F(StubsTest, BinkGetRealtime_FillsFields) {
     EXPECT_EQ(summary.Height, 30);
     EXPECT_EQ(summary.TotalTime, 30);
     EXPECT_EQ(summary.FileFrameRate, 1);
-    EXPECT_EQ(summary.FileFrameRateDiv, 0);
+    // s[4] = DoFrame-stamp ring delta (orig :16246-16250): pre-playback both
+    // samples are equal (rings zeroed at open, orig :14454-14459 / fresh heap
+    // pages), so the equal-sample rule forces 1 — not 0.
+    EXPECT_EQ(summary.FileFrameRateDiv, 1);
 }
 
 // ============================================================================

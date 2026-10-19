@@ -1,6 +1,5 @@
 D:\Git\openbinkw32\tests\test_bink_container.cpp;D:\Git\openbinkw32\build\tests\openbinkw32_tests.dir\Release\test_bink_container.obj
 D:\Git\openbinkw32\tests\test_bink_blit.cpp;D:\Git\openbinkw32\build\tests\openbinkw32_tests.dir\Release\test_bink_blit.obj
-D:\Git\openbinkw32\tests\test_exports.cpp;D:\Git\openbinkw32\build\tests\openbinkw32_tests.dir\Release\test_exports.obj
 D:\Git\openbinkw32\tests\test_bitstream.cpp;D:\Git\openbinkw32\build\tests\openbinkw32_tests.dir\Release\test_bitstream.obj
 D:\Git\openbinkw32\tests\test_huffman.cpp;D:\Git\openbinkw32\build\tests\openbinkw32_tests.dir\Release\test_huffman.obj
 D:\Git\openbinkw32\tests\test_video_decoder.cpp;D:\Git\openbinkw32\build\tests\openbinkw32_tests.dir\Release\test_video_decoder.obj
@@ -11,4 +10,6 @@ D:\Git\openbinkw32\src\bink_blit.c;D:\Git\openbinkw32\build\tests\openbinkw32_te
 D:\Git\openbinkw32\src\bink_bitstream.c;D:\Git\openbinkw32\build\tests\openbinkw32_tests.dir\Release\bink_bitstream.obj
 D:\Git\openbinkw32\src\bink_huffman.c;D:\Git\openbinkw32\build\tests\openbinkw32_tests.dir\Release\bink_huffman.obj
 D:\Git\openbinkw32\src\bink_video_decoder.c;D:\Git\openbinkw32\build\tests\openbinkw32_tests.dir\Release\bink_video_decoder.obj
+D:\Git\openbinkw32\src\bink_vlc.c;D:\Git\openbinkw32\build\tests\openbinkw32_tests.dir\Release\bink_vlc.obj
+D:\Git\openbinkw32\src\bink_config.c;D:\Git\openbinkw32\build\tests\openbinkw32_tests.dir\Release\bink_config.obj
 D:\Git\openbinkw32\src\binkw32.c;D:\Git\openbinkw32\build\tests\openbinkw32_tests.dir\Release\binkw32.obj
