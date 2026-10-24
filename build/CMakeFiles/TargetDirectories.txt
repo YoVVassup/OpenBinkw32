@@ -7,6 +7,7 @@ E:/Git/openbinkw32/build/CMakeFiles/ALL_BUILD.dir
 E:/Git/openbinkw32/build/CMakeFiles/ZERO_CHECK.dir
 E:/Git/openbinkw32/build/tests/CMakeFiles/openbinkw32_tests.dir
 E:/Git/openbinkw32/build/tests/CMakeFiles/openbinkw32_apitests.dir
+E:/Git/openbinkw32/build/tests/CMakeFiles/fake_mss32.dir
 E:/Git/openbinkw32/build/tests/CMakeFiles/INSTALL.dir
 E:/Git/openbinkw32/build/tests/CMakeFiles/ALL_BUILD.dir
 D:/Git/openbinkw32/build/_deps/googletest-build/CMakeFiles/INSTALL.dir

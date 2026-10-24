@@ -79,6 +79,12 @@ set_target_properties(openbinkw32 PROPERTIES
     VERSION "1.0.0.0"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+    # Static CRT (/MT) for the shipped DLL only: matches orig binkw32 1.0q
+    # (depends on nothing but KERNEL32/USER32/WINMM/GDI32 — no VCRUNTIME140,
+    # no api-ms-win-crt-*, no msvcrt.dll). Tests keep the default /MD because
+    # gtest_force_shared_crt is ON. Target-scoped so it never leaks into the
+    # test/tool targets linked against GTest.
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
 )
 
 # Tests

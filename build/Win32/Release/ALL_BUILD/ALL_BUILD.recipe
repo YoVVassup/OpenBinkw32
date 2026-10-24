@@ -8,6 +8,9 @@
       <FullPath>E:\Git\openbinkw32\build\Release\dct_pcm_dump.exe</FullPath>
     </ProjectOutput>
     <ProjectOutput>
+      <FullPath>E:\Git\openbinkw32\build\tests\Release\MSS32.dll</FullPath>
+    </ProjectOutput>
+    <ProjectOutput>
       <FullPath>E:\Git\openbinkw32\build\bin\Release\binkw32.dll</FullPath>
     </ProjectOutput>
     <ProjectOutput>

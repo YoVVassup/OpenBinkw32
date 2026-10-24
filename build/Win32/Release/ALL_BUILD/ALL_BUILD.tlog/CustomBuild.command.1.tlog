@@ -1,6 +1,6 @@
-^D:\GIT\OPENBINKW32\CMAKELISTS.TXT
+^E:\GIT\OPENBINKW32\CMAKELISTS.TXT
 setlocal
-"C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -SD:/Git/openbinkw32 -BE:/Git/openbinkw32/build --check-stamp-file E:/Git/openbinkw32/build/CMakeFiles/generate.stamp
+"C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -SE:/Git/openbinkw32 -BE:/Git/openbinkw32/build --check-stamp-file E:/Git/openbinkw32/build/CMakeFiles/generate.stamp
 if %errorlevel% neq 0 goto :cmEnd
 :cmEnd
 endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone

@@ -15,6 +15,13 @@
 extern "C" {
 u32 BinkCRC32(const char* name);
 void bink_container_close(BINKSTRUCT* bink);
+
+// Sound-system plumbing (binkw32.c:3424/3045, exported). The DirectSound
+// factory and its g_ds* globals are static inside binkw32.c, so they are
+// driven here through the exported BinkOpenDirectSound/BinkSetSoundSystem
+// entry points instead of reaching for the internals.
+extern s32 __stdcall BinkSetSoundSystem(void* func, s32 param);
+extern void* __stdcall BinkOpenDirectSound(void* param);
 }
 
 // ============================================================================
@@ -844,26 +851,26 @@ static HRESULT __stdcall fake_get_pixel_format(void* self, void* ddpf) {
 }
 
 TEST(BinkContainer, DDSurfaceTypeClassifiesPixelFormats) {
-    EXPECT_EQ(BinkDDSurfaceType(NULL), 10);   // null surface
+    EXPECT_EQ(BinkDDSurfaceType(NULL), -1);   // null surface -> -1 (orig)
 
     static void* vtbl[24] = {0};
     static void** surf = 0;
     surf = vtbl;
-    EXPECT_EQ(BinkDDSurfaceType(&surf), 10);  // slot 22 unset -> fallback
+    EXPECT_EQ(BinkDDSurfaceType(&surf), -1);  // GetPixelFormat slot unset (orig would crash; guard -> -1)
 
     union Entry { void* v; HRESULT (__stdcall* fn)(void*, void*); } e;
     e.fn = fake_get_pixel_format;
-    vtbl[22] = e.v;
+    vtbl[21] = e.v;
     g_ddHr = 0;
 
     g_ddBits = 16; g_ddR = 0xF800; g_ddG = 0x07E0; g_ddB = 0x001F;
     EXPECT_EQ(BinkDDSurfaceType(&surf), 10);  // RGB565
     g_ddR = 0x7C00; g_ddG = 0x03E0;
-    EXPECT_EQ(BinkDDSurfaceType(&surf), 11);  // RGB555
+    EXPECT_EQ(BinkDDSurfaceType(&surf), 9);   // RGB555 (orig returns 9)
     g_ddBits = 24; g_ddR = 0xFF0000;
-    EXPECT_EQ(BinkDDSurfaceType(&surf), 2);   // X8R8G8B8-ish
+    EXPECT_EQ(BinkDDSurfaceType(&surf), 1);   // 24-bit rmask == 0xFF0000
     g_ddR = 0x0000FF;
-    EXPECT_EQ(BinkDDSurfaceType(&surf), 1);   // 24-bit, other masks
+    EXPECT_EQ(BinkDDSurfaceType(&surf), 2);   // 24-bit, other masks
     g_ddBits = 32; g_ddR = 0xFF0000; g_ddG = 0x00FF00; g_ddB = 0x0000FF;
     EXPECT_EQ(BinkDDSurfaceType(&surf), 3);   // X8R8G8B8
     g_ddR = 0x0000FF; g_ddG = 0x00FF00; g_ddB = 0xFF0000;
@@ -871,7 +878,7 @@ TEST(BinkContainer, DDSurfaceTypeClassifiesPixelFormats) {
     g_ddBits = 8;
     EXPECT_EQ(BinkDDSurfaceType(&surf), 0);   // paletted
     g_ddHr = E_FAIL;
-    EXPECT_EQ(BinkDDSurfaceType(&surf), 10);  // GetPixelFormat failed
+    EXPECT_EQ(BinkDDSurfaceType(&surf), -1);  // GetPixelFormat failed (orig ignores hr -> -1)
     g_ddHr = 0;
 }
 
@@ -883,7 +890,9 @@ TEST(BinkContainer, DDSurfaceTypeClassifiesPixelFormats) {
 TEST(BinkContainer, StubExportsAreCallable) {
     EXPECT_EQ(BinkDX8SurfaceType(NULL), 0);
     EXPECT_EQ(BinkDX9SurfaceType(NULL), 0);
-    EXPECT_EQ(BinkBufferOpen(NULL, 4, 4, 0), 0);
+    s32 openRet = BinkBufferOpen(NULL, 4, 4, 0);
+    ASSERT_NE(openRet, 0);
+    BinkBufferClose((void*)openRet);
     BinkBufferSetHWND(NULL, NULL);
     EXPECT_EQ(BinkBufferClose(NULL), 0);
     BinkBufferLock(NULL);
@@ -893,14 +902,14 @@ TEST(BinkContainer, StubExportsAreCallable) {
     BinkBufferCheckWinPos(NULL, &pt[0], &pt[1]);
     BinkBufferSetOffset(NULL, 0, 0);
     s32 rect[4] = {0, 0, 4, 4};
-    BinkBufferBlit(NULL, NULL, rect);
+    BinkBufferBlit(NULL, NULL, 1);
     BinkBufferSetScale(NULL, 1, 1);
     EXPECT_EQ(BinkBufferGetDescription(NULL), 0);
-    EXPECT_EQ(BinkBufferGetError(), 0);
+    EXPECT_STREQ((char*)BinkBufferGetError(), "");
     BinkBufferClear(NULL, 0);
     EXPECT_EQ(BinkIsSoftwareCursor(NULL, rect), 0);
     BinkCheckCursor(NULL, NULL, NULL, NULL, NULL);
-    EXPECT_EQ(BinkRestoreCursor(NULL), 0);
+    EXPECT_EQ(BinkRestoreCursor(NULL), -1);
     BinkBufferSetDirectDraw(NULL, NULL);
 
     EXPECT_EQ(BinkStartAsyncThread(NULL, 0), 0);
@@ -1261,10 +1270,16 @@ TEST(BinkContainer, AlphaFlagDecodeRunsAlphaPlanePaths) {
 // back for v < 128): Y=0xC0 -> 0x40, chroma1=0x80 -> 0x00,
 // chroma2=0xA0 -> 0x20. 16x16 because FILL writes a full 8x8 block into
 // each chroma plane (8x8 file -> 4x4 chroma plane, overflow).
+//
+// perPixel mode lists every colour (CLR fill bit 0) instead of one colour
+// plus a run, so read_colors takes its per-pixel else-path - the oldColors
+// sign+bias there is bink_video_decoder.c:821-825 (distinct from the
+// fill-run transform at :802-806). Same bit width for t=1 chroma; Y rows
+// grow by 8 bits each and still align to the same 256-bit plane size.
 // ============================================================================
 
 static void CraftOldFormatFillFrame(u8* frame, int len, u8 yColor,
-                                    u8 c1Color, u8 c2Color) {
+                                    u8 c1Color, u8 c2Color, int perPixel = 0) {
     memset(frame, 0, len);
     int pos = 0;
     int row, p, k;
@@ -1283,9 +1298,13 @@ static void CraftOldFormatFillFrame(u8* frame, int len, u8 yColor,
         if (row == 0)
             PutBitsLsb(frame, &pos, 0, 10);   // SBT t = 0 (gates row1)
         PutBitsLsb(frame, &pos, 2, 10);       // CLR t = bw
-        PutBitsLsb(frame, &pos, 1, 1);        //   fill mode
+        PutBitsLsb(frame, &pos, perPixel ? 0 : 1, 1);  // fill vs list
         PutBitsLsb(frame, &pos, yColor >> 4, 4);   // colHigh nibble
         PutBitsLsb(frame, &pos, yColor & 15, 4);   // colour nibble
+        if (perPixel) {                       // list both blocks' colours
+            PutBitsLsb(frame, &pos, yColor >> 4, 4);
+            PutBitsLsb(frame, &pos, yColor & 15, 4);
+        }
         if (row == 0) {                       // PAT/X/Y/IDC/IEDC/RUN t=0
             for (k = 0; k < 6; k++)
                 PutBitsLsb(frame, &pos, 0, 10);
@@ -1301,7 +1320,7 @@ static void CraftOldFormatFillFrame(u8* frame, int len, u8 yColor,
         PutBitsLsb(frame, &pos, 6, 4);        //   BINK_FILL
         PutBitsLsb(frame, &pos, 0, 9);        // SBT t = 0 (chroma len 9)
         PutBitsLsb(frame, &pos, 1, 10);       // CLR t = 1
-        PutBitsLsb(frame, &pos, 1, 1);        //   fill mode
+        PutBitsLsb(frame, &pos, perPixel ? 0 : 1, 1);  // fill vs list
         PutBitsLsb(frame, &pos, cRaw[p] >> 4, 4);
         PutBitsLsb(frame, &pos, cRaw[p] & 15, 4);
         for (k = 0; k < 6; k++)               // PAT/X/Y/IDC/IEDC/RUN t=0
@@ -1321,6 +1340,7 @@ TEST(BinkContainer, OldFormatMarkersDecodeFillFrames) {
         { 0x68, 0x8000,  1, 0xA0, 0x80 },   // BIKh: bitstream Y,V,U
     };
 
+    for (int perPixel = 0; perPixel < 2; ++perPixel)
     for (size_t ci = 0; ci < 3; ci++) {
         char path[MAX_PATH];
         GetTempPathA(MAX_PATH, path);
@@ -1329,7 +1349,8 @@ TEST(BinkContainer, OldFormatMarkersDecodeFillFrames) {
                            cases[ci].marker);
 
         u8 frame[128];
-        CraftOldFormatFillFrame(frame, (int)sizeof(frame), 0xC0, 0x80, 0xA0);
+        CraftOldFormatFillFrame(frame, (int)sizeof(frame), 0xC0, 0x80, 0xA0,
+                                perPixel);
         FILE* f = fopen(path, "r+b");
         ASSERT_NE(f, (FILE*)NULL);
         fseek(f, (long)(4 + 40 + 12 + (1 + 1) * 4), SEEK_SET);   // dataStart
@@ -1552,6 +1573,58 @@ TEST(BinkContainer, PreloadWithoutSoundSkipsTheSpawn) {
     EXPECT_NE(u[66], 0u);   // orig +264 staging buffer held
     EXPECT_EQ(u[64], 0u);   // no bg thread
     EXPECT_EQ(u[149], 0u);
+    BinkClose(b);
+
+    DeleteFileA(path);
+}
+
+// ============================================================================
+// One-shot IO overrides (orig :14514-14532): BinkSetIOSize/BinkSetSimulate
+// park their value in a global; BinkOpen consumes it exactly once when the
+// matching flag bit is set (0x1000000 / 0x400000) and resets it to -1.
+// ============================================================================
+
+TEST(BinkContainer, SetIOSizeOneShotOverrideAppliesWhenFlagSet) {
+    BinkSetSoundSystem((void*)dummy_sound_system, 0);
+
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_iosize.bik");
+    CreateMinimalBik(path, 8, 8, 2);
+
+    BinkSetIOSize(0x1234);
+    HBINK b = BinkOpen(path, 0x1000000u);
+    ASSERT_NE(b, (HBINK)NULL);
+    u32* u = (u32*)b;
+    EXPECT_EQ(u[120], 8192u);   // +1E0: override through io.align (round 4k)
+    EXPECT_NE(u[66], 0u);       // 8192 >= 90% of the 60-byte stub → preload
+    BinkClose(b);
+
+    b = BinkOpen(path, 0x1000000u);   // one-shot already drained
+    ASSERT_NE(b, (HBINK)NULL);
+    EXPECT_EQ(((u32*)b)[120], 0u);    // seed wins again (0 for this stub)
+    BinkClose(b);
+
+    DeleteFileA(path);
+}
+
+TEST(BinkContainer, SetSimulateOneShotOverrideFeedsIoSetupOnce) {
+    BinkSetSoundSystem((void*)dummy_sound_system, 0);
+
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_setsim.bik");
+    CreateMinimalBik(path, 8, 8, 2);
+
+    BinkSetSimulate(1234);
+    HBINK b = BinkOpen(path, 0x400000u);   // orig :14523 consume gate
+    ASSERT_NE(b, (HBINK)NULL);
+    EXPECT_EQ(b->io.speed, 1234u);         // io.setup received the speed
+    BinkClose(b);
+
+    b = BinkOpen(path, 0x400000u);         // one-shot already drained
+    ASSERT_NE(b, (HBINK)NULL);
+    EXPECT_EQ(b->io.speed, 0u);            // gate skipped (global == -1)
     BinkClose(b);
 
     DeleteFileA(path);
@@ -1856,4 +1929,79 @@ TEST(BinkContainer, ServiceArgSetToBinkForIoWaitServicing) {
     EXPECT_EQ(bink->io.serviceArg, (DWORD)(uintptr_t)bink);
     BinkClose(bink);
     DeleteFileA(path);
+}
+
+// ============================================================================
+// DirectSound driver (orig 1002A940 factory / 1002AB00 DEVOPEN)
+//
+// binkw32.c's DirectSound factory and its g_ds* globals are file-scope
+// static, so they are not linkable from here. These tests therefore drive the
+// driver only through the exported entry points the game itself uses:
+// BinkOpenDirectSound (the factory) and BinkSetSoundSystem (which stores the
+// DEVOPEN it hands back). On a headless box DirectSoundCreate fails and the
+// factory returns NULL, so those tests skip rather than fail.
+// ============================================================================
+
+// orig 1002A940 auto mode: the factory is handed a NULL IDirectSound*, so it
+// loads DSOUND.DLL and creates the device itself. A NULL return means no usable
+// sound device — the caller (and RA2) is expected to fall back to waveOut.
+TEST(BinkDirectSound, DirectSoundFactoryReturnsDevopen) {
+    void* devopen = BinkOpenDirectSound(NULL);
+    if (!devopen) {
+        GTEST_SKIP() << "DirectSound unavailable (headless / no DSOUND.DLL)";
+    }
+    EXPECT_NE(devopen, (void*)NULL);
+    // No state reset needed: the factory runs one AA10/AAD0 probe pair and
+    // AAD0 releases the auto-created device again (refcount back to 0, g_ds
+    // back to -1), so the next caller sees exactly the fresh-load state.
+}
+
+// orig 10007E50 stores whatever DEVOPEN the passed func returns. Passing the
+// factory (BinkOpenDirectSound) as `func` mirrors how RA2 hands it to
+// BinkSetSoundSystem: SetSoundSystem calls func(param), but orig 10007E6A
+// refuses a DIFFERENT func once [10041B90] is latched - and that counter is
+// inc-only (its single write is 10008930), so any earlier successful BinkOpen
+// in the same process latches it for good. Both branches below are the orig
+// contract: clean latch -> register, latched -> refuse before calling func.
+TEST(BinkDirectSound, DirectSoundSetSoundSystemRegistersDriver) {
+    void* devopen = BinkOpenDirectSound(NULL);
+    if (!devopen) {
+        GTEST_SKIP() << "DirectSound unavailable (headless / no DSOUND.DLL)";
+    }
+    // func=the factory, param=0 (auto mode) - the exact RA2 call shape.
+    s32 r = BinkSetSoundSystem((void*)BinkOpenDirectSound, 0);
+    if (r == 1) {
+        // Clean process: the factory ran and stored its DEVOPEN; a repeat
+        // same-func call (orig 10007E66 je 7E7A) stays registered.
+        EXPECT_EQ(BinkSetSoundSystem((void*)BinkOpenDirectSound, 0), 1);
+    } else {
+        // Latched: orig 10007E6A..7E71 returns 0 without ever calling func.
+        EXPECT_EQ(r, 0);
+        // The same-func bypass still re-registers: the earlier suites left
+        // dummy_sound_system stored (they are the only other func used here).
+        EXPECT_EQ(BinkSetSoundSystem((void*)dummy_sound_system, 0), 1);
+    }
+}
+
+// A different DEVOPEN may only be installed while no handle has opened a
+// device (orig [10041B90], inc-only), so this swap branch depends on the same
+// latch as the test above. Both branches end with the dummy stand-in
+// (dummy_sound_system, defined near the top of this file) re-registered so
+// later suites keep their waveOut/dummy behaviour.
+TEST(BinkDirectSound, WaveOutAfterDirectSoundSwapsDevopen) {
+    if (!BinkOpenDirectSound(NULL)) {
+        GTEST_SKIP() << "DirectSound unavailable (headless / no DSOUND.DLL)";
+    }
+    // Install the DirectSound driver first so the swap below is a real
+    // 10007E85 replacement (func differs from the dummy one).
+    s32 r = BinkSetSoundSystem((void*)BinkOpenDirectSound, 0);
+    if (r == 1) {
+        // Clean latch: the different-func swap is permitted (count == 0).
+        EXPECT_EQ(BinkSetSoundSystem((void*)dummy_sound_system, 0), 1);
+    } else {
+        // Latched: the DS swap was refused; re-registering the stored dummy
+        // (same-func bypass, orig 10007E66) restores the stand-in.
+        EXPECT_EQ(r, 0);
+        EXPECT_EQ(BinkSetSoundSystem((void*)dummy_sound_system, 0), 1);
+    }
 }

@@ -34,9 +34,6 @@
     <ClCompile Include="E:\Git\openbinkw32\src\bink_config.c">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="E:\Git\openbinkw32\src\bink_ffmpeg.c">
-      <Filter>Source Files</Filter>
-    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <CustomBuild Include="E:\Git\openbinkw32\CMakeLists.txt" />

@@ -23,6 +23,7 @@
 #include <string.h>
 #include <vector>
 #include "../include/binkw32.h"
+#include "fake_mss32.h"
 
 namespace {
 
@@ -198,8 +199,9 @@ void CloseAndDelete(HBINK b, const char* path) {
 
 // BinkOpenWaveOut / BinkOpenDirectSound / BinkOpenMiles are plain funcs that
 // hand back the DEVOPEN (orig 1002A940 / 1002B3F0 / 10029200 — DirectSound
-// and Miles currently return the waveOut driver). BinkSetSoundSystem rejects
-// a NULL func outright.
+// probes DSOUND.DLL, Miles runs the orig 10028F90 loader over MSS32.DLL).
+// Miles with a NULL param has no HDIGDRIVER, so it returns NULL like orig
+// (10028F9B ret 4 with eax = 0). BinkSetSoundSystem rejects a NULL func.
 TEST(AudioOutput, SoundSystemExportsHandBackDevopen) {
     pfn_devopen waveOut = Resolve<pfn_devopen>("_BinkOpenWaveOut@4");
     pfn_devopen direct = Resolve<pfn_devopen>("_BinkOpenDirectSound@4");
@@ -210,7 +212,7 @@ TEST(AudioOutput, SoundSystemExportsHandBackDevopen) {
 
     EXPECT_NE(waveOut(NULL), (void*)NULL);
     EXPECT_NE(direct(NULL), (void*)NULL);
-    EXPECT_NE(miles(NULL), (void*)NULL);
+    EXPECT_EQ(miles(NULL), (void*)NULL) << "orig 10028F9B: no HDIGDRIVER, no driver";
 
     pfn_setsoundsystem set = Resolve<pfn_setsoundsystem>("_BinkSetSoundSystem@8");
     ASSERT_NE(set, (pfn_setsoundsystem)NULL);
@@ -259,6 +261,151 @@ TEST(AudioOutput, DifferentSoundSystemRejectedAfterDeviceOpened) {
     EXPECT_EQ(set((void*)waveOut, 0), 1) << "the installed one stays installable";
 
     CloseAndDelete(b, path);
+}
+
+// ============================================================================
+// Miles driver over the fake MSS32.DLL fixture (tests/fake_mss32.c)
+//
+// Drives the ported orig 10028F90 loader end to end: the SetErrorMode +
+// LoadLibraryA("MSS32.DLL") + 25 decorated GetProcAddress passes, then the
+// DEVOPEN (orig 10029200) and every vtable slot (orig 10029340..10029610),
+// including the EOB callback (orig 10029550) round-tripping into BinkService.
+// The fixture lands next to this exe, which LoadLibrary's
+// application-directory-first search picks up ahead of any system Miles.
+// ============================================================================
+TEST(AudioOutput, MilesDriverRunsTheWholeVtableOverTheMssFixture) {
+    // Load the fixture the same way the loader will, so a missing DLL skips
+    // the test while a BROKEN loader still fails the assert below.
+    HMODULE mss = LoadLibraryA("MSS32.DLL");
+    ASSERT_NE(mss, (HMODULE)NULL) << "fake MSS32.DLL fixture not built";
+    typedef FakeMss* (__stdcall* pfn_fakeState)(void);
+    pfn_fakeState getState = (pfn_fakeState)GetProcAddress(mss, "_fake_mss_getState@0");
+    ASSERT_NE(getState, (pfn_fakeState)NULL) << "not the fake MSS32.DLL fixture";
+    FakeMss* st = getState();
+    ASSERT_NE(st, (FakeMss*)NULL);
+
+    pfn_devopen miles = Resolve<pfn_devopen>("_BinkOpenMiles@4");
+    ASSERT_NE(miles, (pfn_devopen)NULL);
+
+    // Minimal HBINK for the EOB -> BinkService round-trip: playingtrack = -1
+    // short-circuits BinkService before it touches the embedded DEV block.
+    u8 fakeBink[0x800];
+    memset(fakeBink, 0, sizeof(fakeBink));
+    ((s32*)fakeBink)[492 / 4] = -1;
+
+    memset(st, 0, sizeof(*st));
+    st->minBufRet = 1024;
+    st->latencyRet = 37;
+    st->bufInfoRet = 1;              // "buffers moving" once probed
+    st->bufReadyRet = 0;             // buffer 0 free immediately
+
+    void* devopen = miles((void*)0x2BAD);     // orig 10028F90 over MSS32.DLL
+    ASSERT_NE(devopen, (void*)NULL) << "loader must hand back orig 10029200";
+    pfn_devopen6 dev = (pfn_devopen6)devopen;
+
+    BINKDEV d;
+    memset(&d, 0, sizeof(d));
+    EXPECT_EQ(dev(&d, 44100, 16, 2, 0, fakeBink), 1);
+
+    // devopen geometry (orig 10029200): chunk = ALIGN16(minBuf), 16-bit keeps
+    // blockBytes == chunk, latency comes from _AIL_digital_latency.
+    EXPECT_EQ(st->allocDriver, (void*)0x2BAD);
+    EXPECT_EQ(st->minBufCalls, 1);
+    EXPECT_EQ(st->minBufRate, 44100u);
+    EXPECT_EQ(st->minBufFmt, 3) << "DIG_STEREO_16";
+    EXPECT_EQ(st->memAllocBytes, 2048u) << "2 * ALIGN16(1024)";
+    EXPECT_EQ(d.blockBytes, 1024u);
+    EXPECT_EQ(d.freq, 44100u);
+    EXPECT_EQ(d.bits, 16u);
+    EXPECT_EQ(d.channels, 2u);
+    EXPECT_EQ(d.rsvd02C, 37u) << "latencyMs at +0x2C";
+    EXPECT_EQ(d.paused, 0xFFFFFFFFu) << "readyIdx = -1 at +0x48";
+    EXPECT_EQ(d.curBlock, 1024u) << "chunk at +0x4C";
+    EXPECT_EQ(d.blockBytesDone, 1u) << "eofFlag starts 1 at +0x54";
+    EXPECT_EQ(d.threshold, 127u) << "volMss at +0x58";
+    EXPECT_EQ(d.blockSize, 64u) << "panMss at +0x5C";
+    EXPECT_EQ(d.open, 0u) << "setOnOff arms it at +0x28";
+    // devopen runs the apply helper (orig 100292E2 -> 100294B0)
+    EXPECT_EQ(st->initCalls, 1);
+    EXPECT_EQ(st->setTypeFmt, 3);
+    EXPECT_EQ(st->setType16, 1);
+    EXPECT_EQ(st->setRateHz, 44100u);
+    EXPECT_EQ(st->volArg, 127);
+    EXPECT_EQ(st->panArg, 64);
+    EXPECT_EQ(st->udIndex, 0);
+    EXPECT_EQ(st->udValue, (void*)fakeBink) << "arg6 stashed as EOB userdata";
+    EXPECT_NE(st->eobCb, (void (__stdcall*)(void*))NULL);
+
+    // service (orig 10029340): grabs a free half; eofFlag still 1 means the
+    // start latch must NOT probe bufInfo yet.
+    EXPECT_EQ(d.service(&d), 1);
+    EXPECT_EQ(st->bufInfoCalls, 0);
+
+    void* pos = NULL;
+    s32 sz = 0;
+    EXPECT_EQ(d.getPos(&d, &pos, &sz), 1);    // orig 100293A0
+    EXPECT_EQ(pos, (void*)(uintptr_t)d.volume) << "half 0 = lockPtr at +0x3C";
+    EXPECT_EQ(sz, 1024);
+
+    EXPECT_EQ(d.commit(&d, 512), 1);          // orig 100293D0
+    EXPECT_EQ(st->loadCalls, 1);
+    EXPECT_EQ(st->loadIdx, 0);
+    EXPECT_EQ(st->loadPtr, pos);
+    EXPECT_EQ(st->loadBytes, 512u);
+    EXPECT_EQ(d.blockBytesDone, 0u) << "commit clears eofFlag";
+
+    // second service: eofFlag is 0 now -> latch probe runs once and sticks
+    EXPECT_EQ(d.service(&d), 1);
+    EXPECT_EQ(st->bufInfoCalls, 1);
+    EXPECT_EQ(d.service(&d), 1);
+    EXPECT_EQ(st->bufInfoCalls, 1) << "started latches forever";
+
+    // setVolume / setPan scale into MSS's 0..127 (orig 10029410 / 10029460)
+    EXPECT_EQ(d.setVolume(&d, 0x7FFF), 127);
+    EXPECT_EQ(st->volArg, 127);
+    EXPECT_EQ(d.setVolume(&d, 0x4000), 63) << "127*16384/32767 = 63";
+    EXPECT_EQ(st->volArg, 63);
+    EXPECT_EQ(d.setPan(&d, 0x10000), 127) << "clamped at +0x7F";
+    EXPECT_EQ(st->panArg, 127);
+    EXPECT_EQ(d.setPan(&d, 0x8000), 63) << "127*32768/65536 = 63";
+    EXPECT_EQ(st->panArg, 63);
+
+    // setOnOff (orig 10029570): on applies once, off stops only when running
+    EXPECT_EQ(d.setOnOff(&d, 1), 1);
+    EXPECT_EQ(st->initCalls, 2);
+    EXPECT_EQ(d.setOnOff(&d, 1), 1);
+    EXPECT_EQ(st->initCalls, 2) << "already open: no second apply";
+    EXPECT_EQ(d.setOnOff(&d, 0), 0);
+    EXPECT_EQ(st->stopCalls, 1);
+
+    // setPause (orig 100295D0): 1 stops, anything else resumes + re-arms
+    EXPECT_EQ(d.setPause(&d, 1), 1);
+    EXPECT_EQ(st->stopCalls, 2);
+    EXPECT_EQ(d.setPause(&d, 0), 0);
+    EXPECT_EQ(st->resumeCalls, 1);
+    EXPECT_EQ(d.blockBytesDone, 1u) << "resume re-arms eofFlag";
+
+    // EOB (orig 10029550): userdata round-trip into BinkService; the -1
+    // playingtrack above keeps it away from the absent embedded DEV block.
+    EXPECT_EQ(st->eobSample, st->udSample);
+    st->eobCb(st->eobSample);
+
+    EXPECT_EQ(d.close(&d), 0);                // orig 10029610
+    EXPECT_EQ(st->freeCalls, 1);
+    EXPECT_EQ(st->releaseCalls, 1);
+
+    // 8-bit mono devopen: fmt = DIG_MONO_8, blockBytes doubles (orig 1002928E)
+    BINKDEV d8;
+    memset(&d8, 0, sizeof(d8));
+    st->minBufRet = 999;                      // ALIGN16 -> 1008
+    EXPECT_EQ(dev(&d8, 22050, 8, 1, 0, NULL), 1);
+    EXPECT_EQ(st->minBufFmt, 0) << "DIG_MONO_8";
+    EXPECT_EQ(st->memAllocBytes, 2016u) << "2 * ALIGN16(999)";
+    EXPECT_EQ(d8.blockBytes, 2016u) << "2 * 1008";
+    EXPECT_EQ(d8.bits, 8u);
+    EXPECT_EQ(d8.close(&d8), 0);
+    EXPECT_EQ(st->freeCalls, 2);
+    EXPECT_EQ(st->releaseCalls, 2);
 }
 
 // DEVOPEN (orig 1002B3F0): fills the vtable + config, then opens the device.

@@ -435,6 +435,10 @@ if %errorlevel% neq 0 goto :VCEnd</Command>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
       <CopyToOutputDirectory>Never</CopyToOutputDirectory>
     </ProjectReference>
+    <ProjectReference Include="E:\Git\openbinkw32\build\tests\fake_mss32.vcxproj">
+      <Project>{A90A88D6-6967-3CAB-9B37-872D56B837B9}</Project>
+      <Name>fake_mss32</Name>
+    </ProjectReference>
     <ProjectReference Include="D:\Git\openbinkw32\build\_deps\googletest-build\googletest\gtest.vcxproj">
       <Project>{7D67AB2E-D630-363E-8A99-037FDF9A670B}</Project>
       <Name>gtest</Name>

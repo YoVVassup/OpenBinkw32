@@ -295,7 +295,7 @@ GTEST_HAS_ABSL:BOOL=OFF
 INSTALL_GTEST:BOOL=ON
 
 //Enable FFmpeg decoder for non-Bink formats
-USE_FFMPEG:BOOL=ON
+USE_FFMPEG:BOOL=OFF
 
 //Value Computed by CMake
 gmock_BINARY_DIR:STATIC=D:/Git/openbinkw32/build/_deps/googletest-build/googlemock

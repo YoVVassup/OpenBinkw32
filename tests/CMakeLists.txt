@@ -129,3 +129,19 @@ add_custom_command(TARGET openbinkw32_apitests POST_BUILD
         $<TARGET_FILE_DIR:openbinkw32_apitests>/binkw32.pdb
     COMMENT "Copying binkw32.dll (+pdb) to API test directory"
 )
+
+# =============================================================================
+# Target 3: fake MSS32.DLL — Miles loader fixture for the API tests
+#
+# BinkOpenMiles (orig 10028F90) resolves 23 stdcall _AIL_* entry points out
+# of MSS32.DLL by decorated name; tests/fake_mss32.c implements the whole set
+# over a queryable state block so test_audio_output.cpp can drive the loader,
+# the Miles DEVOPEN and every vtable slot without a real Miles install. The
+# output name MSS32 + the default ${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>
+# location put it next to the API test exe, where LoadLibraryA's
+# application-directory-first search picks it up ahead of any system Miles.
+# =============================================================================
+add_library(fake_mss32 SHARED fake_mss32.c)
+set_target_properties(fake_mss32 PROPERTIES OUTPUT_NAME MSS32)
+target_compile_options(fake_mss32 PRIVATE /W3 /WX-)
+add_dependencies(openbinkw32_apitests fake_mss32)

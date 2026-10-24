@@ -140,6 +140,43 @@ TEST_F(StubsGlobalTest, BinkLogoAddress_Consistent) {
     EXPECT_EQ(fn(), fn());
 }
 
+// The returned block is the embedded BIKi logo image, copied verbatim from
+// the original 1.0q DLL (.data RVA 0x3A080, 0x3A00 bytes). The size rule
+// dword[4] + 8 == total length was confirmed against two real .bik headers
+// (ra2mdre00.bik 800x600@15fps and fixtures/bik_gray_flag.bik).
+TEST_F(StubsGlobalTest, BinkLogoAddress_ReturnsTheEmbeddedBikLogoImage) {
+    typedef s32 (__stdcall *fn_t)(void);
+    fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkLogoAddress@0");
+    ASSERT_NE(fn, (fn_t)NULL);
+    s32 addr = fn();
+    ASSERT_NE(addr, 0);
+    const uint8_t* p = (const uint8_t*)(uintptr_t)addr;
+
+    uint32_t d;
+    memcpy(&d, p + 0, 4);
+    EXPECT_EQ(d, 0x694B4942u) << "'BIKi' magic";
+    memcpy(&d, p + 4, 4);
+    EXPECT_EQ(d, 0x39F8u) << "total size (0x3A00) - 8";
+    memcpy(&d, p + 8, 4);
+    EXPECT_EQ(d, 1u) << "one frame";
+    memcpy(&d, p + 16, 4);
+    EXPECT_EQ(d, 1u) << "mirrors [8], as real .bik headers do";
+    memcpy(&d, p + 20, 4);
+    EXPECT_EQ(d, 224u) << "width";
+    memcpy(&d, p + 24, 4);
+    EXPECT_EQ(d, 252u) << "height";
+    memcpy(&d, p + 32, 4);
+    EXPECT_EQ(d, 1u);
+    memcpy(&d, p + 40, 4);
+    EXPECT_EQ(d, 0u) << "no audio track";
+    memcpy(&d, p + 48, 4);
+    EXPECT_EQ(d, 0x3A00u) << "total blob size";
+    memcpy(&d, p + 56, 4);
+    EXPECT_EQ(d, 0xEC1563BEu) << "payload golden dword";
+    memcpy(&d, p + 60, 4);
+    EXPECT_EQ(d, 0xCEB0C638u) << "payload golden dword";
+}
+
 TEST_F(StubsGlobalTest, RADTimerRead_ReturnsTickCount) {
     typedef s32 (__stdcall *fn_t)(void);
     fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_RADTimerRead@0");
