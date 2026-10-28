@@ -177,7 +177,7 @@ static void CreateBikWithTrack(const char* path, u32 width, u32 height,
     u8 marker[4] = {0x42, 0x49, 0x4B, markerVer};
     fwrite(marker, 1, 4, f);
 
-    u32 fileSize = 48 + (numFrames + 1) * 4 + frameDataBytes;  // Size = len - 8
+    u32 fileSize = 48 + (numFrames + 1) * 4 + numFrames * frameDataBytes;  // Size = len - 8
     u32 largestFrame = 1024;
     u32 frameRate = fpsNum, frameRateDiv = fpsDen, flags = headerFlags,
         numTracks = 1;
@@ -223,7 +223,7 @@ static void CreateBikWithTrack(const char* path, u32 width, u32 height,
     }
     if (frameDataBytes > 0) {
         u8 zeros[64] = {0};
-        for (u32 left = frameDataBytes; left > 0;) {
+        for (u32 left = numFrames * frameDataBytes; left > 0;) {
             u32 n = left > sizeof(zeros) ? (u32)sizeof(zeros) : left;
             fwrite(zeros, 1, n, f);
             left -= n;
