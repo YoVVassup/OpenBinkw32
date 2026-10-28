@@ -765,23 +765,25 @@ TEST(BinkContainer, ShouldSkipRunsTheFullTimingCheckOnAGatedTrack) {
 
     // Force a late evaluation. RADTimerRead counts ms from the process
     // epoch, so a NEGATIVE anchor (as s32) makes curtime >= 1000ms ->
-    // past playTwoFramesTime and past the 725ms very-delayed rule.
+    // past playTwoFramesTime.  1.0q has no very-delayed rule here: +908 is
+    // never written by orig (the spy reads uninitialized garbage there).
     b->playSkipStatus = 0;
     b->playSyncTime = (u32)-1000;
     EXPECT_EQ(BinkShouldSkip(b), 1);
     EXPECT_EQ(((u32*)b)[872 / 4], 1u) << "skippedblits must advance";
-    EXPECT_EQ(b->playVeryDelayed, 1u);
+    EXPECT_EQ(b->playVeryDelayed, 0u);
 
     // Next call echoes the decision without re-running the timing check.
     EXPECT_EQ(BinkShouldSkip(b), 1);
 
-    // BinkNextFrame consumes the very-delayed flag exactly like orig does:
-    // counts a sound skip, tears the sound off/on around a timer reset and
-    // advances the frame counter (wrap at NumFrames).
+    // BinkNextFrame only advances the frame counter.  The sound-skip counter
+    // and the sync-anchor reset live in the rsvd024 recovery gate
+    // (bink_audio_service / orig 10008C4E+10008C6A), not here.
+    u32 syncBefore = b->playSyncTime;
     BinkNextFrame(b);
     EXPECT_EQ(b->playVeryDelayed, 0u);
-    EXPECT_EQ(((u32*)b)[876 / 4], 1u) << "soundskips must advance";
-    EXPECT_EQ(b->playSyncTime, 0u) << "recovery resets the sync anchor";
+    EXPECT_EQ(((u32*)b)[876 / 4], 0u) << "no sound skip comes from advancing";
+    EXPECT_EQ(b->playSyncTime, syncBefore) << "sync anchor untouched here";
     EXPECT_EQ(b->FrameNum, 1u);
     b->FrameNum = b->NumFrames - 1;
     BinkNextFrame(b);

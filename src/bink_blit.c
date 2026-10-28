@@ -3,6 +3,7 @@
 // ============================================================================
 
 #include "binkw32.h"
+#include "bink_config.h"
 #include <string.h>
 
 static BINK_NOINLINE int clamp(int v) {
@@ -21,6 +22,8 @@ static BINK_NOINLINE int clamp(int v) {
    oldfmt_h.bik (no flag) needs the standard order. Updated per blit call like
    orig's per-call table swap (orig state guard dword_1004F13C). */
 static int g_blit_rbinvert = 0;
+
+static const int g_dither2[2][2] = { {0, 2}, {3, 1} };
 
 static BINK_NOINLINE void yuv_to_rgb(int y, int u, int v, int* r, int* g, int* b) {
     /* BT.601 studio-range; verified byte-exact against the original DLL.
@@ -58,6 +61,12 @@ static int g_blit_yr_gray[256];   /* grayscale blit yr; the Y=229 entry is 247, 
 static int g_blit_trv[256], g_blit_tgv[256], g_blit_tgu[256], g_blit_tbu[256];
 static int g_blit_ready = 0;
 
+static int g_27g_yr[256], g_27g_vr[256], g_27g_vg[256], g_27g_ug[256], g_27g_ub[256];
+static const int g_27g_br = -1790;
+static const int g_27g_bg = 1090;
+static const int g_27g_bb = -2224;
+static int g_blit27g = 0;
+
 void blit_init_tables(void) {
     int i;
     if (g_blit_ready) return;
@@ -81,18 +90,76 @@ void blit_init_tables(void) {
        (grayscale, 34 px at Y=229, neutral chroma) matches only with 247; every
        other luma level agrees on both paths, so this is a single-entry delta. */
     g_blit_yr_gray[229] = 247;
+    for (i = 0; i < 256; ++i) {
+        g_27g_yr[i] = (i * 4768) >> 9;
+        g_27g_vr[i] = (i * 6536) >> 9;
+        g_27g_vg[i] = (i * -3332) >> 9;
+        g_27g_ug[i] = (i * -1604) >> 9;
+        g_27g_ub[i] = (i * 8265) >> 9;
+    }
     g_blit_ready = 1;
 }
 
-typedef void (*blit565_row_fn)(const u8*, const u8*, const u8*, u16*, int, int, int);
+/* binkw32 2.7g conversion: raw Y/U/V + fixed-point coeffs (round(float*4096)),
+   per-term floor(x*c/512), per-field int biases that bake the -16/-128 offsets;
+   dither = the shared g_dither2 pattern added in the PACK domain (fit against
+   12 uniform fills: 32bpp (S+2p)>>3, 565 R5/B5 (S+16p)>>6, G6 (S+8p)>>5,
+   all field-clamped). rbinvert swaps the chroma terms like the 1.0q path. */
+static BINK_NOINLINE void yuv_to_rgb_27g_s(int y, int u, int v, int* sr, int* sg, int* sb) {
+    if (g_blit_rbinvert) {
+        *sr = g_27g_yr[y] + g_27g_ub[v] + g_27g_br;
+        *sg = g_27g_yr[y] + g_27g_ug[v] + g_27g_vg[u] + g_27g_bg;
+        *sb = g_27g_yr[y] + g_27g_vr[u] + g_27g_bb;
+    } else {
+        *sr = g_27g_yr[y] + g_27g_vr[v] + g_27g_br;
+        *sg = g_27g_yr[y] + g_27g_vg[v] + g_27g_ug[u] + g_27g_bg;
+        *sb = g_27g_yr[y] + g_27g_ub[u] + g_27g_bb;
+    }
+}
+
+static BINK_NOINLINE int s27_out8(int s, int p) {
+    return clamp((s + 2 * p) >> 3);
+}
+
+static BINK_NOINLINE int s27_field(int s, int p, int bits) {
+    int v = (s + ((16 * p) >> (8 - bits))) >> (11 - bits);
+    int mx = (1 << bits) - 1;
+    if (v < 0) return 0;
+    if (v > mx) return mx;
+    return v;
+}
+
+typedef void (*blit565_row_fn)(const u8*, const u8*, const u8*, u16*, int, int, int, int);
 void blit_row_565_tbl(const u8* yLine, const u8* u0, const u8* v0,
-    u16* dstLine, int x0, int outW, int gray);
+    u16* dstLine, int x0, int outW, int gray, int y0);
 
 /* Exact table-driven RGB565 row; no per-pixel div/mul. */
 static BINK_NOINLINE blit565_row_fn blit_get_565_row(void);
 
+static BINK_NOINLINE void blit_row_565_27g(const u8* yLine, const u8* u0, const u8* v0,
+    u16* dstLine, int x0, int outW, int gray, int y0) {
+    int col;
+    int ypar = y0 & 1;
+    (void)gray;
+    for (col = 0; col < outW; ++col) {
+        int dc = x0 + col;
+        int ci = col >> 1;
+        int p, sr, sg, sb, r5, g6, b5;
+        if (dc < 0) continue;
+        yuv_to_rgb_27g_s(yLine[col], u0[ci], v0[ci], &sr, &sg, &sb);
+        p = g_dither2[ypar][col & 1];
+        r5 = (sr + 16 * p) >> 6;
+        g6 = (sg + 8 * p) >> 5;
+        b5 = (sb + 16 * p) >> 6;
+        if (r5 < 0) r5 = 0; else if (r5 > 31) r5 = 31;
+        if (g6 < 0) g6 = 0; else if (g6 > 63) g6 = 63;
+        if (b5 < 0) b5 = 0; else if (b5 > 31) b5 = 31;
+        dstLine[dc] = (u16)((r5 << 11) | (g6 << 5) | b5);
+    }
+}
+
 void blit_row_565_tbl(const u8* yLine, const u8* u0, const u8* v0,
-    u16* dstLine, int x0, int outW, int gray) {
+    u16* dstLine, int x0, int outW, int gray, int y0) {
     /* Grayscale (BINKGRAYSCALE) 565 green: the low bit is dropped AFTER the
        >>2, so the 6-bit green is always EVEN and saturates at 62, never 63.
        Verified on all 2304000 px of the grayscale corpus: orig G6 == (our
@@ -104,6 +171,7 @@ void blit_row_565_tbl(const u8* yLine, const u8* u0, const u8* v0,
     int gshift = 2;
     int col;
     int ri = g_blit_rbinvert;
+    (void)y0;
     for (col = 0; col < outW; ++col) {
         int dc = x0 + col;
         if (dc < 0) continue;
@@ -159,7 +227,7 @@ static BINK_NOINLINE int blit_detect_sse2(void) {
 }
 
 void blit_row_565_sse2(const u8* yLine, const u8* u0, const u8* v0,
-    u16* dstLine, int x0, int outW, int gray) {
+    u16* dstLine, int x0, int outW, int gray, int y0) {
     const __m128i zero = _mm_setzero_si128();
     const __m128i c16w = _mm_set1_epi16(16);
     const __m128i c229w = _mm_set1_epi16(229);
@@ -193,7 +261,7 @@ void blit_row_565_sse2(const u8* yLine, const u8* u0, const u8* v0,
 
     /* Clipped/offset rows keep the exact scalar path. */
     if (x0 != 0) {
-        blit_row_565_tbl(yLine, u0, v0, dstLine, x0, outW, gray);
+        blit_row_565_tbl(yLine, u0, v0, dstLine, x0, outW, gray, y0);
         return;
     }
 
@@ -262,8 +330,8 @@ void blit_row_565_sse2(const u8* yLine, const u8* u0, const u8* v0,
         b1 = _mm_add_epi32(yr1, _mm_srai_epi32(_mm_add_epi32(n, bias), 15));
 
         /* clamp 0..255 (dwords), pack to words (safe: values <= 255), then
-           assemble the 565 word with word-domain shifts — packs_epi32 would
-           saturate raw 565 pixels >= 0x8000 to 0x7FFF */
+            assemble the 565 word with word-domain shifts — packs_epi32 would
+            saturate raw 565 pixels >= 0x8000 to 0x7FFF */
         m = _mm_cmpgt_epi32(zero, r0); r0 = _mm_andnot_si128(m, r0);
         m = _mm_cmpgt_epi32(r0, c255); r0 = _mm_or_si128(_mm_andnot_si128(m, r0), _mm_and_si128(m, c255));
         m = _mm_cmpgt_epi32(zero, r1); r1 = _mm_andnot_si128(m, r1);
@@ -294,17 +362,19 @@ void blit_row_565_sse2(const u8* yLine, const u8* u0, const u8* v0,
     }
     if (col < outW)
         blit_row_565_tbl(yLine + col, u0 + (col >> 1), v0 + (col >> 1),
-            dstLine + col, 0, outW - col, gray);
+            dstLine + col, 0, outW - col, gray, y0);
 }
 
 static BINK_NOINLINE blit565_row_fn blit_get_565_row(void) {
     blit_init_tables();
+    if (g_blit27g) return blit_row_565_27g;
     if (g_blit_sse2 < 0) g_blit_sse2 = blit_detect_sse2();
     return g_blit_sse2 ? blit_row_565_sse2 : blit_row_565_tbl;
 }
 #else
 static BINK_NOINLINE blit565_row_fn blit_get_565_row(void) {
     blit_init_tables();
+    if (g_blit27g) return blit_row_565_27g;
     return blit_row_565_tbl;
 }
 #endif
@@ -333,7 +403,7 @@ static void blit_yuv_to_rgb565(BINKSTRUCT* bink, u8* dst, int pitch,
         if (dstRow < 0 || !yLine) continue;
         dstLine = (u16*)(dst + dstRow * pitch);
         rowfn(yLine, bink->UPlane + uvRow * uvS, bink->VPlane + uvRow * uvS,
-            dstLine, x, srcW, gray);
+            dstLine, x, srcW, gray, row);
     }
 }
 
@@ -341,8 +411,13 @@ static void blit_yuv_to_rgb565(BINKSTRUCT* bink, u8* dst, int pitch,
 // RGB888
 // ============================================================================
 
+static int blit_alpha(BINKSTRUCT* bink, int row, int col) {
+    if (!bink->APlane) return 0;
+    return bink->APlane[row * bink->yStride + col];
+}
+
 static BINK_NOINLINE void blit_yuv_to_rgb888(BINKSTRUCT* bink, u8* dst, int pitch,
-    int height, int x, int y) {
+    int height, int x, int y, int reversed) {
     int srcW = bink->Width;
     int srcH = bink->Height;
     int yS = bink->yStride;
@@ -364,9 +439,21 @@ static BINK_NOINLINE void blit_yuv_to_rgb888(BINKSTRUCT* bink, u8* dst, int pitc
             int dstCol = x + col;
             int r, g, b, off;
             if (dstCol < 0) continue;
-            yuv_to_rgb(yLine[col], u0[col / 2], v0[col / 2], &r, &g, &b);
+            if (g_blit27g) {
+                int sr, sg, sb, p = g_dither2[row & 1][col & 1];
+                yuv_to_rgb_27g_s(yLine[col], u0[col / 2], v0[col / 2], &sr, &sg, &sb);
+                r = s27_out8(sr, p);
+                g = s27_out8(sg, p);
+                b = s27_out8(sb, p);
+            } else {
+                yuv_to_rgb(yLine[col], u0[col / 2], v0[col / 2], &r, &g, &b);
+            }
             off = dstCol * 3;
-            dstLine[off] = (u8)b; dstLine[off + 1] = (u8)g; dstLine[off + 2] = (u8)r;
+            if (reversed) {
+                dstLine[off] = (u8)r; dstLine[off + 1] = (u8)g; dstLine[off + 2] = (u8)b;
+            } else {
+                dstLine[off] = (u8)b; dstLine[off + 1] = (u8)g; dstLine[off + 2] = (u8)r;
+            }
         }
     }
 }
@@ -376,7 +463,7 @@ static BINK_NOINLINE void blit_yuv_to_rgb888(BINKSTRUCT* bink, u8* dst, int pitc
 // ============================================================================
 
 static BINK_NOINLINE void blit_yuv_to_rgb8888(BINKSTRUCT* bink, u8* dst, int pitch,
-    int height, int x, int y) {
+    int height, int x, int y, int reversed, int alpha) {
     int srcW = bink->Width;
     int srcH = bink->Height;
     int yS = bink->yStride;
@@ -397,9 +484,22 @@ static BINK_NOINLINE void blit_yuv_to_rgb8888(BINKSTRUCT* bink, u8* dst, int pit
         for (col = 0; col < srcW; col++) {
             int dstCol = x + col;
             int r, g, b;
+            u32 px;
             if (dstCol < 0) continue;
-            yuv_to_rgb(yLine[col], u0[col / 2], v0[col / 2], &r, &g, &b);
-            dstLine[dstCol] = (u32)((r << 16) | (g << 8) | b);
+            if (g_blit27g) {
+                int sr, sg, sb, p = g_dither2[row & 1][col & 1];
+                yuv_to_rgb_27g_s(yLine[col], u0[col / 2], v0[col / 2], &sr, &sg, &sb);
+                r = s27_out8(sr, p);
+                g = s27_out8(sg, p);
+                b = s27_out8(sb, p);
+            } else {
+                yuv_to_rgb(yLine[col], u0[col / 2], v0[col / 2], &r, &g, &b);
+            }
+            if (reversed) px = (u32)((b << 16) | (g << 8) | r);
+            else          px = (u32)((r << 16) | (g << 8) | b);
+            if (alpha) px |= (u32)blit_alpha(bink, row, col) << 24;
+            else if (g_blit27g) px |= 0xFF000000u;
+            dstLine[dstCol] = px;
         }
     }
 }
@@ -430,6 +530,119 @@ static BINK_NOINLINE void blit_yuv_to_yv12(BINKSTRUCT* bink, u8* dst, int pitch,
 }
 
 // ============================================================================
+// Generic 16bpp (555 / 655 / 664 / 5551 / 4444) and packed YUV surfaces
+// ============================================================================
+
+typedef struct {
+    int rShift, rBits;
+    int gShift, gBits;
+    int bShift, bBits;
+    int aShift, aBits;
+} BLIT16FMT;
+
+static const BLIT16FMT g_fmt555  = { 10, 5, 5, 5,  0, 5,  0, 0 };
+static const BLIT16FMT g_fmt655  = { 11, 5, 6, 5,  0, 6,  0, 0 };
+static const BLIT16FMT g_fmt664  = { 12, 4, 6, 6,  0, 6,  0, 0 };
+static const BLIT16FMT g_fmt5551 = { 10, 5, 5, 5,  0, 5, 15, 1 };
+static const BLIT16FMT g_fmt4444 = {  8, 4, 4, 4,  0, 4, 12, 4 };
+
+static BINK_NOINLINE void blit_yuv_to_rgb16(BINKSTRUCT* bink, u8* dst, int pitch,
+    int height, int x, int y, const BLIT16FMT* f) {
+    int srcW = bink->Width;
+    int srcH = bink->Height;
+    int yS = bink->yStride;
+    int uvS = bink->uvStride;
+    int gray = !!(bink->BinkType & BINKGRAYSCALE);
+    const int* yrTab = gray ? g_blit_yr_gray : g_blit_yr;
+    int row, col;
+
+    blit_init_tables();
+    (void)height;  /* 1:1, see blit_yuv_to_rgb565 */
+    for (row = 0; row < srcH; row++) {
+        int dstRow = y + row;
+        int uvRow = row / 2;
+        const u8* yLine = bink->YPlane + row * yS;
+        const u8* u0, *v0;
+        u16* dstLine;
+        int ypar = row & 1;
+        if (dstRow < 0 || !yLine) continue;
+        dstLine = (u16*)((u8*)dst + (size_t)dstRow * (size_t)pitch);
+        u0 = bink->UPlane + uvRow * uvS;
+        v0 = bink->VPlane + uvRow * uvS;
+        for (col = 0; col < srcW; col++) {
+            int dstCol = x + col;
+            int yr, ci, r, g, b, a;
+            if (dstCol < 0) continue;
+            ci = col >> 1;
+            if (g_blit27g) {
+                int sr, sg, sb, p = g_dither2[ypar][col & 1];
+                yuv_to_rgb_27g_s(yLine[col], u0[ci], v0[ci], &sr, &sg, &sb);
+                r = s27_field(sr, p, f->rBits);
+                g = s27_field(sg, p, f->gBits);
+                b = s27_field(sb, p, f->bBits);
+                a = blit_alpha(bink, row, col);
+                dstLine[dstCol] = (u16)((r << f->rShift) | (g << f->gShift) | (b << f->bShift)
+                    | (f->aBits ? ((a >> (8 - f->aBits)) << f->aShift) : 0));
+                continue;
+            }
+            yr = yrTab[yLine[col]];
+            if (g_blit_rbinvert) {
+                r = yr + g_blit_tbu[v0[ci]];
+                g = yr + g_blit_tgu[v0[ci]] + g_blit_tgv[u0[ci]];
+                b = yr + g_blit_trv[u0[ci]];
+            } else {
+                r = yr + g_blit_trv[v0[ci]];
+                g = yr + g_blit_tgv[v0[ci]] + g_blit_tgu[u0[ci]];
+                b = yr + g_blit_tbu[u0[ci]];
+            }
+            a = blit_alpha(bink, row, col);
+            if (r < 0) r = 0; else if (r > 255) r = 255;
+            r = r >> (8 - f->rBits);
+            if (g < 0) g = 0; else if (g > 255) g = 255;
+            g = g >> (8 - f->gBits);
+            if (b < 0) b = 0; else if (b > 255) b = 255;
+            b = b >> (8 - f->bBits);
+            if (gray) g &= ~1;
+            dstLine[dstCol] = (u16)((r << f->rShift) | (g << f->gShift) | (b << f->bShift)
+                | (f->aBits ? ((a >> (8 - f->aBits)) << f->aShift) : 0));
+        }
+    }
+}
+
+static BINK_NOINLINE void blit_yuv_to_packed(BINKSTRUCT* bink, u8* dst, int pitch,
+    int height, int x, int y, int uyvy) {
+    int srcW = bink->Width;
+    int srcH = bink->Height;
+    int yS = bink->yStride;
+    int uvS = bink->uvStride;
+    int row, col;
+
+    (void)height;  /* 1:1, see blit_yuv_to_rgb565 */
+    for (row = 0; row < srcH; row++) {
+        int dstRow = y + row;
+        int uvRow = row / 2;
+        const u8* yLine = bink->YPlane + row * yS;
+        const u8* u0, *v0;
+        u8* dstLine;
+        if (dstRow < 0 || !yLine) continue;
+        dstLine = dst + dstRow * pitch;
+        u0 = bink->UPlane + uvRow * uvS;
+        v0 = bink->VPlane + uvRow * uvS;
+        for (col = 0; col + 1 < srcW; col += 2) {
+            int dstCol = x + col;
+            int ci = col >> 1;
+            int y0 = yLine[col], y1 = yLine[col + 1];
+            u8 cu = u0[ci], cv = v0[ci];
+            u8* o;
+            if (dstCol < 0) continue;
+            o = dstLine + dstCol * 2;
+            if (uyvy) { o[0] = cu; o[1] = (u8)y0; o[2] = cv; o[3] = (u8)y1; }
+            else      { o[0] = (u8)y0; o[1] = cu; o[2] = (u8)y1; o[3] = cv; }
+        }
+    }
+}
+
+// ============================================================================
 // Main dispatch
 // ============================================================================
 
@@ -440,12 +653,26 @@ void bink_blit_to_buffer(BINKSTRUCT* bink, void* buffer, int pitch,
 
     /* Per-call like orig sub_1000D610 (tables swapped per blit invocation). */
     g_blit_rbinvert = !!(bink->BinkType & BINKRBINVERT);
+    g_blit27g = (strcmp(g_binkConfig.blit_mode, "27g") == 0);
+    blit_init_tables();
 
     switch (flags & BINKSURFACEMASK) {
-    case BINKSURFACE565:  blit_yuv_to_rgb565(bink, (u8*)buffer, pitch, height, x, y); break;
-    case BINKSURFACE24:   blit_yuv_to_rgb888(bink, (u8*)buffer, pitch, height, x, y); break;
-    case BINKSURFACE32:   blit_yuv_to_rgb8888(bink, (u8*)buffer, pitch, height, x, y); break;
-    case BINKSURFACEYV12: blit_yuv_to_yv12(bink, (u8*)buffer, pitch, height); break;
-    default:              blit_yuv_to_rgb565(bink, (u8*)buffer, pitch, height, x, y); break;
+    case BINKSURFACEP8:    break;
+    case BINKSURFACE24:    blit_yuv_to_rgb888(bink, (u8*)buffer, pitch, height, x, y, 0); break;
+    case BINKSURFACE24R:   blit_yuv_to_rgb888(bink, (u8*)buffer, pitch, height, x, y, 1); break;
+    case BINKSURFACE32:    blit_yuv_to_rgb8888(bink, (u8*)buffer, pitch, height, x, y, 0, 0); break;
+    case BINKSURFACE32R:   blit_yuv_to_rgb8888(bink, (u8*)buffer, pitch, height, x, y, 1, 0); break;
+    case BINKSURFACE32A:   blit_yuv_to_rgb8888(bink, (u8*)buffer, pitch, height, x, y, 0, 1); break;
+    case BINKSURFACE32RA:  blit_yuv_to_rgb8888(bink, (u8*)buffer, pitch, height, x, y, 1, 1); break;
+    case BINKSURFACE4444:  blit_yuv_to_rgb16(bink, (u8*)buffer, pitch, height, x, y, &g_fmt4444); break;
+    case BINKSURFACE5551:  blit_yuv_to_rgb16(bink, (u8*)buffer, pitch, height, x, y, &g_fmt5551); break;
+    case BINKSURFACE555:   blit_yuv_to_rgb16(bink, (u8*)buffer, pitch, height, x, y, &g_fmt555); break;
+    case BINKSURFACE565:   blit_yuv_to_rgb565(bink, (u8*)buffer, pitch, height, x, y); break;
+    case BINKSURFACE655:   blit_yuv_to_rgb16(bink, (u8*)buffer, pitch, height, x, y, &g_fmt655); break;
+    case BINKSURFACE664:   blit_yuv_to_rgb16(bink, (u8*)buffer, pitch, height, x, y, &g_fmt664); break;
+    case BINKSURFACEYUY2:  blit_yuv_to_packed(bink, (u8*)buffer, pitch, height, x, y, 0); break;
+    case BINKSURFACEUYVY:  blit_yuv_to_packed(bink, (u8*)buffer, pitch, height, x, y, 1); break;
+    case BINKSURFACEYV12:  blit_yuv_to_yv12(bink, (u8*)buffer, pitch, height); break;
+    default:               blit_yuv_to_rgb565(bink, (u8*)buffer, pitch, height, x, y); break;
     }
 }

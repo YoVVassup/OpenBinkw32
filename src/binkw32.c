@@ -42,6 +42,7 @@ static int g_waveSampleRate = 0;
 static int g_waveChannels = 0;
 static s32 g_videoOnOff = 1;
 static s32 g_soundOnOff = 1;
+static BINKDEV* g_woDev = NULL;
 
 // DirectSound branch state — the full driver lives in its own section right
 // after the waveOut one; these forward declarations let the pending-ring
@@ -145,6 +146,11 @@ static int bink_audio_output_write(const s16* samples, int numSamples) {
                chunk * g_waveChannels * sizeof(s16));
         g_waveHdr[g_waveHead].dwBytesRecorded = chunk * g_waveChannels * sizeof(s16);
         waveOutWrite(g_waveOut, &g_waveHdr[g_waveHead], sizeof(WAVEHDR));
+        if (g_woDev) {
+            g_woDev->blockBytesDone += (u32)(chunk * g_waveChannels * (int)sizeof(s16));
+            if (!g_woDev->blockCount && g_woDev->blockBytesDone > g_woDev->threshold)
+                g_woDev->blockCount = 1;
+        }
         if (g_binkLog) { BINK_LOG("  waveOutWrite: %d samples (head=%d off=%d/%d)\n",
             chunk, g_waveHead, off, numSamples); BINK_FFLUSH(); }
         g_waveHead = (g_waveHead + 1) % BINK_AUDIO_BUFFERS;
@@ -246,6 +252,9 @@ static void bink_audio_pending_flush(void) {
     } else {
         avail = g_pendingAudioWrite - g_pendingAudioRead;
         while (avail >= BINK_AUDIO_BUFFER_SAMPLES) {
+            u32 pendb = (u32)avail * (u32)g_waveChannels * (u32)sizeof(s16);
+            if (g_woDev && g_waveOut && pendb <= g_woDev->blockBytes)
+                break;
             // Stop at the first deferred chunk — the rest stays pending and is
             // retried on the next flush instead of blocking here.
             if (!bink_audio_output_write(g_pendingAudio + g_pendingAudioRead * g_waveChannels,
@@ -273,6 +282,105 @@ static BINK_NOINLINE void bink_audio_pending_reset(void) {
     g_pendingAudioWrite = 0;
     g_pendingAudioRead = 0;
     audio_cs_leave();
+}
+
+static BINK_NOINLINE void bink_audio_pending_pad(u32 targetBytes) {
+    u32 availB, need, ch;
+    int avail, needed;
+    if (!g_pendingAudio || g_waveChannels <= 0) return;
+    ch = (u32)g_waveChannels;
+    audio_cs_enter();
+    if (!g_pendingAudio || g_pendingAudioWrite < g_pendingAudioRead) {
+        audio_cs_leave();
+        return;
+    }
+    avail = g_pendingAudioWrite - g_pendingAudioRead;
+    availB = (u32)avail * ch * (u32)sizeof(s16);
+    if (availB >= targetBytes) {
+        audio_cs_leave();
+        return;
+    }
+    need = (targetBytes - availB) / (ch * (u32)sizeof(s16));
+    if (need == 0) {
+        audio_cs_leave();
+        return;
+    }
+    needed = g_pendingAudioWrite + (int)need;
+    if (needed > g_pendingAudioCap) {
+        int newCap = g_pendingAudioCap;
+        s16* nb;
+        while (newCap < needed) newCap *= 2;
+        if (newCap < PENDING_AUDIO_MAX_SAMPLES) newCap = PENDING_AUDIO_MAX_SAMPLES;
+        nb = (s16*)bink_malloc(newCap * g_waveChannels * sizeof(s16));
+        if (!nb) {
+            audio_cs_leave();
+            return;
+        }
+        memcpy(nb, g_pendingAudio, g_pendingAudioWrite * g_waveChannels * sizeof(s16));
+        bink_free(g_pendingAudio);
+        g_pendingAudio = nb;
+        g_pendingAudioCap = newCap;
+    }
+    memmove(g_pendingAudio + (g_pendingAudioRead + (int)need) * g_waveChannels,
+            g_pendingAudio + g_pendingAudioRead * g_waveChannels,
+            avail * g_waveChannels * (int)sizeof(s16));
+    memset(g_pendingAudio + g_pendingAudioRead * g_waveChannels, 0,
+           (int)need * g_waveChannels * (int)sizeof(s16));
+    g_pendingAudioWrite += (int)need;
+    audio_cs_leave();
+}
+
+static volatile LONG g_audioSvcBusy = 0;
+
+static void bink_audio_service_body(HBINK bink) {
+    BINKDEV* dev;
+    u32* u;
+    u32 pending, now;
+    s32 serviced;
+
+    if (!bink) return;
+    u = (u32*)bink;
+    dev = (BINKDEV*)((u8*)bink + BINK_DEV_OFFSET);
+    pending = 0;
+    if (g_pendingAudio && g_waveChannels > 0) {
+        audio_cs_enter();
+        if (g_pendingAudioWrite > g_pendingAudioRead)
+            pending = (u32)((g_pendingAudioWrite - g_pendingAudioRead)
+                            * g_waveChannels * (int)sizeof(s16));
+        audio_cs_leave();
+    }
+    if (((s32*)bink)[492 / 4] == -1) return;
+    if (!dev->service) return;
+    if (g_dsDev) {
+        audio_cs_enter();
+        serviced = dev->service(dev);
+        audio_cs_leave();
+    } else {
+        serviced = dev->service(dev);
+    }
+    if (!serviced) return;
+
+    if (pending <= dev->blockBytes) {
+        if ((u32)bink->FrameNum <= u[220]) return;
+        if (pending == 0) return;
+    }
+    if (!dev->rsvd024) return;
+    dev->rsvd024 = 0;
+    if ((u32)bink->FrameNum <= 1) return;
+    if ((u32)bink->FrameNum > u[220]) return;
+    now = (u32)RADTimerRead();
+    if (now <= u[222]) return;
+    u[219] += 1;
+    bink_audio_pending_pad(u[221]);
+    bink->playSyncTime = 0;
+    u[222] = now + 750;
+}
+
+static void bink_audio_service(HBINK bink) {
+    if (!bink) return;
+    if (InterlockedCompareExchange(&g_audioSvcBusy, 1, 0) != 0) return;
+    bink_audio_service_body(bink);
+    InterlockedExchange(&g_audioSvcBusy, 0);
 }
 
 // ============================================================================
@@ -320,8 +428,10 @@ static void BINKAPI bink_bg_loop(u32 binkU, u32 arg) {
             u32 now = (u32)RADTimerRead();
             if (now > nextAudio) {       // 10ms audio service (orig sub_10008BB0)
                 nextAudio = now + 10;
-                if (((s32*)bink)[492/4] != -1)
+                if (((s32*)bink)[492/4] != -1) {
+                    bink_audio_service((HBINK)bink);
                     bink_audio_pending_flush();
+                }
             }
         }
     } while (u[149] == 1);
@@ -392,21 +502,40 @@ static void wo_apply_volume(BINKDEV* dev) {
     waveOutSetVolume(g_waveOut, (left << 16) | (right & 0xFFFF));
 }
 
-// orig 1002B660 — "is a block free for the mixer to fill?" Same question our
-// WAVEHDR ring answers, so the answer comes from there.
-// orig 1002B660 — the device service. Scans the waveOut block ring for a
-// finished (WHDR_DONE) header and returns 1 when one is available to refill;
-// returns 0 when the device is paused, not open, or every block is still in
-// the queue. Orig's caller (BinkDoFrame / BinkService / BinkPause tail)
-// uses the return to decide whether to hand more PCM to the device.
+// orig 1002B660 — the device service.
+//
+// 1002B664/1002B66B bail when paused or not open.
+// 1002B672..1002B6AC is the rsvd024 latch: it is gated on the whole header
+// array, not on blockCount alone — 1002B685..1002B693 walks hdrs[0..15] and
+// jumps to the round-robin at the first header whose WHDR_DONE bit is clear,
+// so the latch only fires once every header has been played out.  Only then
+// does it set rsvd024, clear blockCount/blockBytesDone and park lastBlock and
+// curBlock at -1.
+// 1002B6AF..1002B6D2 round-robins from lastBlock+1 and answers 0 when that one
+// header is not yet WHDR_DONE, 1 once it is (with curBlock pointing at it).
+// The caller (sub_10008BB0 at 10008BEC) drops out on 0, so a 0 here also skips
+// the recovery gate entirely.  Our eager feed refills outside this slot, so the
+// availability answer is "any header the driver no longer owns", which is the
+// same predicate once a header has been through the queue.
 static s32 __stdcall wo_service(BINKDEV* dev) {
     int i;
     if (!dev || dev->paused || !dev->open || !g_waveOut) return 0;
+    if (dev->blockCount) {
+        for (i = 0; i < BINK_AUDIO_BUFFERS; i++) {
+            if (!(g_waveHdr[i].dwFlags & WHDR_DONE)) goto roundrobin;
+        }
+        dev->rsvd024 = 1;
+        dev->blockCount = 0;
+        dev->blockBytesDone = 0;
+        dev->lastBlock = (u32)-1;
+        dev->curBlock  = (u32)-1;
+    }
+roundrobin:
     for (i = 0; i < BINK_AUDIO_BUFFERS; i++) {
         if (!(g_waveHdr[i].dwFlags & WHDR_INQUEUE))
-            return 1;                              // a block is free
+            return 1;
     }
-    return 0;                                      // all blocks busy
+    return 0;
 }
 
 // orig 1002B6E0 — hand back the block currently being filled. The eager path
@@ -488,6 +617,7 @@ static s32 __stdcall wo_close(BINKDEV* dev) {
     dev->hwave = 0;
     dev->hdrs = 0;
     dev->sampleBuf = 0;
+    g_woDev = NULL;
     return 0;
 }
 
@@ -502,6 +632,7 @@ static s32 __stdcall bink_devopen_waveout(void* devv, u32 freq, u32 bits,
     (void)fileFlags; (void)bink;
     memset(dev, 0, sizeof(BINKDEV));             // orig 1002B3FC rep stos 2Fh
     g_dsDev = NULL;   // switching back to waveOut re-arms the winmm flush path
+    g_woDev = dev;
 
     dev->service   = wo_service;
     dev->getPos    = wo_getPos;
@@ -2306,6 +2437,17 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
                 // orig 10008945..10008953: (orig bit 30 clear) -> 1, set -> 0.
                 ((u32*)bink)[0x2A4/4] = (flags & 0x4000u) ? 0u : 1u;
                 ((s32*)bink)[560/4] = 1;                // orig 10008959
+                {
+                    u32 cap = 0;
+                    u32 v;
+                    if (bink->TrackMaxSizes && (u32)sel < ntracks)
+                        cap = bink->TrackMaxSizes[sel];
+                    cap = (cap + 0xFFu) & ~0xFFu;
+                    v = (u32)(((unsigned __int64)(2u * chans * freq) * 750u) / 1000u);
+                    v &= ~3u;
+                    if (v > cap) v = cap;
+                    ((u32*)bink)[0x374/4] = v;
+                }
             }
         }
         // orig 10008A50: the gate/devopen path falls through here when it
@@ -2323,6 +2465,12 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
         bink->playTwoFramesTime = bink_mult64anddiv(2000, bink->FrameRateDiv, bink->FrameRate);
     else
         bink->playTwoFramesTime = 2000;
+    {
+        u32 tail = 0;
+        if (bink->FrameRate && bink->FrameRateDiv)
+            tail = (3u * bink->FrameRate) / (4u * bink->FrameRateDiv);
+        ((u32*)bink)[220] = bink->NumFrames - tail;
+    }
     // --- orig IO section (hexrays :14667-14710): seed/align/ring/setup ---
     // u[120] (+1E0) already carries the sub_10008EF0 seed; align it through
     // the io vtable exactly like orig (lock dance is free before the bg
@@ -2538,6 +2686,8 @@ static BINK_NOINLINE void bink_inittimer(HBINK bink) {
         bink->playSyncTime = (u32)RADTimerRead();
         bink->playSyncFrame = ((u32*)bink)[128] - 1;
         bink->playPausedDiff = 0;
+        BINK_LOG("inittimer syncT=%u syncF=%u played=%u\n",
+                 bink->playSyncTime, bink->playSyncFrame, ((u32*)bink)[128]);
     }
 }
 
@@ -2545,6 +2695,8 @@ static BINK_NOINLINE void bink_resettimer(HBINK bink) {
     bink->playSyncTime = 0;
     bink->playSyncFrame = ((u32*)bink)[128];
     bink->playPausedDiff = 0;
+    BINK_LOG("resettimer syncF=%u played=%u\n",
+             bink->playSyncFrame, ((u32*)bink)[128]);
 }
 
 static void bink_timeblitframe(HBINK bink, u32 timer) {
@@ -2589,7 +2741,7 @@ static void bink_slowest_frame(HBINK bink, u32 now) {
 // does not count skippedblits.
 static s32 bink_shouldskip(HBINK bink, s32 onlyreportskip) {
     u32* u = (u32*)bink;
-    s32 timer, waittime, curtime;
+    s32 timer = 0, waittime = 0, curtime = 0;
 
     bink_inittimer(bink);
 
@@ -2603,11 +2755,12 @@ static s32 bink_shouldskip(HBINK bink, s32 onlyreportskip) {
     curtime -= waittime;
 
     if (curtime > (s32)bink->playTwoFramesTime) {
-        if (curtime > 725)
-            bink->playVeryDelayed = 1;
         // binkw32_1.0q hexrays:15141-15191 has NO skipped_in_a_row cap and no
         // playingtracks==0 timer-reset branch (both are source-only) — once
         // late, the frame is skipped every time until it catches up.
+        BINK_LOG("skip fr=%d played=%u syncT=%u syncF=%u wait=%d cur=%d thr=%d\n",
+                 bink->FrameNum, u[128], bink->playSyncTime, bink->playSyncFrame,
+                 (int)waittime, (int)curtime, (int)bink->playTwoFramesTime);
         if (!onlyreportskip) {
             bink->playSkipStatus = 2;   // 2=skip
             u[218] += 1;                // skippedblits
@@ -2616,6 +2769,9 @@ static s32 bink_shouldskip(HBINK bink, s32 onlyreportskip) {
     }
 
 noskip:
+    BINK_LOG("pass fr=%d played=%u syncT=%u syncF=%u wait=%d cur=%d thr=%d\n",
+             bink->FrameNum, u[128], bink->playSyncTime, bink->playSyncFrame,
+             (int)waittime, (int)curtime, (int)bink->playTwoFramesTime);
     bink->playSkipStatus = 1;   // 1=no skip
     return 0;
 }
@@ -2959,23 +3115,10 @@ s32 __stdcall BinkDoFramePlane(HBINK bink, s32 plane) {
 
 void __stdcall BinkNextFrame(HBINK bink) { LOG_ORD(33);
     if (!bink) return;
-    u32* u = (u32*)bink;
     // orig :15836/:15845 — wrap the advance in the prefetchFlag latch so bg
     // prefetch during the call counts as BackReadTime, not IdleReadTime.
     bink->io.prefetchFlag = 1;
     bink_timeblitframe(bink, (u32)RADTimerRead());  // orig A110 flush (:15838)
-    // binkw32_1.0q hexrays:15828-15847 — binary's BinkNextFrame does NOT run
-    // shouldskip and does NOT clear skipped_status (both are source-only): it
-    // only flushes the blit timer and advances the frame. The very_delayed ->
-    // soundskips recovery stays here because binary consumes that flag inside
-    // CopyToBuffer (hexrays:15164-15185) — same flag, one call later.
-    if (bink->playVeryDelayed) {
-        bink->playVeryDelayed = 0;
-        u[219] += 1;                    // soundskips
-        u[141] = 0;                     // soundon off
-        bink_resettimer(bink);
-        u[141] = 1;                     // soundon back on
-    }
     bink->LastFrameNum = bink->FrameNum + 1;
     bink->FrameNum++;
     if (bink->FrameNum >= (s32)bink->NumFrames) {
@@ -3169,6 +3312,10 @@ s32 __stdcall BinkCopyToBuffer(HBINK bink, void* buffer, s32 pitch,
     LOG_ORD(18);
     s32 ret = 0;
     if (!bink || !buffer) return 0;
+    BINK_LOG("CopyToBuffer bink=%p buf=%p pitch=%d h=%d x=%d y=%d flags=0x%08X surf=%d\n",
+        (void*)bink, buffer, (int)pitch, (int)height, (int)x, (int)y,
+        (unsigned)flags, (int)(flags & BINKSURFACEMASK));
+    BINK_FFLUSH();
     // orig hexrays:15108 — latch io->prefetchFlag (+312 = io+40) for the whole
     // blit window: bg/main prefetch sampled while it is set accumulates into
     // prefetchTimeB (b[82]/+328 = TotalBackReadTime / backT), otherwise into
@@ -3180,6 +3327,7 @@ s32 __stdcall BinkCopyToBuffer(HBINK bink, void* buffer, s32 pitch,
         bink->io.prefetchFlag = 0;
         return 1;
     }
+    bink_audio_service(bink);
     if (bink_suppress_blit(bink, flags, &ret)) {
         bink->io.prefetchFlag = 0;
         return 1;
@@ -4832,8 +4980,12 @@ static s32  dd_build_rgb_masks(void* hdc, void* masksOut);
 static s32 dd_surface_type(void* surface);
 
 s32 __stdcall BinkDDSurfaceType(void* param) {
+    s32 r;
     LOG_ORD(19);
-    return dd_surface_type(param);
+    r = dd_surface_type(param);
+    BINK_LOG("DDSurfaceType surf=%p -> %d\n", param, (int)r);
+    BINK_FFLUSH();
+    return r;
 }
 
 static s32 dd_surface_type(void* surface) {

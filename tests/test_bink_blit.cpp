@@ -202,8 +202,18 @@ static u16 BlitSolid565(u8 yVal, int grayscale, const char* name) {
     EXPECT_EQ(result, 0);
 
     u16 px = ((u16*)buffer)[0];
-    for (int i = 1; i < 4; i++)
-        EXPECT_EQ(((u16*)buffer)[i], px) << "column " << i;
+    u16 pd = ((u16*)buffer)[1];
+    EXPECT_EQ(((u16*)buffer)[2], px) << "column 2 (dither off)";
+    EXPECT_EQ(((u16*)buffer)[3], pd) << "column 3 (dither on)";
+    int dr = ((pd >> 11) & 31) - ((px >> 11) & 31);
+    int dg = ((pd >> 5) & 63) - ((px >> 5) & 63);
+    int db = (pd & 31) - (px & 31);
+    EXPECT_GE(dr, 0) << "red dither never lowers";
+    EXPECT_LE(dr, 1) << "red dither at most one step";
+    EXPECT_GE(dg, 0) << "green dither never lowers";
+    EXPECT_LE(dg, grayscale ? 2 : 1) << "green dither at most one step";
+    EXPECT_GE(db, 0) << "blue dither never lowers";
+    EXPECT_LE(db, 1) << "blue dither at most one step";
 
     free(buffer);
     BinkClose(bink);
@@ -381,33 +391,186 @@ TEST(BinkBlit, Rgb24ByteOrderIsBgr) {
 }
 
 // ============================================================================
-// Surface dispatch: only 565/24/32/YV12 are distinct cases; every other
-// BINKSURFACE* value falls through to the RGB565 path (bink_blit.c:241).
+// Surface dispatch: every BINKSURFACE* value 0..15 has its own path now.
+// P8 does not blit at all (1.0q contract, and a 565 blit into a 1-byte/pixel
+// stride would overrun); 24/32 come in plain and reversed byte orders with
+// optional alpha; 16bpp formats use their own field layout + per-field dither.
 // ============================================================================
 
-TEST(BinkBlit, UnknownSurfaceFallsBackTo565) {
-    HBINK b = OpenFilled("test_fallback.bik", 128, 128, 128);
+static const int kDither2[2][2] = { {0, 2}, {3, 1} };
+
+static void RefYuvToRgbRaw(int y, int u, int v, int* r, int* g, int* bl) {
+    int yy = y - 16;
+    if (yy < 0) yy = 0;
+    int yr = (38154 * yy) >> 15;
+    int trv = (-6694272 + 52299 * v) / 32768;
+    int tgv = (3409792 - 26639 * v) / 32768;
+    int tgu = (1643136 - 12837 * u) / 32768;
+    int tbu = (-8460928 + 66101 * u) / 32768;
+    *r = yr + trv;
+    *g = yr + tgv + tgu;
+    *bl = yr + tbu;
+}
+
+struct Surf16 { int rS, rB, gS, gB, bS, bB; };
+
+static u16 Expected16(const Surf16& f, int r, int g, int bl, int dt) {
+    int v, rq, gq, bq;
+    v = r + (dt << (6 - f.rB)); if (v < 0) v = 0; else if (v > 255) v = 255;
+    rq = v >> (8 - f.rB);
+    v = g + (dt << (6 - f.gB)); if (v < 0) v = 0; else if (v > 255) v = 255;
+    gq = v >> (8 - f.gB);
+    v = bl + (dt << (6 - f.bB)); if (v < 0) v = 0; else if (v > 255) v = 255;
+    bq = v >> (8 - f.bB);
+    return (u16)((rq << f.rS) | (gq << f.gS) | (bq << f.bS));
+}
+
+TEST(BinkBlit, P8DoesNotBlit) {
+    HBINK b = OpenFilled("test_p8.bik", 128, 128, 128);
     ASSERT_NE(b, (HBINK)NULL);
 
-    int pitch = 16;
-    u8* ref = (u8*)calloc(1, pitch * 4);
-    u8* alt = (u8*)calloc(1, pitch * 4);
-    ASSERT_NE(ref, (u8*)NULL);
-    ASSERT_NE(alt, (u8*)NULL);
+    const int pitch = 16;
+    const int height = 4;
+    u8* buf = (u8*)malloc(pitch * height);
+    ASSERT_NE(buf, (u8*)NULL);
+    memset(buf, 0xA5, pitch * height);
 
-    EXPECT_EQ(BinkCopyToBuffer(b, ref, pitch, 4, 0, 0, BINKSURFACE565), 0);
+    EXPECT_EQ(BinkCopyToBuffer(b, buf, pitch, height, 0, 0, BINKSURFACEP8), 0);
+    for (int i = 0; i < pitch * height; i++)
+        ASSERT_EQ(buf[i], (u8)0xA5) << "byte " << i;
 
-    // P8(0), 5551(8), 555(9), 655(11), 664(12) all share the 565 default.
-    const s32 fallbacks[] = {BINKSURFACEP8, BINKSURFACE5551, BINKSURFACE555,
-                             BINKSURFACE655, BINKSURFACE664};
-    for (s32 f : fallbacks) {
-        memset(alt, 0, pitch * 4);
-        EXPECT_EQ(BinkCopyToBuffer(b, alt, pitch, 4, 0, 0, f), 0) << "flags " << f;
-        EXPECT_EQ(memcmp(ref, alt, pitch * 4), 0) << "flags " << f << " != 565";
+    free(buf);
+    BinkClose(b);
+}
+
+TEST(BinkBlit, ReversedSurfaceByteOrder) {
+    HBINK b = OpenFilled("test_rev.bik", 128, 128, 255);
+    ASSERT_NE(b, (HBINK)NULL);
+    ASSERT_TRUE(b->YPlane != NULL && b->UPlane != NULL && b->VPlane != NULL);
+
+    int r, g, bl;
+    RefYuvToRgb(128, 128, 255, &r, &g, &bl);
+    ASSERT_NE(r, bl) << "chroma must break the r/b tie to make this test meaningful";
+
+    const int pitch = 16;
+    const int height = 4;
+    u8* buf = (u8*)calloc(1, pitch * height);
+    ASSERT_NE(buf, (u8*)NULL);
+
+    EXPECT_EQ(BinkCopyToBuffer(b, buf, pitch, height, 0, 0, BINKSURFACE24R), 0);
+    EXPECT_EQ(buf[0], (u8)r);
+    EXPECT_EQ(buf[1], (u8)g);
+    EXPECT_EQ(buf[2], (u8)bl);
+
+    memset(buf, 0, pitch * height);
+    EXPECT_EQ(BinkCopyToBuffer(b, buf, pitch, height, 0, 0, BINKSURFACE32R), 0);
+    EXPECT_EQ(((u32*)buf)[0], (u32)((bl << 16) | (g << 8) | r));
+
+    free(buf);
+    BinkClose(b);
+}
+
+TEST(BinkBlit, AlphaSurfacesHaveZeroAlphaWithoutAPlane) {
+    HBINK b = OpenFilled("test_alpha.bik", 128, 128, 255);
+    ASSERT_NE(b, (HBINK)NULL);
+    ASSERT_TRUE(b->YPlane != NULL && b->UPlane != NULL && b->VPlane != NULL);
+
+    int r, g, bl;
+    RefYuvToRgb(128, 128, 255, &r, &g, &bl);
+
+    const int pitch = 16;
+    const int height = 4;
+    u8* buf = (u8*)calloc(1, pitch * height);
+    ASSERT_NE(buf, (u8*)NULL);
+
+    EXPECT_EQ(BinkCopyToBuffer(b, buf, pitch, height, 0, 0, BINKSURFACE32A), 0);
+    u32 px = ((u32*)buf)[0];
+    EXPECT_EQ((int)(px >> 24), 0);
+    EXPECT_EQ(px & 0x00FFFFFFu, (u32)((r << 16) | (g << 8) | bl));
+
+    memset(buf, 0, pitch * height);
+    EXPECT_EQ(BinkCopyToBuffer(b, buf, pitch, height, 0, 0, BINKSURFACE32RA), 0);
+    px = ((u32*)buf)[0];
+    EXPECT_EQ((int)(px >> 24), 0);
+    EXPECT_EQ(px & 0x00FFFFFFu, (u32)((bl << 16) | (g << 8) | r));
+
+    memset(buf, 0, pitch * height);
+    EXPECT_EQ(BinkCopyToBuffer(b, buf, pitch, height, 0, 0, BINKSURFACE5551), 0);
+    EXPECT_EQ((int)(((u16*)buf)[0] >> 15), 0);
+
+    memset(buf, 0, pitch * height);
+    EXPECT_EQ(BinkCopyToBuffer(b, buf, pitch, height, 0, 0, BINKSURFACE4444), 0);
+    EXPECT_EQ((int)(((u16*)buf)[0] >> 12), 0);
+
+    free(buf);
+    BinkClose(b);
+}
+
+TEST(BinkBlit, SixteenBitFieldLayouts) {
+    HBINK b = OpenFilled("test_16.bik", 128, 128, 255);
+    ASSERT_NE(b, (HBINK)NULL);
+    ASSERT_TRUE(b->YPlane != NULL && b->UPlane != NULL && b->VPlane != NULL);
+
+    int r, g, bl;
+    RefYuvToRgbRaw(128, 128, 255, &r, &g, &bl);
+
+    const Surf16 fmts[] = {
+        { 10, 5, 5, 5,  0, 5 },   // BINKSURFACE555
+        { 11, 5, 6, 5,  0, 6 },   // BINKSURFACE655
+        { 12, 4, 6, 6,  0, 6 },   // BINKSURFACE664
+        { 10, 5, 5, 5,  0, 5 },   // BINKSURFACE5551 (alpha checked separately)
+        {  8, 4, 4, 4,  0, 4 },   // BINKSURFACE4444
+    };
+    const int flags[] = { BINKSURFACE555, BINKSURFACE655, BINKSURFACE664,
+                          BINKSURFACE5551, BINKSURFACE4444 };
+
+    const int pitch = 16;
+    const int height = 4;
+    u8* buf = (u8*)calloc(1, pitch * height);
+    ASSERT_NE(buf, (u8*)NULL);
+
+    for (int i = 0; i < 5; i++) {
+        memset(buf, 0, pitch * height);
+        EXPECT_EQ(BinkCopyToBuffer(b, buf, pitch, height, 0, 0, flags[i]), 0)
+            << "flags " << flags[i];
+        u16* out = (u16*)buf;
+        for (int row = 0; row < 4; row++) {
+        for (int col = 0; col < 4; col++) {
+            EXPECT_EQ((int)out[row * (pitch / 2) + col],
+                      (int)Expected16(fmts[i], r, g, bl, 0))
+                << "flags " << flags[i] << " row " << row << " col " << col;
+        }
+        }
     }
 
-    free(ref);
-    free(alt);
+    free(buf);
+    BinkClose(b);
+}
+
+TEST(BinkBlit, PackedYuvLayouts) {
+    HBINK b = OpenFilled("test_packed.bik", 128, 128, 255);
+    ASSERT_NE(b, (HBINK)NULL);
+    ASSERT_TRUE(b->YPlane != NULL && b->UPlane != NULL && b->VPlane != NULL);
+
+    const int pitch = 16;
+    const int height = 4;
+    u8* buf = (u8*)calloc(1, pitch * height);
+    ASSERT_NE(buf, (u8*)NULL);
+
+    EXPECT_EQ(BinkCopyToBuffer(b, buf, pitch, height, 0, 0, BINKSURFACEYUY2), 0);
+    EXPECT_EQ(buf[0], 128);  // Y0
+    EXPECT_EQ(buf[1], 128);  // U
+    EXPECT_EQ(buf[2], 128);  // Y1
+    EXPECT_EQ(buf[3], 255);  // V
+
+    memset(buf, 0, pitch * height);
+    EXPECT_EQ(BinkCopyToBuffer(b, buf, pitch, height, 0, 0, BINKSURFACEUYVY), 0);
+    EXPECT_EQ(buf[0], 128);  // U
+    EXPECT_EQ(buf[1], 128);  // Y0
+    EXPECT_EQ(buf[2], 255);  // V
+    EXPECT_EQ(buf[3], 128);  // Y1
+
+    free(buf);
     BinkClose(b);
 }
 
@@ -805,9 +968,68 @@ TEST(BinkBlit, Grayscale565UsesGrayLumaTable) {
 extern "C" {
 void blit_init_tables(void);
 void blit_row_565_tbl(const u8* yLine, const u8* u0, const u8* v0,
-    u16* dstLine, int x0, int outW, int gray);
+    u16* dstLine, int x0, int outW, int gray, int y0);
 void blit_row_565_sse2(const u8* yLine, const u8* u0, const u8* v0,
-    u16* dstLine, int x0, int outW, int gray);
+    u16* dstLine, int x0, int outW, int gray, int y0);
+void bink_blit_to_buffer(BINKSTRUCT* bink, void* buffer, int pitch,
+    int height, int x, int y, int flags);
+}
+
+// 27g blit mode (blit_mode=27g): YUV->RGB must reproduce the 2.7g reference
+// captured on the real binkw32_2.7g.dll (C:\Temp\opencode\fit_raw.txt, fill
+// y=40 -> Y=88, U=213, V=179, 4x2 phase grid at x0=0,y0=0).
+TEST(BinkBlit, Mode27gMatches27gReferencePhases) {
+    BinkConfig saved = g_binkConfig;
+    BINKSTRUCT b;
+    u8 ypl[4 * 2], upl[2], vpl[2];
+    static u32 buf32[4 * 2];
+    static u16 buf565[4 * 2];
+    const u32 exp32[8] = {
+        0xFFA409FEu, 0xFFA40AFEu, 0xFFA409FEu, 0xFFA40AFEu,
+        0xFFA50AFEu, 0xFFA409FEu, 0xFFA50AFEu, 0xFFA409FEu };
+    const u16 exp565[8] = { 0xA05F, 0xA85F, 0xA05F, 0xA85F,
+                             0xA87F, 0xA05F, 0xA87F, 0xA05F };
+
+    strcpy_s(g_binkConfig.blit_mode, "27g");
+    memset(&b, 0, sizeof(b));
+    memset(ypl, 88, sizeof(ypl));
+    memset(upl, 213, sizeof(upl));
+    memset(vpl, 179, sizeof(vpl));
+    b.Width = 4; b.Height = 2;
+    b.yStride = 4; b.uvStride = 2;
+    b.YPlane = ypl; b.UPlane = upl; b.VPlane = vpl;
+    memset(buf32, 0, sizeof(buf32));
+    bink_blit_to_buffer(&b, buf32, 4 * 4, 2, 0, 0, BINKSURFACE32);
+    memset(buf565, 0, sizeof(buf565));
+    bink_blit_to_buffer(&b, buf565, 4 * 2, 2, 0, 0, BINKSURFACE565);
+    g_binkConfig = saved;
+
+    for (int i = 0; i < 8; ++i) {
+        EXPECT_EQ(buf32[i], exp32[i]) << "32bpp px " << i;
+        EXPECT_EQ(buf565[i], exp565[i]) << "565 px " << i;
+    }
+}
+
+// Default mode must keep the 1.0q conversion (no dither, X byte = 0)
+TEST(BinkBlit, Mode10qStaysByteExact) {
+    BinkConfig saved = g_binkConfig;
+    BINKSTRUCT b;
+    u8 ypl[4 * 2], upl[2], vpl[2];
+    static u32 buf32[4 * 2];
+
+    ASSERT_STREQ(g_binkConfig.blit_mode, "10q");
+    memset(&b, 0, sizeof(b));
+    memset(ypl, 88, sizeof(ypl));
+    memset(upl, 213, sizeof(upl));
+    memset(vpl, 179, sizeof(vpl));
+    b.Width = 4; b.Height = 2;
+    b.yStride = 4; b.uvStride = 2;
+    b.YPlane = ypl; b.UPlane = upl; b.VPlane = vpl;
+    memset(buf32, 0, sizeof(buf32));
+    bink_blit_to_buffer(&b, buf32, 4 * 4, 2, 0, 0, BINKSURFACE32);
+    g_binkConfig = saved;
+
+    for (int i = 0; i < 8; ++i) EXPECT_EQ(buf32[i], 0x00A409FEu) << "px " << i;
 }
 
 TEST(BinkBlit, Sse2RowMatchesScalarOnRandomData) {
@@ -843,8 +1065,8 @@ TEST(BinkBlit, Sse2RowMatchesScalarOnRandomData) {
 
                 memset(ref, 0xCD, sizeof(ref));
                 memset(sse, 0xCD, sizeof(sse));
-                blit_row_565_tbl(yLine, uLine, vLine, ref, 0, w, grayModes[gi]);
-                blit_row_565_sse2(yLine, uLine, vLine, sse, 0, w, grayModes[gi]);
+                blit_row_565_tbl(yLine, uLine, vLine, ref, 0, w, grayModes[gi], row & 1);
+                blit_row_565_sse2(yLine, uLine, vLine, sse, 0, w, grayModes[gi], row & 1);
                 for (i = 0; i < w; ++i) {
                     ASSERT_EQ(ref[i], sse[i])
                         << "gray=" << grayModes[gi] << " w=" << w

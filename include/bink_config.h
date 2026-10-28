@@ -13,6 +13,7 @@ typedef struct {
     int use_ffmpeg;
     char ffmpeg_codec[64];
     char format[32];
+    char blit_mode[16];
 } BinkConfig;
 
 void bink_config_load(BinkConfig* cfg, const char* path);

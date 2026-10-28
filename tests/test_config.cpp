@@ -180,4 +180,13 @@ TEST(Config, DefaultsAreSane) {
     EXPECT_EQ(g_binkConfig.deblock_thresh, 12);
     EXPECT_EQ(g_binkConfig.use_ffmpeg, 0);
     EXPECT_STREQ(g_binkConfig.format, "auto");
+    EXPECT_STREQ(g_binkConfig.blit_mode, "10q");
+}
+
+TEST(Config, LoadBlitMode) {
+    TempIni ini("cfg_blitmode.ini", "blit_mode=27g\n");
+    BinkConfig c = freshConfig();
+    strncpy(c.blit_mode, "10q", sizeof(c.blit_mode) - 1);
+    bink_config_load(&c, ini.get());
+    EXPECT_STREQ(c.blit_mode, "27g");
 }
