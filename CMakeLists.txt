@@ -94,11 +94,11 @@ if(BUILD_TESTS)
 endif()
 
 # Player tool
-add_executable(test_bink_player tools/test_bink_player.cpp)
+add_executable(test_bink_player tools/harness/test_bink_player.cpp)
 target_link_libraries(test_bink_player PRIVATE kernel32 user32)
 
 # Quick DLL test
-add_executable(test_dll_api tools/test_dll_api.cpp)
+add_executable(test_dll_api tools/harness/test_dll_api.cpp)
 target_link_libraries(test_dll_api PRIVATE kernel32)
 
 # DCT PCM dump tool — links the sources directly (like the unit tests) so it
@@ -106,7 +106,7 @@ target_link_libraries(test_dll_api PRIVATE kernel32)
 # gate requires flags bit 15 (0x8000) and every DCT track (0x1000) lacks it,
 # so no DCT PCM is reachable through the DLL API even though BinkOpen already
 # builds a decoder for the track.
-add_executable(dct_pcm_dump tools/dct_pcm_dump.c ${SOURCES})
+add_executable(dct_pcm_dump tools/compare/dct_pcm_dump.c ${SOURCES})
 target_include_directories(dct_pcm_dump PRIVATE include)
 target_compile_definitions(dct_pcm_dump PRIVATE
     _CRT_SECURE_NO_WARNINGS
