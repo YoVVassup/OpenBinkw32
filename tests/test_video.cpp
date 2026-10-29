@@ -246,9 +246,8 @@ TEST(Video, ShouldSkipHighFrameRate) {
 // ============================================================================
 // Real-file pipeline: decode every frame of the gray colorspace fixture.
 //
-// The crafted per-frame buffers above never reach the frame-10 diagnostic
-// paths (RUN at by==20/bx==23, residue at by<=20 with g_resTrace) nor the
-// read_residue internals exercised by real inter-coded streams.
+// The crafted per-frame buffers above never reach the read_residue internals
+// exercised by real inter-coded streams.
 // ============================================================================
 
 #ifndef BINK_TEST_FIXTURE_DIR

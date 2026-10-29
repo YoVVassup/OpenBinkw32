@@ -6,7 +6,7 @@ typedef HBINK (__stdcall *pfn_BinkOpen)(const char*, unsigned int);
 typedef void  (__stdcall *pfn_BinkClose)(HBINK);
 typedef void  (__stdcall *pfn_BinkSetSoundSystem)(void*, int);
 
-int main() {
+int main(int argc, char** argv) {
     HMODULE hMod = LoadLibraryA("binkw32.dll");
     if (!hMod) { printf("FAIL: LoadLibrary %lu\n", GetLastError()); return 1; }
     printf("DLL loaded\n");
@@ -29,8 +29,9 @@ int main() {
 
     // Actually open a file
     if (fnByOrd) {
-        HBINK bk = fnByOrd("D:\\Git\\Proxy_Bink32w\\third-party\\s03_f00e.bik", 0);
-        printf("BinkOpen returned %p\n", bk);
+        const char* bikPath = (argc > 1) ? argv[1] : "s03_f00e.bik";
+        HBINK bk = fnByOrd(bikPath, 0);
+        printf("BinkOpen(\"%s\") returned %p\n", bikPath, bk);
         if (bk) {
             pfn_BinkClose fnClose = (pfn_BinkClose)GetProcAddress(hMod, "_BinkClose@4");
             if (fnClose) fnClose(bk);
