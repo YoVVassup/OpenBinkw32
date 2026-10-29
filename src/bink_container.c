@@ -281,7 +281,12 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
         bink->FileOffset = dataStart;
     }
 
-    
+    {
+        u32 sm = bink_scale_open_mode(flags);
+        if (sm == 1u || sm == 2u) bink->Height *= 2u;
+        else if (sm == 3u) bink->Width *= 2u;
+        else if (sm == 4u || sm == 5u) { bink->Width *= 2u; bink->Height *= 2u; }
+    }
     return 1;
 }
 

@@ -330,6 +330,25 @@ typedef struct BINK {
 // padding without growing the total.
 static_assert(sizeof(BINKSTRUCT) == 0x3A0, "BINKSTRUCT must stay 928 bytes to match orig_x.dll");
 
+static inline u32 bink_scale_open_mode(u32 openFlags) {
+    u32 m = (openFlags >> 28) & 7u;
+    return (m == 7u) ? 0u : m;
+}
+
+static inline u32 bink_scale_blit_mode(const BINKSTRUCT* b, u32 copyFlags) {
+    return bink_scale_open_mode(b->OpenFlags) | ((copyFlags >> 28) & 7u);
+}
+
+static inline u32 bink_native_w(const BINKSTRUCT* b) {
+    u32 m = bink_scale_open_mode(b->OpenFlags);
+    return (m == 3u || m == 4u || m == 5u) ? (b->Width / 2u) : b->Width;
+}
+
+static inline u32 bink_native_h(const BINKSTRUCT* b) {
+    u32 m = bink_scale_open_mode(b->OpenFlags);
+    return (m == 1u || m == 2u || m == 4u || m == 5u) ? (b->Height / 2u) : b->Height;
+}
+
 // ============================================================================
 // Sound device descriptor
 //

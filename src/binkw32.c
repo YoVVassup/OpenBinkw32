@@ -1941,8 +1941,8 @@ static BINK_NOINLINE int bink_foffs_all_odd(BINKSTRUCT* b) {
 
 static u32 bink_compute_mem(BINKSTRUCT* b, u32 openFlags) {
     u32* u = (u32*)b;
-    u32 cw = (((b->Width + 1u) >> 1) + 7u) & ~7u;
-    u32 ch = (((b->Height + 1u) >> 1) + 7u) & ~7u;
+    u32 cw = (((bink_native_w(b) + 1u) >> 1) + 7u) & ~7u;
+    u32 ch = (((bink_native_h(b) + 1u) >> 1) + 7u) & ~7u;
     u32 v = cw * 2u;
     u32 fr = u[147], frd = u[148];
     u32 rtf = (frd > 0u) ? (fr + frd / 2u) / frd : 1u;
@@ -2309,7 +2309,7 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
     BINKVIDEODECODER* dec = (BINKVIDEODECODER*)bink_malloc(sizeof(BINKVIDEODECODER));
     if (dec) {
         memset(dec, 0, sizeof(BINKVIDEODECODER));
-        if (bink_video_decoder_init(dec, bink->Width, bink->Height, bink->FrameRate, bink->FrameRateDiv)) {
+        if (bink_video_decoder_init(dec, (int)bink_native_w(bink), (int)bink_native_h(bink), bink->FrameRate, bink->FrameRateDiv)) {
             // Header Flags bit 0x100000 = alpha plane present (orig
             // BINK+32 & 0x100000 -> alpha buffer alloc at :14496; FFmpeg
             // BINK_FLAG_ALPHA). Alpha plane is full-resolution like Y.
@@ -2892,15 +2892,17 @@ static s32 bink_do_frame_impl(HBINK bink) {
 
             // Allocate Y/U/V planes if needed
             if (!bink->YPlane && bink->Width > 0 && bink->Height > 0) {
-                int yS = ((bink->Width + 15) & ~15);
-                int uvS = (((bink->Width / 2) + 15) & ~15);
-                int uvH = bink->Height / 2;
+                u32 nW = bink_native_w(bink);
+                u32 nH = bink_native_h(bink);
+                int yS = ((nW + 15) & ~15);
+                int uvS = (((nW / 2) + 15) & ~15);
+                int uvH = (int)(nH / 2);
                 bink->yStride = yS;
                 bink->uvStride = uvS;
-                bink->YPlane = (u8*)bink_malloc(yS * bink->Height + 4096);
+                bink->YPlane = (u8*)bink_malloc(yS * nH + 4096);
                 bink->UPlane = (u8*)bink_malloc(uvS * uvH + 4096);
                 bink->VPlane = (u8*)bink_malloc(uvS * uvH + 4096);
-                if (bink->YPlane) memset(bink->YPlane, 128, yS * bink->Height);
+                if (bink->YPlane) memset(bink->YPlane, 128, yS * nH);
                 if (bink->UPlane) memset(bink->UPlane, 128, uvS * uvH);
                 if (bink->VPlane) memset(bink->VPlane, 128, uvS * uvH);
             }
@@ -3059,8 +3061,8 @@ static s32 bink_do_frame_impl(HBINK bink) {
                         u32 tVideo = (u32)RADTimerRead();
                         u[143] += tVideo - tAudio;
 
-                        int W = bink->Width;
-                        int H = bink->Height;
+                        int W = (int)bink_native_w(bink);
+                        int H = (int)bink_native_h(bink);
                         int yS = dec->yStride;
                         int uvS = dec->uvStride;
                         int uvW = W / 2, uvH = H / 2;

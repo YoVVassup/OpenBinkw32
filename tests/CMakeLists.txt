@@ -32,6 +32,7 @@ set(UNIT_TEST_SOURCES
     test_video.cpp
     test_util.cpp
     test_ffmpeg.cpp
+    test_scale_switch.cpp
 )
 
 set(UNIT_TEST_IMPL_SOURCES
@@ -145,3 +146,41 @@ add_library(fake_mss32 SHARED fake_mss32.c)
 set_target_properties(fake_mss32 PROPERTIES OUTPUT_NAME MSS32)
 target_compile_options(fake_mss32 PRIVATE /W3 /WX-)
 add_dependencies(openbinkw32_apitests fake_mss32)
+
+# =============================================================================
+# Target 4: real-device tests — DirectSound + DirectDraw on live hardware
+#
+# Separate binary on purpose. Installing a Bink sound driver is a process-wide
+# one-way switch (orig 10007E50), and openbinkw32_apitests already latches
+# waveOut in test_audio_output.cpp. Running these here gives a clean process,
+# so BinkOpenDirectSound can actually own the device. DirectDraw is likewise
+# process-wide (g_ddraw/g_primary stay latched for the life of the process).
+#
+# This is the only binary that reaches the ~1400 presentation/audio lines the
+# unit suites cannot: bink_ds_devopen / ds_apply_settings / ds_* and the whole
+# dd_* + BinkBuffer* family.
+# =============================================================================
+add_executable(openbinkw32_realtests test_real_device.cpp)
+target_include_directories(openbinkw32_realtests PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(openbinkw32_realtests PRIVATE
+    _CRT_SECURE_NO_WARNINGS
+    "BINK_TEST_DATA_DIR=\"${CMAKE_SOURCE_DIR}/third-party\""
+)
+# gdi32: MakeHiddenWindow uses GetStockObject for the class background brush.
+# dsound/ddraw are deliberately NOT linked - the probes resolve
+# DirectSoundCreate/DirectDrawCreate through GetProcAddress so a missing
+# device degrades to a skip instead of a load failure.
+target_link_libraries(openbinkw32_realtests PRIVATE GTest::gtest_main openbinkw32 kernel32 user32 gdi32)
+
+add_test(NAME openbinkw32_realtests COMMAND openbinkw32_realtests)
+
+# Same DLL+PDB placement as the API tests, for the same coverage reason.
+add_custom_command(TARGET openbinkw32_realtests POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:openbinkw32>
+        $<TARGET_FILE_DIR:openbinkw32_realtests>/binkw32.dll
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_PDB_FILE:openbinkw32>
+        $<TARGET_FILE_DIR:openbinkw32_realtests>/binkw32.pdb
+    COMMENT "Copying binkw32.dll (+pdb) to real-device test directory"
+)

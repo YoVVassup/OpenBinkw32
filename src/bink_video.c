@@ -40,8 +40,8 @@ int bink_video_decode_frame(BINKSTRUCT* bink) {
     if (!bink) return 0;
 
     // Allocate YUV planes if not already allocated
-    u32 ySize = bink->Width * bink->Height;
-    u32 uvSize = (bink->Width / 2) * (bink->Height / 2);
+    u32 ySize = bink_native_w(bink) * bink_native_h(bink);
+    u32 uvSize = (bink_native_w(bink) / 2) * (bink_native_h(bink) / 2);
 
     if (!bink->YPlane) {
         bink->YPlane = (u8*)calloc(1, ySize);

@@ -4,6 +4,7 @@
 
 #include "binkw32.h"
 #include "bink_config.h"
+#include <stdlib.h>
 #include <string.h>
 
 static BINK_NOINLINE int clamp(int v) {
@@ -385,8 +386,8 @@ static BINK_NOINLINE blit565_row_fn blit_get_565_row(void) {
 
 static void blit_yuv_to_rgb565(BINKSTRUCT* bink, u8* dst, int pitch,
     int height, int x, int y) {
-    int srcW = bink->Width;
-    int srcH = bink->Height;
+    int srcW = (int)bink_native_w(bink);
+    int srcH = (int)bink_native_h(bink);
     int yS = bink->yStride;
     int uvS = bink->uvStride;
     int row;
@@ -418,8 +419,8 @@ static int blit_alpha(BINKSTRUCT* bink, int row, int col) {
 
 static BINK_NOINLINE void blit_yuv_to_rgb888(BINKSTRUCT* bink, u8* dst, int pitch,
     int height, int x, int y, int reversed) {
-    int srcW = bink->Width;
-    int srcH = bink->Height;
+    int srcW = (int)bink_native_w(bink);
+    int srcH = (int)bink_native_h(bink);
     int yS = bink->yStride;
     int uvS = bink->uvStride;
     int row, col;
@@ -464,8 +465,8 @@ static BINK_NOINLINE void blit_yuv_to_rgb888(BINKSTRUCT* bink, u8* dst, int pitc
 
 static BINK_NOINLINE void blit_yuv_to_rgb8888(BINKSTRUCT* bink, u8* dst, int pitch,
     int height, int x, int y, int reversed, int alpha) {
-    int srcW = bink->Width;
-    int srcH = bink->Height;
+    int srcW = (int)bink_native_w(bink);
+    int srcH = (int)bink_native_h(bink);
     int yS = bink->yStride;
     int uvS = bink->uvStride;
     int row, col;
@@ -509,8 +510,8 @@ static BINK_NOINLINE void blit_yuv_to_rgb8888(BINKSTRUCT* bink, u8* dst, int pit
 // ============================================================================
 
 static BINK_NOINLINE void blit_yuv_to_yv12(BINKSTRUCT* bink, u8* dst, int pitch, int height) {
-    int srcW = bink->Width;
-    int srcH = bink->Height;
+    int srcW = (int)bink_native_w(bink);
+    int srcH = (int)bink_native_h(bink);
     int yS = bink->yStride;
     int uvS = bink->uvStride;
     int uvW = srcW / 2;
@@ -548,8 +549,8 @@ static const BLIT16FMT g_fmt4444 = {  8, 4, 4, 4,  0, 4, 12, 4 };
 
 static BINK_NOINLINE void blit_yuv_to_rgb16(BINKSTRUCT* bink, u8* dst, int pitch,
     int height, int x, int y, const BLIT16FMT* f) {
-    int srcW = bink->Width;
-    int srcH = bink->Height;
+    int srcW = (int)bink_native_w(bink);
+    int srcH = (int)bink_native_h(bink);
     int yS = bink->yStride;
     int uvS = bink->uvStride;
     int gray = !!(bink->BinkType & BINKGRAYSCALE);
@@ -611,8 +612,8 @@ static BINK_NOINLINE void blit_yuv_to_rgb16(BINKSTRUCT* bink, u8* dst, int pitch
 
 static BINK_NOINLINE void blit_yuv_to_packed(BINKSTRUCT* bink, u8* dst, int pitch,
     int height, int x, int y, int uyvy) {
-    int srcW = bink->Width;
-    int srcH = bink->Height;
+    int srcW = (int)bink_native_w(bink);
+    int srcH = (int)bink_native_h(bink);
     int yS = bink->yStride;
     int uvS = bink->uvStride;
     int row, col;
@@ -646,16 +647,8 @@ static BINK_NOINLINE void blit_yuv_to_packed(BINKSTRUCT* bink, u8* dst, int pitc
 // Main dispatch
 // ============================================================================
 
-void bink_blit_to_buffer(BINKSTRUCT* bink, void* buffer, int pitch,
+static void blit_dispatch(BINKSTRUCT* bink, void* buffer, int pitch,
     int height, int x, int y, int flags) {
-    if (!bink || !buffer) return;
-    if (!bink->YPlane || !bink->UPlane || !bink->VPlane) return;
-
-    /* Per-call like orig sub_1000D610 (tables swapped per blit invocation). */
-    g_blit_rbinvert = !!(bink->BinkType & BINKRBINVERT);
-    g_blit27g = (strcmp(g_binkConfig.blit_mode, "27g") == 0);
-    blit_init_tables();
-
     switch (flags & BINKSURFACEMASK) {
     case BINKSURFACEP8:    break;
     case BINKSURFACE24:    blit_yuv_to_rgb888(bink, (u8*)buffer, pitch, height, x, y, 0); break;
@@ -674,5 +667,88 @@ void bink_blit_to_buffer(BINKSTRUCT* bink, void* buffer, int pitch,
     case BINKSURFACEUYVY:  blit_yuv_to_packed(bink, (u8*)buffer, pitch, height, x, y, 1); break;
     case BINKSURFACEYV12:  blit_yuv_to_yv12(bink, (u8*)buffer, pitch, height); break;
     default:               blit_yuv_to_rgb565(bink, (u8*)buffer, pitch, height, x, y); break;
+    }
+}
+
+static int blit_surfbpp(int surf) {
+    switch (surf) {
+    case BINKSURFACEP8: return 1;
+    case BINKSURFACE24:
+    case BINKSURFACE24R: return 3;
+    case BINKSURFACE32:
+    case BINKSURFACE32R:
+    case BINKSURFACE32A:
+    case BINKSURFACE32RA: return 4;
+    default: return 2;
+    }
+}
+
+static void blit_scatter(u8* dst, int pitch, int x, int y, const u8* src,
+    int nW, int nH, int bpp, int mode) {
+    int sr, c;
+    int wide = (mode == 3 || mode == 4 || mode == 5);
+    for (sr = 0; sr < nH; sr++) {
+        int rows[2];
+        int nrows = 0;
+        const u8* s;
+        if (mode == 6) {
+            if (sr & 1) continue;
+            rows[nrows++] = sr;
+        } else if (mode == 1 || mode == 4) {
+            rows[nrows++] = sr * 2;
+            rows[nrows++] = sr * 2 + 1;
+        } else if (mode == 2 || mode == 5) {
+            rows[nrows++] = sr * 2;
+        } else {
+            rows[nrows++] = sr;
+        }
+        s = src + (size_t)sr * (size_t)nW * (size_t)bpp;
+        for (c = 0; c < nW; c++) {
+            const u8* p = s + (size_t)c * (size_t)bpp;
+            int c0 = wide ? (x + c * 2) : (x + c);
+            int i;
+            for (i = 0; i < nrows; i++) {
+                u8* d = dst + (size_t)(y + rows[i]) * (size_t)pitch
+                    + (size_t)c0 * (size_t)bpp;
+                memcpy(d, p, (size_t)bpp);
+                if (wide) memcpy(d + bpp, p, (size_t)bpp);
+            }
+        }
+    }
+}
+
+void bink_blit_to_buffer(BINKSTRUCT* bink, void* buffer, int pitch,
+    int height, int x, int y, int flags) {
+    u32 mode;
+    int surf;
+
+    if (!bink || !buffer) return;
+    if (!bink->YPlane || !bink->UPlane || !bink->VPlane) return;
+
+    /* Per-call like orig sub_1000D610 (tables swapped per blit invocation). */
+    g_blit_rbinvert = !!(bink->BinkType & BINKRBINVERT);
+    g_blit27g = (strcmp(g_binkConfig.blit_mode, "27g") == 0);
+    blit_init_tables();
+
+    mode = bink_scale_blit_mode(bink, flags);
+    surf = flags & BINKSURFACEMASK;
+
+    if (mode == 0 || mode == 7 || surf == BINKSURFACEP8 || surf == BINKSURFACEYV12) {
+        blit_dispatch(bink, buffer, pitch, height, x, y, flags);
+        return;
+    }
+
+    {
+        u32 nW = bink_native_w(bink);
+        u32 nH = bink_native_h(bink);
+        int bpp = blit_surfbpp(surf);
+        u8* tmp = (u8*)malloc((size_t)nW * (size_t)nH * (size_t)bpp);
+        if (!tmp) {
+            blit_dispatch(bink, buffer, pitch, height, x, y, flags);
+            return;
+        }
+        blit_dispatch(bink, tmp, (int)(nW * (u32)bpp), (int)nH, 0, 0, flags);
+        blit_scatter((u8*)buffer, pitch, x, y, tmp, (int)nW, (int)nH, bpp, (int)mode);
+        free(tmp);
     }
 }
