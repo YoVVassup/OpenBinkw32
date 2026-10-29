@@ -125,6 +125,24 @@ void ExpectSentinelRow(const u32* buf, int row, int pitchBytes,
         ASSERT_EQ(p[c], kSentinel) << what << " row " << row << " col " << c;
 }
 
+// Every scaled blit is "native frame, then scatter", so the mode-0 (identity)
+// output of the same surface type is the exact reference the expansion must
+// reproduce. Comparing against it also proves blit_surfbpp picked the right
+// bytes-per-pixel: a wrong bpp misaligns immediately. rowScale is 2 for the
+// vertical doublers (modes 1/4) and 1 for the width-only modes (3).
+void ExpectNnExpand(const u8* ref, const u8* got, int nW, int nH, int bpp,
+                    int refPitch, int gotPitch, int rowScale, const char* what) {
+    for (int r = 0; r < nH * rowScale; r++) {
+        for (int c = 0; c < nW * 2; c++) {
+            const u8* p = ref + (r / rowScale) * refPitch + (c / 2) * bpp;
+            const u8* q = got + r * gotPitch + c * bpp;
+            for (int b = 0; b < bpp; b++)
+                ASSERT_EQ(q[b], p[b])
+                    << what << " row " << r << " col " << c << " byte " << b;
+        }
+    }
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -364,4 +382,57 @@ TEST(ScaleSwitch, CopyFlagsOverrideOpenModeViaEffectiveOr) {
     blit_init_tables();
     bink_blit_to_buffer(&f.b, buf, 8 * 4, 2, 0, 0, BINKSURFACE32 | (3u << 28));
     ExpectRow(buf, 0, 32, even0, 8, "copy3 row0");
+}
+
+// Scaled blits pick bytes-per-pixel from the surface type, then scatter the
+// native frame. Running the identity blit first and NN-expanding it covers
+// every blit_surfbpp branch (24/24R/32R/32A/32RA and the 16bpp default) and
+// proves blit_scatter works for bpp 2, 3 and 4.
+TEST(ScaleSwitch, NearestNeighborMatchesIdentityBlitOnEverySurface) {
+    static const int kSurfaces[] = {
+        BINKSURFACE24, BINKSURFACE24R,
+        BINKSURFACE32, BINKSURFACE32R, BINKSURFACE32A, BINKSURFACE32RA,
+        BINKSURFACE555, BINKSURFACE565 };
+    static const int kBpp[] = { 3, 3, 4, 4, 4, 4, 2, 2 };
+    BlitFixture f;
+    // Reference gets a wider pitch than the native width: the 565 row helpers
+    // are allowed to run past the last pixel, and a tight pitch would let that
+    // spill into the next row.
+    static u8 ref[8 * 2 * 4];
+    static u8 got[8 * 4 * 4];
+    blit_init_tables();
+
+    for (int i = 0; i < 8; i++) {
+        int surf = kSurfaces[i];
+        int bpp = kBpp[i];
+
+        InitFixture(&f, 0);
+        memset(ref, 0xAA, sizeof(ref));
+        bink_blit_to_buffer(&f.b, ref, 8 * bpp, 2, 0, 0, surf);
+
+        InitFixture(&f, 4);
+        memset(got, 0xAA, sizeof(got));
+        bink_blit_to_buffer(&f.b, got, 8 * bpp, 4, 0, 0, surf);
+
+        ExpectNnExpand(ref, got, 4, 2, bpp, 8 * bpp, 8 * bpp, 2, "mode4 surface");
+    }
+}
+
+// Same idea for a width-only scale, which exercises the scatter path that
+// replicates columns but not rows.
+TEST(ScaleSwitch, WidthOnlyScaleMatchesIdentityBlitOn16bpp) {
+    BlitFixture f;
+    static u8 ref[8 * 2 * 2];
+    static u8 got[8 * 2 * 2];
+    blit_init_tables();
+
+    InitFixture(&f, 0);
+    memset(ref, 0xAA, sizeof(ref));
+    bink_blit_to_buffer(&f.b, ref, 8 * 2, 2, 0, 0, BINKSURFACE565);
+
+    InitFixture(&f, 3);
+    memset(got, 0xAA, sizeof(got));
+    bink_blit_to_buffer(&f.b, got, 8 * 2, 2, 0, 0, BINKSURFACE565);
+
+    ExpectNnExpand(ref, got, 4, 2, 2, 8 * 2, 8 * 2, 1, "mode3 565");
 }

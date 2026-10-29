@@ -670,7 +670,7 @@ static void blit_dispatch(BINKSTRUCT* bink, void* buffer, int pitch,
     }
 }
 
-static int blit_surfbpp(int surf) {
+static BINK_NOINLINE int blit_surfbpp(int surf) {
     switch (surf) {
     case BINKSURFACEP8: return 1;
     case BINKSURFACE24:
