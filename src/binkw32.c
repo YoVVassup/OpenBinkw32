@@ -49,7 +49,7 @@ static BINKDEV* g_woDev = NULL;
 // flush/close above branch on it without seeing the struct yet.
 struct BINKDEV_DS;
 static struct BINKDEV_DS* g_dsDev = NULL;   // active DS device (drain branch)
-static int ds_pending_drain(void);
+static BINK_NOINLINE int ds_pending_drain(void);
 
 // Pending audio buffer — stores decoded audio between BinkDoFrame and BinkCopyToBuffer
 static s16* g_pendingAudio = NULL;
@@ -332,7 +332,7 @@ static BINK_NOINLINE void bink_audio_pending_pad(u32 targetBytes) {
 
 static volatile LONG g_audioSvcBusy = 0;
 
-static void bink_audio_service_body(HBINK bink) {
+static BINK_NOINLINE void bink_audio_service_body(HBINK bink) {
     BINKDEV* dev;
     u32* u;
     u32 pending, now;
@@ -445,7 +445,7 @@ static DWORD WINAPI bink_bg_start(LPVOID pkg) {
 }
 
 // orig sub_1000B440: package {entry, param, arg3, thread, tid}
-static void* bink_thread_spawn(BINKBGENTRY entry, u32 param, u32 arg3) {
+static BINK_NOINLINE void* bink_thread_spawn(BINKBGENTRY entry, u32 param, u32 arg3) {
     BINKTPOOL* t = (BINKTPOOL*)bink_malloc(sizeof(BINKTPOOL));
     if (!t) return NULL;
     t->entry = entry;
@@ -517,7 +517,7 @@ static void wo_apply_volume(BINKDEV* dev) {
 // the recovery gate entirely.  Our eager feed refills outside this slot, so the
 // availability answer is "any header the driver no longer owns", which is the
 // same predicate once a header has been through the queue.
-static s32 __stdcall wo_service(BINKDEV* dev) {
+static BINK_NOINLINE s32 __stdcall wo_service(BINKDEV* dev) {
     int i;
     if (!dev || dev->paused || !dev->open || !g_waveOut) return 0;
     if (dev->blockCount) {
@@ -749,8 +749,8 @@ static_assert(sizeof(BINKDEV_DS) == 0xBC, "BINKDEV_DS must stay 188 bytes (handl
 //   1004F1CC = shared primary buffer           -> g_dsPrimary
 //   1004F1D0 = (GetCaps().dwFlags>>5)&1 = SECONDARYSTEREO -> g_dsSecondaryStereo
 //   1004F1D4 = refcount                        -> g_dsRefCount
-static HWND bink_ds_find_hwnd(void);
-static int bink_ds_uninit(void);
+static BINK_NOINLINE HWND bink_ds_find_hwnd(void);
+static BINK_NOINLINE int bink_ds_uninit(void);
 static IDirectSound* g_ds = (IDirectSound*)(INT_PTR)-1;
 static HWND g_dsHwnd = NULL;
 static int g_dsAutoMode = 0;
@@ -888,7 +888,7 @@ static void ds_stop(BINKDEV_DS* dev) {
 }
 
 // Silence byte for the ctx's bit depth (orig EC0/B1D0/AE10: a2[20]/ctx[5]).
-static u8 ds_silence_byte(const BINKDEV_DS* dev) {
+static BINK_NOINLINE u8 ds_silence_byte(const BINKDEV_DS* dev) {
     return (dev->bits2 != 16) ? 0x80 : 0;
 }
 
@@ -1021,7 +1021,7 @@ static s32 __stdcall ds_setPause(BINKDEV* devv, s32 pause) {
 // stops the buffer, rewinds it to 0 and re-silence-fills it (off = mute for
 // orig's DS driver; the port's global g_soundOnOff mute is NOT touched here,
 // exactly like orig, which has no such flag in the DS path).
-static s32 __stdcall ds_setOnOff(BINKDEV* devv, s32 mode) {
+static BINK_NOINLINE s32 __stdcall ds_setOnOff(BINKDEV* devv, s32 mode) {
     BINKDEV_DS* dev = (BINKDEV_DS*)devv;
     if (mode == 1) {
         if (!dev->open) {
@@ -1093,7 +1093,7 @@ static int bink_ds_init(void) {
 }
 
 // orig 1002AAD0 — last ref releases the auto-created device.
-static int bink_ds_uninit(void) {
+static BINK_NOINLINE int bink_ds_uninit(void) {
     if (!--g_dsRefCount) {
         if (g_dsAutoMode) {
             if (g_ds && g_ds != (IDirectSound*)(INT_PTR)-1) {
@@ -1111,7 +1111,7 @@ static int bink_ds_uninit(void) {
 // is the fallback when nothing passes the filters; GetForegroundWindow is
 // the last resort when the desktop list is empty. The result is cached for
 // the lifetime of the process, exactly like orig's [1004F1B4].
-static HWND bink_ds_find_hwnd(void) {
+static BINK_NOINLINE HWND bink_ds_find_hwnd(void) {
     HWND h;
     DWORD pid;
     HINSTANCE hInst;
@@ -1256,7 +1256,7 @@ static s32 __stdcall bink_ds_devopen(void* devv, u32 freq, u32 bits,
 // contract as bink_audio_output_write: 1 = everything taken, 0 = defer the
 // remainder to the next flush. The pending ring counts FRAMES (samples per
 // channel); the DS slots speak BYTES. Called only under g_audioCS.
-static int ds_pending_drain(void) {
+static BINK_NOINLINE int ds_pending_drain(void) {
     BINKDEV_DS* dev = g_dsDev;
     const s16* src;
     int frameBytes, avail;
@@ -1295,7 +1295,7 @@ static int ds_pending_drain(void) {
 // through one AA10/AAD0 probe cycle, then hand back the DEVOPEN (1002AB00).
 // A non-zero param is a caller-provided IDirectSound*. Any failure returns
 // NULL so the caller can fall back (RA2 drops back to BinkOpenWaveOut).
-static void* __stdcall bink_ds_factory(void* param) {
+static BINK_NOINLINE void* __stdcall bink_ds_factory(void* param) {
     IDirectSound* v1 = g_ds;
     if (g_ds == (IDirectSound*)(INT_PTR)-1) {
         v1 = (IDirectSound*)param;
@@ -2027,7 +2027,7 @@ static u32 bink_compute_mem(BINKSTRUCT* b, u32 openFlags) {
 // the handle at :16031) and zeroes the first dword of six rings; we malloc one
 // zeroed block (whole-array zeroing is a safe superset — a fresh heap page is
 // zero in orig too) and free it in BinkClose.
-static void bink_realtime_rings_init(HBINK bink) {
+static BINK_NOINLINE void bink_realtime_rings_init(HBINK bink) {
     u32* u = (u32*)bink;
     u32* rings;
     int i;
@@ -2813,7 +2813,7 @@ s32 __stdcall BinkDoFrame(HBINK bink) { LOG_ORD(20);
 // then store the fresh sample at [0]. Ring order follows orig's push order:
 // +520 DoFrame stamp, +572 VideoDecomp, +576 AudioDecomp, +580 BlitTime,
 // io+48 ReadTime, io+52 IdleRead, io+56 BackRead.
-static void bink_realtime_rings_snapshot(HBINK bink, u32 t0) {
+static BINK_NOINLINE void bink_realtime_rings_snapshot(HBINK bink, u32 t0) {
     u32* u = (u32*)bink;
     u32* rr[7];
     u32 vals[7];
@@ -4963,22 +4963,22 @@ typedef HWND    (WINAPI *PFN_GetTopWindow)(HWND);
 static void dd_update_caps(void);
 static u32  dd_bit_selector(u32 a, u32 b);
 static LRESULT __stdcall dd_wnd_proc(HWND, UINT, WPARAM, LPARAM);
-static s32  dd_is_software_cursor(void* surface, void* hbrBackground);
+static BINK_NOINLINE s32  dd_is_software_cursor(void* surface, void* hbrBackground);
 static s32  dd_check_cursor(void* hwnd, s32 x, s32 y, s32 w, s32 h);
 static s32  dd_restore_cursor(s32 count);
 static void dd_set_resolution(s32 w, s32 h, s32 bpp);
-static void dd_check_winpos(void* buff, s32* x, s32* y);
-static s32  dd_set_offset(void* buff, s32 x, s32 y);
-static void dd_update_overlay(void* buff, s32 mode);
-static s32  dd_init_ddraw(void* hwnd, s32 excl);
-static void dd_load_ddraw(void);
+static BINK_NOINLINE void dd_check_winpos(void* buff, s32* x, s32* y);
+static BINK_NOINLINE s32  dd_set_offset(void* buff, s32 x, s32 y);
+static BINK_NOINLINE void dd_update_overlay(void* buff, s32 mode);
+static BINK_NOINLINE s32  dd_init_ddraw(void* hwnd, s32 excl);
+static BINK_NOINLINE void dd_load_ddraw(void);
 static void dd_release_ddraw(void);
-static s32  dd_apply_saved_mode(void* hwnd, s32 excl);
+static BINK_NOINLINE s32  dd_apply_saved_mode(void* hwnd, s32 excl);
 static void dd_release_mode_ref(void);
-static void* dd_create_overlay(u32 fourCC, s32 w, s32 h, s32 fillMode);
-static void dd_fill_buffer(void* ptr, s32 mode, s32 pitch, s32 w, s32 h);
-static void* dd_create_offscreen(u32 fourCC, s32 w, s32 h, s32 fillMode);
-static s32  dd_build_rgb_masks(void* hdc, void* masksOut);
+static BINK_NOINLINE void* dd_create_overlay(u32 fourCC, s32 w, s32 h, s32 fillMode);
+static BINK_NOINLINE void dd_fill_buffer(void* ptr, s32 mode, s32 pitch, s32 w, s32 h);
+static BINK_NOINLINE void* dd_create_offscreen(u32 fourCC, s32 w, s32 h, s32 fillMode);
+static BINK_NOINLINE s32  dd_build_rgb_masks(void* hdc, void* masksOut);
 static s32 dd_surface_type(void* surface);
 
 s32 __stdcall BinkDDSurfaceType(void* param) {
@@ -5036,7 +5036,7 @@ s32 __stdcall BinkDX9SurfaceType(void* param) { (void)param; return 0; }
  * ========================================================================== */
 
 /* 10006AC0 — load DDRAW.DLL + DirectDrawCreate. */
-static void dd_load_ddraw(void) {
+static BINK_NOINLINE void dd_load_ddraw(void) {
     UINT prevMode = SetErrorMode(SEM_FAILCRITICALERRORS);
     HMODULE hmod = LoadLibraryA(kDDrawDll);
     SetErrorMode(prevMode);
@@ -5141,7 +5141,7 @@ static LRESULT __stdcall dd_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
 }
 
 /* 10005980 — probe whether a GDI software cursor is being used. */
-static s32 dd_is_software_cursor(void* surface, void* hbrBackground) {
+static BINK_NOINLINE s32 dd_is_software_cursor(void* surface, void* hbrBackground) {
     unsigned char desc[0x6C];
     void** vtbl;
     HRESULT hr;
@@ -5292,7 +5292,7 @@ static void dd_set_resolution(s32 w, s32 h, s32 bpp) {
 }
 
 /* 10005DB0 — clamp window position to screen / byte-align per bytespp. */
-static void dd_check_winpos(void* buff, s32* x, s32* y) {
+static BINK_NOINLINE void dd_check_winpos(void* buff, s32* x, s32* y) {
     BINKBUFFER* b = (BINKBUFFER*)buff;
     if (!b) return;
     if (x) {
@@ -5321,7 +5321,7 @@ static void dd_check_winpos(void* buff, s32* x, s32* y) {
 }
 
 /* 10005E60 — set screen offset; kicks UpdateOverlay for overlays. */
-static s32 dd_set_offset(void* buff, s32 x, s32 y) {
+static BINK_NOINLINE s32 dd_set_offset(void* buff, s32 x, s32 y) {
     BINKBUFFER* b = (BINKBUFFER*)buff;
     POINT pt;
     if (!b) return 0;
@@ -5338,7 +5338,7 @@ static s32 dd_set_offset(void* buff, s32 x, s32 y) {
 }
 
 /* 10005EE0 — show/hide/position an overlay via IDirectDrawSurface7::UpdateOverlay. */
-static void dd_update_overlay(void* buff, s32 mode) {
+static BINK_NOINLINE void dd_update_overlay(void* buff, s32 mode) {
     BINKBUFFER* b = (BINKBUFFER*)buff;
     void** vtbl;
     u32 flags;
@@ -5406,7 +5406,7 @@ static void dd_release_mode_ref(void) {
 }
 
 /* 10006DB0 — create an overlay surface with the given fourCC. */
-static void* dd_create_overlay(u32 fourCC, s32 w, s32 h, s32 fillMode) {
+static BINK_NOINLINE void* dd_create_overlay(u32 fourCC, s32 w, s32 h, s32 fillMode) {
     unsigned char desc[0x6C];
     void* surf = NULL;
     void** vtbl;
@@ -5440,7 +5440,7 @@ static void* dd_create_overlay(u32 fourCC, s32 w, s32 h, s32 fillMode) {
 }
 
 /* 10006EA0 — fill a locked buffer. mode (low 4 bits) selects the fill pattern. */
-static void dd_fill_buffer(void* ptr, s32 mode, s32 pitch, s32 w, s32 h) {
+static BINK_NOINLINE void dd_fill_buffer(void* ptr, s32 mode, s32 pitch, s32 w, s32 h) {
     static const u8 modeTable[16] = {0,1,5,1,5,5,5,5,5,1,1,1,1,2,3,4};
     u8 kind;
     u8* p = (u8*)ptr;
@@ -5493,7 +5493,7 @@ static void dd_fill_buffer(void* ptr, s32 mode, s32 pitch, s32 w, s32 h) {
 
 /* 10007090 — create an off-screen surface. fourCC: 0=video RGB, 1=system RGB,
  * >0x10=fourCC code; fillMode selects the 6EA0 fill pattern. */
-static void* dd_create_offscreen(u32 fourCC, s32 w, s32 h, s32 fillMode) {
+static BINK_NOINLINE void* dd_create_offscreen(u32 fourCC, s32 w, s32 h, s32 fillMode) {
     unsigned char desc[0x6C];
     void* surf = NULL;
     void** vtbl;
@@ -5533,7 +5533,7 @@ static void* dd_create_offscreen(u32 fourCC, s32 w, s32 h, s32 fillMode) {
 
 /* 10007190 — build RGB masks from the current display; returns fill-mode
  * class: 1/3 for >16bpp (3=24bpp), 10=565, 9=555 (incl. probe failure). */
-static s32 dd_build_rgb_masks(void* hdcArg, void* masksOut) {
+static BINK_NOINLINE s32 dd_build_rgb_masks(void* hdcArg, void* masksOut) {
     HDC hdc = (HDC)hdcArg;
     u32* m = (u32*)masksOut;
     if (g_bytespp > 2) {
@@ -5574,7 +5574,7 @@ static s32 dd_build_rgb_masks(void* hdcArg, void* masksOut) {
 /* 100068D0 — create IDirectDraw + primary surface. Callers branch on
  * g_ddraw, not on the return. Failure paths Release g_ddraw WITHOUT
  * nulling it (orig dangling-pointer behaviour, mirrored on purpose). */
-static s32 dd_init_ddraw(void* hwnd, s32 excl) {
+static BINK_NOINLINE s32 dd_init_ddraw(void* hwnd, s32 excl) {
     unsigned char desc[0x6C];
     void** vtbl;
     HRESULT hr;
@@ -5649,7 +5649,7 @@ static s32 dd_init_ddraw(void* hwnd, s32 excl) {
 /* 10006B50 — apply a saved display mode (from BinkBufferSetResolution).
  * callee-cleaned (caller add esp,8). g_resBpp doubles as family code 1/2/3
  * for exclusive-mode bpp rotation (same tables as 68D0). */
-static s32 dd_apply_saved_mode(void* hwnd, s32 excl) {
+static BINK_NOINLINE s32 dd_apply_saved_mode(void* hwnd, s32 excl) {
     DEVMODEA dm;
     HDC hdc;
     s32 family, bpp;

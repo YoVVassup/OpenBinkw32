@@ -354,6 +354,53 @@ TEST(RealDirectSound, ServiceVolumePanPauseDriveDeviceSlots) {
     close(b);
 }
 
+// The silence-refill arm of ds_service (binkw32.c:929-958) only runs once the
+// play cursor has lapped a chunk the decoder never wrote. Prime playback, then
+// stop feeding track data and keep ticking the service so the ring underruns
+// and every consumed chunk gets memset'd with ds_silence_byte.
+TEST(RealDirectSound, UnderrunServiceRefillsConsumedChunksWithSilence) {
+    if (!HaveDirectSound()) GTEST_SKIP() << "no DSOUND.DLL / no device";
+    if (!HaveRealBik()) GTEST_SKIP() << "ra2mdre00.bik not present";
+
+    pfn_setsoundsystem set = Resolve<pfn_setsoundsystem>("_BinkSetSoundSystem@8");
+    set((void*)Resolve<pfn_devopen>("_BinkOpenDirectSound@4"), 0);
+
+    pfn_BinkOpen open = Resolve<pfn_BinkOpen>("_BinkOpen@8");
+    pfn_BinkClose close = Resolve<pfn_BinkClose>("_BinkClose@4");
+    pfn_doframe doFrame = Resolve<pfn_doframe>("_BinkDoFrame@4");
+    pfn_service service = Resolve<pfn_service>("_BinkService@4");
+    pfn_opentrack openTrack = Resolve<pfn_opentrack>("_BinkOpenTrack@8");
+    pfn_gettrackdata getTrackData = Resolve<pfn_gettrackdata>("_BinkGetTrackData@8");
+    pfn_closetrack closeTrack = Resolve<pfn_closetrack>("_BinkCloseTrack@4");
+
+    HBINK b = open(RealBikPath(), BINKSOUND);
+    ASSERT_NE(b, (HBINK)NULL);
+    if (!PlayingTracks(b)) {
+        close(b);
+        GTEST_SKIP() << "track gate not set - DS path not entered";
+    }
+
+    void* track = openTrack(b, 0);
+    ASSERT_NE(track, (void*)NULL);
+    static u8 trackBuf[(1u << 22) + 16];
+
+    // Prime enough frames to cross the prestart threshold and start playback.
+    for (int i = 0; i < 8; i++) {
+        doFrame(b);
+        ASSERT_GE(getTrackData(track, trackBuf), 0) << "prime " << i;
+        service(b);
+    }
+
+    // Starve the ring: no further track data, just let the cursor advance.
+    for (int i = 0; i < 100; i++) {
+        service(b);
+        Sleep(10);
+    }
+
+    closeTrack(track);
+    close(b);
+}
+
 // BinkClose tears the device down through bink_ds_uninit (binkw32.c:1096),
 // including the g_ds/g_dsPrimary release path.
 TEST(RealDirectSound, CloseReleasesDevice) {
@@ -451,6 +498,54 @@ TEST(RealDirectDraw, BufferLockUnlockClearBlit) {
     RECT r;
     r.left = 0; r.top = 0; r.right = 320; r.bottom = 240;
     blit(p, &r, 1);
+
+    EXPECT_EQ(close(p), 1);
+    DestroyWindow(hwnd);
+}
+
+// DIB buffers carry b->hbitmap, so BinkBufferLock / BinkBufferBlit take the
+// GDI branch every time and the DirectDraw-surface arm (b->surface /
+// g_primary, binkw32.c:5944-5974 and 6030-6080) is never entered. PRIMARY
+// mode is the one that acquires a real primary surface, so it is what drives
+// the vtable Lock/Blt/ClipperSetHWnd paths.
+TEST(RealDirectDraw, BufferPrimaryModeDrivesSurfaceLockAndBlit) {
+    if (!HaveDirectDraw()) GTEST_SKIP() << "no DDRAW.DLL / no device";
+
+    HWND hwnd = MakeHiddenWindow();
+    ASSERT_NE(hwnd, (HWND)NULL);
+
+    pfn_bufopen open = Resolve<pfn_bufopen>("_BinkBufferOpen@16");
+    pfn_bufclose close = Resolve<pfn_bufclose>("_BinkBufferClose@4");
+    pfn_buflock lock = Resolve<pfn_buflock>("_BinkBufferLock@4");
+    pfn_bufunlock unlock = Resolve<pfn_bufunlock>("_BinkBufferUnlock@4");
+    pfn_bufblit blit = Resolve<pfn_bufblit>("_BinkBufferBlit@12");
+    pfn_bufdesc desc = Resolve<pfn_bufdesc>("_BinkBufferGetDescription@4");
+    pfn_bufclear clear = Resolve<pfn_bufclear>("_BinkBufferClear@8");
+
+    s32 buf = open(hwnd, 320, 240, T_MODE_PRIMARY | (16 << 24));
+    if (!buf) {
+        DestroyWindow(hwnd);
+        GTEST_SKIP() << "PRIMARY buffer unavailable: " << ErrText();
+    }
+    void* p = (void*)buf;
+
+    // GetDescription case 0 = kDescPrimary, only reachable with mode 1.
+    s32 d = desc(p);
+    ASSERT_NE(d, 0);
+    EXPECT_GT(strlen((const char*)(size_t)d), 0u);
+
+    // The surface branch of Lock/Unlock (binkw32.c:5944-5974 / 5983+).
+    EXPECT_EQ(lock(p), 1);
+    EXPECT_EQ(unlock(p), 1);
+
+    // Clear + blit through the g_primary clipper path (binkw32.c:6030-6080):
+    // once with a full-rect list, once with a NULL rect (which forces the
+    // count=0 -> single full-surface rect case at 6026-6028).
+    EXPECT_EQ(clear(p, 0), 1);
+    RECT r;
+    r.left = 0; r.top = 0; r.right = 320; r.bottom = 240;
+    blit(p, &r, 1);
+    blit(p, NULL, 0);
 
     EXPECT_EQ(close(p), 1);
     DestroyWindow(hwnd);

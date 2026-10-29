@@ -739,6 +739,19 @@ TEST(AudioOutput, RealFileDecodePushesPcmIntoWaveOut) {
     EXPECT_EQ(waveOutGetPosition(hw, &mt, sizeof(mt)), (MMRESULT)MMSYSERR_NOERROR);
     EXPECT_GT(mt.u.sample, 0u) << "no PCM reached the waveOut device";
 
+    // Full drain: once EVERY waveOut header reports WHDR_DONE, wo_service
+    // takes the reset branch (binkw32.c:524-532) that clears blockCount,
+    // blockBytesDone, lastBlock and curBlock. That branch only runs when
+    // BinkService keeps ticking after playback has caught up, so the loop
+    // has to outlast the queued PCM.
+    pfn_service service = Resolve<pfn_service>("_BinkService@4");
+    for (int i = 0; i < 100 && Dev(b)->blockCount != 0; i++) {
+        Sleep(20);
+        service(b);
+    }
+    EXPECT_EQ(Dev(b)->blockCount, 0u)
+        << "wo_service never drained the waveOut headers to WHDR_DONE";
+
     VirtualFree(buffer, 0, MEM_RELEASE);
     CloseBik(b);
 }

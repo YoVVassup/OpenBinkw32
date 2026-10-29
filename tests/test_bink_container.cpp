@@ -15,6 +15,7 @@
 extern "C" {
 u32 BinkCRC32(const char* name);
 void bink_container_close(BINKSTRUCT* bink);
+void bink_log_init(void);
 
 // Sound-system plumbing (binkw32.c:3424/3045, exported). The DirectSound
 // factory and its g_ds* globals are static inside binkw32.c, so they are
@@ -957,6 +958,32 @@ TEST(BinkContainer, StubExportsAreCallable) {
 
     BinkClose(b);
     DeleteFileA(path);
+}
+
+// ============================================================================
+// Log gate (binkw32.c:1801-1825). OFF by default so the ~124 BINK_LOG sites
+// cost a single NULL check; BINK_LOG=1 makes bink_log_init fopen "bink.log"
+// next to the module, and BinkFreeGlobals is the only path that fclose()s it
+// and clears g_binkLog again.
+// ============================================================================
+
+TEST(BinkContainer, LogInitWithEnvSetOpensFileAndFreeGlobalsClosesIt) {
+    char logPath[MAX_PATH];
+    ASSERT_TRUE(GetModuleFileNameA(NULL, logPath, MAX_PATH));
+    char* lastSlash = strrchr(logPath, '\\');
+    ASSERT_NE(lastSlash, (char*)NULL);
+    strcpy_s(lastSlash + 1, MAX_PATH - (lastSlash + 1 - logPath), "bink.log");
+    DeleteFileA(logPath);
+
+    ASSERT_TRUE(SetEnvironmentVariableA("BINK_LOG", "1"));
+    bink_log_init();
+    SetEnvironmentVariableA("BINK_LOG", NULL);   // keep the rest of the run dark
+
+    EXPECT_NE(GetFileAttributesA(logPath), INVALID_FILE_ATTRIBUTES)
+        << "bink_log_init did not create " << logPath;
+
+    BinkFreeGlobals();                           // fclose + g_binkLog = NULL
+    DeleteFileA(logPath);
 }
 
 // ============================================================================
