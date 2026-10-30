@@ -1178,7 +1178,7 @@ static void bink_idct_put(uint8_t* dst, int stride, int32_t block[64])
     }
 }
 
-static void bink_idct_add(uint8_t* dst, int stride, int32_t block[64])
+static BINK_NOINLINE void bink_idct_add(uint8_t* dst, int stride, int32_t block[64])
 {
     int i, j, temp[64];
 
@@ -1392,7 +1392,7 @@ static int decode_sub_block(BINKVIDEODECODER* dec, BINKBITSTREAM* bs,
 // (simplified version of FFmpeg's binkdsp.scale_block)
 // ============================================================================
 
-static void scale_block(const uint8_t* ublock, uint8_t* dst, int stride) {
+static BINK_NOINLINE void scale_block(const uint8_t* ublock, uint8_t* dst, int stride) {
     int i, j;
     for (j = 0; j < 8; j++) {
         for (i = 0; i < 8; i++) {

@@ -590,6 +590,37 @@ TEST(VideoDecoder, DecodeFrameScaledRunOverflowFailsPlaneAndFills128) {
     bink_video_decoder_free(&dec);
 }
 
+TEST(VideoDecoder, DecodePlaneScaledDefaultSubBlockUpscalesWithScaleBlock) {
+    BINKVIDEODECODER dec;
+    ASSERT_EQ(bink_video_decoder_init(&dec, 16, 16, 30, 1), 1);
+    memset(dec.yPlane, 0xAA, (size_t)dec.yStride * 16);
+
+    BitPacker p;
+    PutTrees(p, 0);                                          // 92
+    p.put(1, 10); p.put(1, 1); p.put(1, 4);                 // BT  t=1 literal SCALED
+    p.put(1, 10); p.put(1, 1); p.put(0, 4);                 // SBT t=1 literal 0 -> default
+    p.put(0, 10); p.put(0, 10); p.put(0, 10); p.put(0, 10);
+    p.put(0, 10); p.put(0, 10); p.put(0, 10);               // CLR PAT X Y IDC IEDC RUN
+    p.put(1, 10); p.put(1, 1); p.put(1, 4);                 // row 1 BT (odd row is skipped)
+    p.put(1, 10); p.put(1, 1); p.put(0, 4);                 // row 1 SBT
+    p.put(0, 10); p.put(0, 10); p.put(0, 10); p.put(0, 10);
+    p.put(0, 10); p.put(0, 10); p.put(0, 10);
+    p.putZeroBytes(16);
+
+    BINKBITSTREAM bs;
+    InitBs(&bs, p);
+    EXPECT_EQ(bink_decode_plane(&dec, dec.yPlane, dec.refY,
+                                dec.yStride, 16, 16, 0, &bs), 0);
+
+    int zeros = 0;
+    for (int j = 0; j < 16; ++j)
+        for (int i = 0; i < 16; ++i)
+            if (dec.yPlane[j * dec.yStride + i] == 0) zeros++;
+    EXPECT_EQ(zeros, 256) << "scale_block upscaled the zero ublock over 16x16";
+
+    bink_video_decoder_free(&dec);
+}
+
 // One row where BT/CLR/PAT/X/Y/RUN each overflow their bundle-data capacity
 // (t past data_end: [bt/clr/x/pat/run-reason] A guards), the SBT huff run
 // overruns its count (RLE guard), X takes the sign branch and RUN uses the

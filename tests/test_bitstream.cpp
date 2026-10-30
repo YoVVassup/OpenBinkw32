@@ -66,6 +66,35 @@ TEST(Bitstream, Read32Bits) {
     EXPECT_EQ(val, 0x12345678u);
 }
 
+TEST(Bitstream, ExhaustedLiveBufferRaisesError) {
+    uint8_t data[4] = {0xFF, 0xFF, 0xFF, 0xFF};
+    BINKBITSTREAM bs = {0};
+    bs.buffer = data;
+    bs.bufferRemaining = 4;
+
+    EXPECT_EQ(bink_bs_read_bits(&bs, 32), 0xFFFFFFFFu);
+    EXPECT_EQ(bs.bufferRemaining, 0);
+    EXPECT_EQ(bs.error, 0);
+
+    EXPECT_EQ(bink_bs_read_bit(&bs), 0);
+    EXPECT_EQ(bs.error, 1);
+    EXPECT_EQ(bink_bs_bits_left(&bs), 0);
+}
+
+TEST(Bitstream, PartialRefillExhaustionRaisesError) {
+    uint8_t data[3] = {0x01, 0x02, 0x03};
+    BINKBITSTREAM bs = {0};
+    bs.buffer = data;
+    bs.bufferRemaining = 3;
+
+    EXPECT_EQ(bink_bs_read_bits(&bs, 24), 0x030201u);
+    EXPECT_EQ(bs.bufferRemaining, 0);
+    EXPECT_EQ(bs.error, 0);
+
+    EXPECT_EQ(bink_bs_read_bit(&bs), 0);
+    EXPECT_EQ(bs.error, 1);
+}
+
 TEST(Bitstream, PeekBits) {
     uint8_t data[4] = {0xAA, 0x00, 0x00, 0x00};
     BINKBITSTREAM bs = {0};

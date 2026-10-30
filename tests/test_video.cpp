@@ -291,3 +291,46 @@ TEST(Video, DecodeAllFramesOfGrayFixture) {
     free(buffer);
     BinkClose(b);
 }
+
+#include <windows.h>
+#include "../include/bink_log.h"
+
+TEST(Video, LogEnabledDecodeRunsEveryLogSite) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/bik_gray_flag.bik", BINK_TEST_FIXTURE_DIR);
+    FILE* probe = fopen(path, "rb");
+    if (!probe)
+        GTEST_SKIP() << "bik_gray_flag.bik not present at " << path;
+    fclose(probe);
+
+    SetEnvironmentVariableA("BINK_LOG", "1");
+    BinkFreeGlobals();
+    bink_log_init();
+    SetEnvironmentVariableA("BINK_LOG", NULL);
+    EXPECT_NE(g_binkLog, (FILE*)NULL) << "BINK_LOG=1 must open bink.log";
+
+    HBINK b = BinkOpen(path, 0);
+    EXPECT_NE(b, (HBINK)NULL);
+
+    if (b) {
+        BINKSUMMARY summary;
+        memset(&summary, 0, sizeof(summary));
+        BinkGetSummary(b, &summary);
+        const int w = summary.Width, h = summary.Height;
+        const int pitch = (w * 2 + 15) & ~15;
+        void* buffer = malloc((size_t)pitch * h);
+        if (buffer) {
+            for (int i = 0; i < summary.TotalFrames; i++) {
+                EXPECT_EQ(BinkDoFrame(b), 0) << "frame " << i;
+                BinkGetRects(b, 0);
+                BinkCopyToBuffer(b, buffer, pitch, h, 0, 0, BINKSURFACE565);
+                BinkNextFrame(b);
+            }
+            free(buffer);
+        }
+        BinkClose(b);
+    }
+
+    BinkFreeGlobals();
+    EXPECT_EQ(g_binkLog, (FILE*)NULL) << "BinkFreeGlobals must close the log";
+}

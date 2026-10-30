@@ -5191,6 +5191,8 @@ static BINK_NOINLINE s32 dd_is_software_cursor(void* surface, void* hbrBackgroun
     wc.hbrBackground = NULL;                /* orig leaves bg NULL */
     wc.lpszClassName = kMouseClassA;
     RegisterClassA(&wc);
+    pt1.x = 0;
+    pt1.y = 0;
     GetCursorPos(&pt1);
     hwnd = CreateWindowExA(8, kMouseClassA, kMouseClassB, 0x90000000,
                            pt1.x - 16, pt1.y - 16, 32, 32,

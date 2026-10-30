@@ -1032,6 +1032,38 @@ TEST(BinkBlit, Mode10qStaysByteExact) {
     for (int i = 0; i < 8; ++i) EXPECT_EQ(buf32[i], 0x00A409FEu) << "px " << i;
 }
 
+TEST(BinkBlit, EverySurfaceTypeRunsIn27gAndRbinvert) {
+    static const int kTypes[] = {
+        BINKSURFACE24, BINKSURFACE24R, BINKSURFACE32, BINKSURFACE32R,
+        BINKSURFACE32A, BINKSURFACE32RA, BINKSURFACE4444, BINKSURFACE5551,
+        BINKSURFACE555, BINKSURFACE565, BINKSURFACE655, BINKSURFACE664,
+        BINKSURFACEYUY2, BINKSURFACEUYVY, BINKSURFACEYV12, BINKSURFACEP8
+    };
+    BinkConfig saved = g_binkConfig;
+    BINKSTRUCT b;
+    u8 ypl[4 * 2], upl[2], vpl[2], apl[4 * 2];
+    static u8 buf[256];
+
+    memset(ypl, 88, sizeof(ypl));
+    memset(upl, 213, sizeof(upl));
+    memset(vpl, 179, sizeof(vpl));
+    memset(apl, 0x40, sizeof(apl));
+
+    for (int pass = 0; pass < 4; ++pass) {
+        strcpy_s(g_binkConfig.blit_mode, (pass < 2) ? "27g" : "10q");
+        for (size_t t = 0; t < sizeof(kTypes) / sizeof(kTypes[0]); ++t) {
+            memset(&b, 0, sizeof(b));
+            b.Width = 4; b.Height = 2;
+            b.yStride = 4; b.uvStride = 2;
+            b.YPlane = ypl; b.UPlane = upl; b.VPlane = vpl; b.APlane = apl;
+            b.BinkType = (pass & 1) ? BINKRBINVERT : 0;
+            memset(buf, 0, sizeof(buf));
+            bink_blit_to_buffer(&b, buf, 64, 2, 0, 0, kTypes[t]);
+        }
+    }
+    g_binkConfig = saved;
+}
+
 TEST(BinkBlit, Sse2RowMatchesScalarOnRandomData) {
     unsigned int seed = 0xC0FFEEu;
     int widths[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129};

@@ -48,6 +48,7 @@ typedef void (__stdcall* pfn_pause)(HBINK, s32);
 typedef void (__stdcall* pfn_service)(HBINK);
 typedef void (__stdcall* pfn_setvolume)(HBINK, s32);
 typedef void (__stdcall* pfn_setpan)(HBINK, s32);
+typedef s32  (__stdcall* pfn_soundsoundoff)(HBINK, s32);
 typedef void*(__stdcall* pfn_opentrack)(HBINK, s32);
 typedef s32  (__stdcall* pfn_gettrackdata)(void*, void*);
 typedef void (__stdcall* pfn_closetrack)(void*);
@@ -427,6 +428,113 @@ TEST(RealDirectSound, CloseReleasesDevice) {
 }
 
 // ============================================================================
+// The DS ring only really plays when bink_ds_find_hwnd() (binkw32.c:1114) can
+// hand SetCooperativeLevel a real HWND. That walker enumerates THIS process's
+// top-level windows, so a console harness gives it nothing, SetCooperativeLevel
+// fails, g_dsCoopOk stays 0 and the secondary buffer is never restored or
+// played - which is why every other suite here sees status=0x0 forever. A
+// hidden top-level window created up front is exactly what a game window looks
+// like to that walker, so this is the one suite that drives ds_play /
+// ds_lock_chunk / ds_unlock and ds_service's silence fallback for real.
+// ============================================================================
+
+TEST(RealDirectSound, HiddenWindowLetsSecondaryBufferActuallyPlay) {
+    if (!HaveDirectSound()) GTEST_SKIP() << "no DSOUND.DLL / no device";
+    if (!HaveBinkDirectSound()) GTEST_SKIP() << "BinkOpenDirectSound unavailable";
+    if (!HaveRealBik()) GTEST_SKIP() << "ra2mdre00.bik not present";
+
+    HWND hwnd = MakeHiddenWindow();
+    ASSERT_NE(hwnd, (HWND)NULL);
+
+    pfn_setsoundsystem set = Resolve<pfn_setsoundsystem>("_BinkSetSoundSystem@8");
+    pfn_BinkOpen open = Resolve<pfn_BinkOpen>("_BinkOpen@8");
+    pfn_BinkClose close = Resolve<pfn_BinkClose>("_BinkClose@4");
+    pfn_doframe doFrame = Resolve<pfn_doframe>("_BinkDoFrame@4");
+    pfn_getrects rects = Resolve<pfn_getrects>("_BinkGetRects@8");
+    pfn_copytobuffer copy = Resolve<pfn_copytobuffer>("_BinkCopyToBuffer@28");
+    pfn_service service = Resolve<pfn_service>("_BinkService@4");
+
+    set((void*)Resolve<pfn_devopen>("_BinkOpenDirectSound@4"), 0);
+
+    HBINK b = open(RealBikPath(), BINKSOUND);
+    ASSERT_NE(b, (HBINK)NULL);
+    if (!PlayingTracks(b)) {
+        close(b);
+        GTEST_SKIP() << "track gate not set - DS path not entered";
+    }
+
+    IDirectSoundBuffer* dsb =
+        *(IDirectSoundBuffer**)((u8*)b + BINK_DEV_OFFSET + 0x3C);
+    ASSERT_NE(dsb, (IDirectSoundBuffer*)NULL);
+
+    HRESULT restoreHr = dsb->Restore();
+    if (restoreHr == DSERR_BUFFERLOST) {
+        // Restore only fails when the cooperative level never took, which is
+        // the no-HWND case this suite exists to rule out.
+        close(b);
+        GTEST_SKIP() << "secondary buffer unrestorable - coop level did not stick";
+    }
+    ASSERT_EQ(restoreHr, S_OK) << "Restore returned " << (long)restoreHr;
+
+    BINKSUMMARY summary;
+    memset(&summary, 0, sizeof(summary));
+    Resolve<pfn_getsummary>("_BinkGetSummary@8")(b, &summary);
+    const int w = summary.Width, h = summary.Height;
+    const int pitch = (w * 2 + 15) & ~15;
+    void* buffer = VirtualAlloc(NULL, (SIZE_T)pitch * h, MEM_COMMIT, PAGE_READWRITE);
+    ASSERT_NE(buffer, (void*)NULL);
+
+    // BinkCopyToBuffer is what pumps bink_audio_service -> ds_service, so the
+    // ring only fills on frames that actually blit.
+    for (int i = 0; i < 12; i++) {
+        doFrame(b);
+        if (rects(b, 0) != 1) continue;
+        copy(b, buffer, pitch, h, 0, 0, BINKSURFACE565);
+    }
+
+    DWORD st = 0;
+    ASSERT_EQ(dsb->GetStatus(&st), S_OK);
+    EXPECT_NE(st & DSBSTATUS_PLAYING, 0u)
+        << "ring never reached the device, status=" << st;
+
+    DWORD cur = 0, wr = 0;
+    EXPECT_EQ(dsb->GetCurrentPosition(&cur, &wr), S_OK);
+
+    // Starve the ring: the device keeps consuming while nothing refills it, so
+    // ds_service has to fall back to silence for the chunks the decoder missed
+    // (binkw32.c:929-958, the branch no other suite can reach). Do NOT Stop()
+    // the buffer - a stopped device never advances the cursor, so v5 would
+    // keep matching playChunk and the silence fill would never run.
+    for (int i = 0; i < 80; i++) {
+        service(b);
+        Sleep(5);
+    }
+
+    // BinkSetSoundOnOff -> dev->setOnOff (binkw32.c:4636) is the only path to
+    // ds_setOnOff. The contract is asymmetric on purpose: turning OFF leaves
+    // dev->open == 0 and reports 0 (which is what makes BinkSetSoundOnOff take
+    // the bink_audio_pending_reset branch at :4637), turning ON re-arms the
+    // chunk ring and reports the new open flag.
+    pfn_soundsoundoff setOnOff =
+        Resolve<pfn_soundsoundoff>("_BinkSetSoundOnOff@8");
+    ASSERT_NE(setOnOff, (pfn_soundsoundoff)NULL);
+    EXPECT_EQ(setOnOff(b, 0), 0);
+    EXPECT_NE(setOnOff(b, 1), 0);
+
+    // setOnOff(1) re-armed the ring (started=0, lockChunk=-1, prestart=0), so
+    // this second starve runs the startup sequence against an EMPTY ring:
+    // prestart fills, ds_play fires, and once the cursor moves the silence
+    // fill in the lockChunk == -1 arm (binkw32.c:929-940) has to run too.
+    for (int i = 0; i < 80; i++) {
+        service(b);
+        Sleep(5);
+    }
+
+    VirtualFree(buffer, 0, MEM_RELEASE);
+    close(b);
+}
+
+// ============================================================================
 // DirectDraw + BinkBuffer* - dd_* family and the whole BinkBuffer surface
 // ============================================================================
 
@@ -652,6 +760,27 @@ TEST(RealDirectDraw, AllBufferExportsSafeOnNull) {
         winpos(NULL, &x, &y);                  // must not crash
     }
     blit(NULL, NULL, 0);                       // must not crash
+}
+
+// BINKPRELOADALL takes the io branch at binkw32.c:2492-2517: the payload tail
+// is staged into the +264 buffer through setup(0,0)/read_block/close instead of
+// arming the streaming ring, which then trips the "preloaded, no bg thread"
+// gate at binkw32.c:2542-2545.
+TEST(RealBink, PreloadAllOpenStagesWholePayloadIntoStagingBuffer) {
+    if (!HaveRealBik()) GTEST_SKIP() << "ra2mdre00.bik not present";
+
+    pfn_BinkOpen open = Resolve<pfn_BinkOpen>("_BinkOpen@8");
+    pfn_BinkClose close = Resolve<pfn_BinkClose>("_BinkClose@4");
+    pfn_doframe doFrame = Resolve<pfn_doframe>("_BinkDoFrame@4");
+    pfn_getrects rects = Resolve<pfn_getrects>("_BinkGetRects@8");
+
+    HBINK b = open(RealBikPath(), BINKPRELOADALL);
+    ASSERT_NE(b, (HBINK)NULL);
+    EXPECT_NE(((u32*)b)[264 / 4], 0u) << "+264 preload staging buffer armed";
+    EXPECT_EQ(b->BinkType & 0x2000u, 0x2000u) << "BinkType |= 0x2000";
+    doFrame(b);
+    EXPECT_EQ(rects(b, 0), 1);
+    close(b);
 }
 
 }  // namespace

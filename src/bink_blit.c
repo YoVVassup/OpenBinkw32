@@ -412,7 +412,7 @@ static void blit_yuv_to_rgb565(BINKSTRUCT* bink, u8* dst, int pitch,
 // RGB888
 // ============================================================================
 
-static int blit_alpha(BINKSTRUCT* bink, int row, int col) {
+static BINK_NOINLINE int blit_alpha(BINKSTRUCT* bink, int row, int col) {
     if (!bink->APlane) return 0;
     return bink->APlane[row * bink->yStride + col];
 }

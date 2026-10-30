@@ -840,16 +840,18 @@ TEST(BinkContainer, OpenRejectsAnEmptyName) {
 // (GetPixelFormat) and classifies the DDPIXELFORMAT masks it writes back.
 // ============================================================================
 
-static unsigned g_ddBits, g_ddR, g_ddG, g_ddB;
+static unsigned g_ddBits, g_ddR, g_ddG, g_ddB, g_ddA, g_ddFourcc;
 static HRESULT g_ddHr = 0;
 
 static HRESULT __stdcall fake_get_pixel_format(void* self, void* ddpf) {
     (void)self;
     if (g_ddHr < 0) return g_ddHr;
+    *(unsigned*)((u8*)ddpf + 8)  = g_ddFourcc;
     *(unsigned*)((u8*)ddpf + 12) = g_ddBits;
     *(unsigned*)((u8*)ddpf + 16) = g_ddR;
     *(unsigned*)((u8*)ddpf + 20) = g_ddG;
     *(unsigned*)((u8*)ddpf + 24) = g_ddB;
+    *(unsigned*)((u8*)ddpf + 28) = g_ddA;
     return 0;
 }
 
@@ -880,6 +882,24 @@ TEST(BinkContainer, DDSurfaceTypeClassifiesPixelFormats) {
     EXPECT_EQ(BinkDDSurfaceType(&surf), 4);   // A8R8G8B8 masks
     g_ddBits = 8;
     EXPECT_EQ(BinkDDSurfaceType(&surf), 0);   // paletted
+
+    g_ddBits = 16; g_ddA = 0; g_ddFourcc = 0;
+    g_ddR = 0xFC00; g_ddG = 0x03E0; g_ddB = 0x001F;
+    EXPECT_EQ(BinkDDSurfaceType(&surf), 11);  // RGB655
+    g_ddG = 0x03F0; g_ddB = 0x000F;
+    EXPECT_EQ(BinkDDSurfaceType(&surf), 12);  // RGB664
+    g_ddA = 0xF000; g_ddR = 0x0F00; g_ddG = 0x00F0; g_ddB = 0x000F;
+    EXPECT_EQ(BinkDDSurfaceType(&surf), 7);   // ARGB4444
+    g_ddA = 0x8000; g_ddR = 0x7C00; g_ddG = 0x03E0; g_ddB = 0x001F;
+    EXPECT_EQ(BinkDDSurfaceType(&surf), 8);   // ARGB1555
+
+    g_ddBits = 32; g_ddG = 0x00FF00; g_ddB = 0x0000FF;
+    g_ddA = 0xFF000000u; g_ddR = 0xFF0000;
+    EXPECT_EQ(BinkDDSurfaceType(&surf), 5);   // 32bpp with alpha, rmask 0xFF0000
+    g_ddR = 0x000000FFu;
+    EXPECT_EQ(BinkDDSurfaceType(&surf), 6);   // 32bpp with alpha, other rmask
+    g_ddA = 0;
+
     g_ddHr = E_FAIL;
     EXPECT_EQ(BinkDDSurfaceType(&surf), -1);  // GetPixelFormat failed (orig ignores hr -> -1)
     g_ddHr = 0;
