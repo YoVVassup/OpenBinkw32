@@ -59,8 +59,8 @@ int main(int argc, char** argv) {
     dh = (int)H * 4 + 64;
     printf("video %ux%u  buf %dx%d\n", W, H, dw, dh);
 
-    bo = (u16*)malloc((size_t)dw * dh * 2);
-    bm = (u16*)malloc((size_t)dw * dh * 2);
+    bo = (u16*)malloc((size_t)dw * dh * 4);
+    bm = (u16*)malloc((size_t)dw * dh * 4);
     if (!bo || !bm) { printf("oom\n"); return 1; }
 
     for (om = 0; om < 8; om++) {
@@ -80,25 +80,37 @@ int main(int argc, char** argv) {
             fails++;
         }
         o_do(ho_b); m_do(hm_b);
-        for (cm = 0; cm < 8; cm++) {
-            unsigned fl = 0x0000000Au | ((unsigned)cm << 28);
-            int diff, i, n = dw * dh, bad = -1;
-            memset(bo, 0xAB, (size_t)dw * dh * 2);
-            memset(bm, 0xAB, (size_t)dw * dh * 2);
-            o_copy(ho_b, bo, dw * 2, dh, 0, 0, (int)fl);
-            m_copy(hm_b, bm, dw * 2, dh, 0, 0, (int)fl);
-            diff = 0;
-            for (i = 0; i < n; i++) if (bo[i] != bm[i]) { diff++; if (bad < 0) bad = i; }
-            checked++;
-            if (diff) {
-                fails++;
-                if (firstBad) {
-                    firstBad = 0;
-                    printf("FIRST BAD om=%d(%s) cm=%d(%s): %d/%d px differ, at px %d (row %d col %d)\n",
-                           om, modename(om), cm, modename(cm), diff, n, bad, bad / dw, bad % dw);
-                    printf("  orig=%04X ours=%04X\n", bo[bad], bm[bad]);
+        /* Surface formats under test: 565(2B), 32(4B), 32R(4B), 24(3B). */
+        {
+            static const int surfs[4] = { 10, 3, 4, 1 };
+            static const int sbpp[4]  = { 2, 4, 4, 3 };
+            int si;
+            for (si = 0; si < 4; si++) {
+                int sf = surfs[si], bpp = sbpp[si];
+                for (cm = 0; cm < 8; cm++) {
+                    unsigned fl = ((unsigned)sf) | ((unsigned)cm << 28);
+                    size_t nbytes = (size_t)dw * dh * (size_t)bpp;
+                    int diff, i, n = dw * dh, bad = -1;
+                    unsigned char *bo8, *bm8;
+                    memset(bo, 0xAB, nbytes);
+                    memset(bm, 0xAB, nbytes);
+                    o_copy(ho_b, bo, dw * bpp, dh, 0, 0, (int)fl);
+                    m_copy(hm_b, bm, dw * bpp, dh, 0, 0, (int)fl);
+                    bo8 = (unsigned char*)bo; bm8 = (unsigned char*)bm;
+                    diff = 0;
+                    for (i = 0; i < n * bpp; i++) if (bo8[i] != bm8[i]) { diff++; if (bad < 0) bad = i / bpp; }
+                    checked++;
+                    if (diff) {
+                        fails++;
+                        if (firstBad) {
+                            firstBad = 0;
+                            printf("FIRST BAD om=%d(%s) sf=%d cm=%d(%s): %d/%d bytes differ, at px %d (row %d col %d)\n",
+                                   om, modename(om), sf, cm, modename(cm), diff, n * bpp, bad, bad / dw, bad % dw);
+                            printf("  orig=%02X ours=%02X\n", bo8[bad * bpp], bm8[bad * bpp]);
+                        }
+                        printf("  om=%d sf=%d cm=%d -> %d bytes differ\n", om, sf, cm, diff);
+                    }
                 }
-                printf("  om=%d cm=%d -> %d px differ\n", om, cm, diff);
             }
         }
         o_close(ho_b); m_close(hm_b);

@@ -372,11 +372,174 @@ static BINK_NOINLINE blit565_row_fn blit_get_565_row(void) {
     if (g_blit_sse2 < 0) g_blit_sse2 = blit_detect_sse2();
     return g_blit_sse2 ? blit_row_565_sse2 : blit_row_565_tbl;
 }
+
+/* ---- RGB8888 (32bpp) row: scalar reference + SSE2 fast path ----
+   Same verified integer math as blit_row_565_sse2, but the clamped 8-bit
+   R/G/B are assembled into 32-bit BGRx/RGBx pixels instead of packed 565.
+   Alpha (per-pixel APlane) and 2.7g stay on the scalar path. */
+typedef void (*blit32_row_fn)(const u8*, const u8*, const u8*, u32*, int, int, int);
+
+static BINK_NOINLINE void blit_row_32_tbl(const u8* yLine, const u8* u0, const u8* v0,
+    u32* dstLine, int x0, int outW, int reversed) {
+    int col;
+    for (col = 0; col < outW; ++col) {
+        int dc = x0 + col;
+        int r, g, b;
+        u32 px;
+        if (dc < 0) continue;
+        yuv_to_rgb(yLine[col], u0[col >> 1], v0[col >> 1], &r, &g, &b);
+        if (reversed) px = (u32)((b << 16) | (g << 8) | r);
+        else          px = (u32)((r << 16) | (g << 8) | b);
+        dstLine[dc] = px;
+    }
+}
+
+static BINK_NOINLINE void blit_row_32_sse2(const u8* yLine, const u8* u0, const u8* v0,
+    u32* dstLine, int x0, int outW, int reversed) {
+    const __m128i zero = _mm_setzero_si128();
+    const __m128i c16w = _mm_set1_epi16(16);
+    const __m128i pm5386 = _mm_set_epi16(0, 5386, 0, 5386, 0, 5386, 0, 5386);
+    const __m128i pmN13237 = _mm_set_epi16(0, -13237, 0, -13237, 0, -13237, 0, -13237);
+    const __m128i pm26639 = _mm_set_epi16(0, 26639, 0, 26639, 0, 26639, 0, 26639);
+    const __m128i pm12837 = _mm_set_epi16(0, 12837, 0, 12837, 0, 12837, 0, 12837);
+    const __m128i pm565 = _mm_set_epi16(0, 565, 0, 565, 0, 565, 0, 565);
+    const __m128i c32767 = _mm_set1_epi32(32767);
+    const __m128i c255 = _mm_set1_epi32(255);
+    const __m128i kTrv = _mm_set1_epi32(-6694272);
+    const __m128i kTgv = _mm_set1_epi32(3409792);
+    const __m128i kTgu = _mm_set1_epi32(1643136);
+    const __m128i kTbu = _mm_set1_epi32(-8460928);
+    __m128i y_w, yy_w, d0, d1, yr0, yr1, bias;
+    __m128i v_b, u_b, vd, ud, vlo, vhi, ulo, uhi;
+    __m128i n, t0, t1;
+    __m128i r0, r1, g0, g1, b0, b1, m;
+    __m128i R0, R1, B0, B1, hi, mid, lo, px;
+    int col = 0;
+    int ri = g_blit_rbinvert;
+    const u8* vSrc = ri ? u0 : v0;
+    const u8* uSrc = ri ? v0 : u0;
+
+    if (x0 != 0) {
+        blit_row_32_tbl(yLine, u0, v0, dstLine, x0, outW, reversed);
+        return;
+    }
+
+    for (; col + 8 <= outW; col += 8) {
+        y_w = _mm_unpacklo_epi8(_mm_loadl_epi64((const __m128i*)(yLine + col)), zero);
+        yy_w = _mm_max_epi16(_mm_sub_epi16(y_w, c16w), zero);
+        d0 = _mm_unpacklo_epi16(yy_w, zero);
+        d1 = _mm_unpackhi_epi16(yy_w, zero);
+        yr0 = _mm_srai_epi32(_mm_add_epi32(_mm_slli_epi32(d0, 15),
+            _mm_madd_epi16(d0, pm5386)), 15);
+        yr1 = _mm_srai_epi32(_mm_add_epi32(_mm_slli_epi32(d1, 15),
+            _mm_madd_epi16(d1, pm5386)), 15);
+
+        v_b = _mm_unpacklo_epi8(_mm_cvtsi32_si128(*(const int*)(vSrc + (col >> 1))), zero);
+        u_b = _mm_unpacklo_epi8(_mm_cvtsi32_si128(*(const int*)(uSrc + (col >> 1))), zero);
+        vd = _mm_unpacklo_epi16(v_b, zero);
+        ud = _mm_unpacklo_epi16(u_b, zero);
+        vlo = _mm_unpacklo_epi32(vd, vd);
+        vhi = _mm_unpackhi_epi32(vd, vd);
+        ulo = _mm_unpacklo_epi32(ud, ud);
+        uhi = _mm_unpackhi_epi32(ud, ud);
+
+        n = _mm_add_epi32(_mm_slli_epi32(vlo, 16), _mm_madd_epi16(vlo, pmN13237));
+        n = _mm_add_epi32(n, kTrv);
+        bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767);
+        t0 = _mm_srai_epi32(_mm_add_epi32(n, bias), 15);
+        n = _mm_add_epi32(_mm_slli_epi32(vhi, 16), _mm_madd_epi16(vhi, pmN13237));
+        n = _mm_add_epi32(n, kTrv);
+        bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767);
+        t1 = _mm_srai_epi32(_mm_add_epi32(n, bias), 15);
+        n = _mm_sub_epi32(kTgv, _mm_madd_epi16(vlo, pm26639));
+        bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767);
+        g0 = _mm_add_epi32(yr0, _mm_srai_epi32(_mm_add_epi32(n, bias), 15));
+        n = _mm_sub_epi32(kTgv, _mm_madd_epi16(vhi, pm26639));
+        bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767);
+        g1 = _mm_add_epi32(yr1, _mm_srai_epi32(_mm_add_epi32(n, bias), 15));
+        r0 = _mm_add_epi32(yr0, t0);
+        r1 = _mm_add_epi32(yr1, t1);
+
+        n = _mm_sub_epi32(kTgu, _mm_madd_epi16(ulo, pm12837));
+        bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767);
+        g0 = _mm_add_epi32(g0, _mm_srai_epi32(_mm_add_epi32(n, bias), 15));
+        n = _mm_sub_epi32(kTgu, _mm_madd_epi16(uhi, pm12837));
+        bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767);
+        g1 = _mm_add_epi32(g1, _mm_srai_epi32(_mm_add_epi32(n, bias), 15));
+        n = _mm_add_epi32(_mm_slli_epi32(ulo, 16), _mm_madd_epi16(ulo, pm565));
+        n = _mm_add_epi32(n, kTbu);
+        bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767);
+        b0 = _mm_add_epi32(yr0, _mm_srai_epi32(_mm_add_epi32(n, bias), 15));
+        n = _mm_add_epi32(_mm_slli_epi32(uhi, 16), _mm_madd_epi16(uhi, pm565));
+        n = _mm_add_epi32(n, kTbu);
+        bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767);
+        b1 = _mm_add_epi32(yr1, _mm_srai_epi32(_mm_add_epi32(n, bias), 15));
+
+        m = _mm_cmpgt_epi32(zero, r0); r0 = _mm_andnot_si128(m, r0);
+        m = _mm_cmpgt_epi32(r0, c255); r0 = _mm_or_si128(_mm_andnot_si128(m, r0), _mm_and_si128(m, c255));
+        m = _mm_cmpgt_epi32(zero, r1); r1 = _mm_andnot_si128(m, r1);
+        m = _mm_cmpgt_epi32(r1, c255); r1 = _mm_or_si128(_mm_andnot_si128(m, r1), _mm_and_si128(m, c255));
+        m = _mm_cmpgt_epi32(zero, g0); g0 = _mm_andnot_si128(m, g0);
+        m = _mm_cmpgt_epi32(g0, c255); g0 = _mm_or_si128(_mm_andnot_si128(m, g0), _mm_and_si128(m, c255));
+        m = _mm_cmpgt_epi32(zero, g1); g1 = _mm_andnot_si128(m, g1);
+        m = _mm_cmpgt_epi32(g1, c255); g1 = _mm_or_si128(_mm_andnot_si128(m, g1), _mm_and_si128(m, c255));
+        m = _mm_cmpgt_epi32(zero, b0); b0 = _mm_andnot_si128(m, b0);
+        m = _mm_cmpgt_epi32(b0, c255); b0 = _mm_or_si128(_mm_andnot_si128(m, b0), _mm_and_si128(m, c255));
+        m = _mm_cmpgt_epi32(zero, b1); b1 = _mm_andnot_si128(m, b1);
+        m = _mm_cmpgt_epi32(b1, c255); b1 = _mm_or_si128(_mm_andnot_si128(m, b1), _mm_and_si128(m, c255));
+
+        /* rbinvert: the swapped sources put the final-R expression in b and
+           the final-B expression in r; exchange them (G is symmetric). */
+        if (ri) { R0 = b0; R1 = b1; B0 = r0; B1 = r1; }
+        else    { R0 = r0; R1 = r1; B0 = b0; B1 = b1; }
+
+        if (reversed) { hi = _mm_slli_epi32(B0, 16); lo = R0; }
+        else          { hi = _mm_slli_epi32(R0, 16); lo = B0; }
+        mid = _mm_slli_epi32(g0, 8);
+        px = _mm_or_si128(_mm_or_si128(hi, mid), lo);
+        _mm_storeu_si128((__m128i*)(dstLine + col), px);
+        if (reversed) { hi = _mm_slli_epi32(B1, 16); lo = R1; }
+        else          { hi = _mm_slli_epi32(R1, 16); lo = B1; }
+        mid = _mm_slli_epi32(g1, 8);
+        px = _mm_or_si128(_mm_or_si128(hi, mid), lo);
+        _mm_storeu_si128((__m128i*)(dstLine + col + 4), px);
+    }
+    if (col < outW)
+        blit_row_32_tbl(yLine + col, u0 + (col >> 1), v0 + (col >> 1),
+            dstLine + col, 0, outW - col, reversed);
+}
+
+static BINK_NOINLINE blit32_row_fn blit_get_32_row(void) {
+    blit_init_tables();
+    if (g_blit27g) return NULL;             /* 2.7g uses its own scalar path */
+    if (g_blit_sse2 < 0) g_blit_sse2 = blit_detect_sse2();
+    return g_blit_sse2 ? blit_row_32_sse2 : blit_row_32_tbl;
+}
 #else
 static BINK_NOINLINE blit565_row_fn blit_get_565_row(void) {
     blit_init_tables();
     if (g_blit27g) return blit_row_565_27g;
     return blit_row_565_tbl;
+}
+typedef void (*blit32_row_fn)(const u8*, const u8*, const u8*, u32*, int, int, int);
+static BINK_NOINLINE void blit_row_32_tbl(const u8* yLine, const u8* u0, const u8* v0,
+    u32* dstLine, int x0, int outW, int reversed) {
+    int col;
+    for (col = 0; col < outW; ++col) {
+        int dc = x0 + col;
+        int r, g, b;
+        u32 px;
+        if (dc < 0) continue;
+        yuv_to_rgb(yLine[col], u0[col >> 1], v0[col >> 1], &r, &g, &b);
+        if (reversed) px = (u32)((b << 16) | (g << 8) | r);
+        else          px = (u32)((r << 16) | (g << 8) | b);
+        dstLine[dc] = px;
+    }
+}
+static BINK_NOINLINE blit32_row_fn blit_get_32_row(void) {
+    blit_init_tables();
+    if (g_blit27g) return NULL;
+    return blit_row_32_tbl;
 }
 #endif
 
@@ -470,8 +633,25 @@ static BINK_NOINLINE void blit_yuv_to_rgb8888(BINKSTRUCT* bink, u8* dst, int pit
     int yS = bink->yStride;
     int uvS = bink->uvStride;
     int row, col;
+    blit32_row_fn rowfn;
 
     (void)height;  /* 1:1, see blit_yuv_to_rgb565 */
+    /* SSE2/table row path: only when no per-pixel alpha and no 2.7g dither,
+       both of which need the scalar loop below. */
+    rowfn = (!alpha) ? blit_get_32_row() : NULL;
+    if (rowfn && x == 0) {
+        for (row = 0; row < srcH; row++) {
+            int dstRow = y + row;
+            int uvRow = row / 2;
+            const u8* yLine = bink->YPlane + row * yS;
+            u32* dstLine;
+            if (dstRow < 0 || !yLine) continue;
+            dstLine = (u32*)(dst + dstRow * pitch);
+            rowfn(yLine, bink->UPlane + uvRow * uvS, bink->VPlane + uvRow * uvS,
+                dstLine, x, srcW, reversed);
+        }
+        return;
+    }
     for (row = 0; row < srcH; row++) {
         int dstRow = y + row;
         int uvRow = row / 2;
