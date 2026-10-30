@@ -102,6 +102,12 @@ target_link_libraries(test_bink_player PRIVATE kernel32 user32)
 add_executable(test_dll_api tools/harness/test_dll_api.cpp)
 target_link_libraries(test_dll_api PRIVATE kernel32)
 
+# Byte-exact comparison harness vs the orig 1.0q DLL (64 flag/format combos).
+# Needs the proprietary orig DLL at runtime: pass its path as argv[3] or set
+# BINK_ORIG_DLL. Built unconditionally so `cmake --build` always provides it.
+add_executable(cmp8 tools/compare/cmp8.c)
+target_link_libraries(cmp8 PRIVATE kernel32)
+
 # DCT PCM dump tool — links the sources directly (like the unit tests) so it
 # can drive bink_audio_* on tracks the public BinkOpenTrack gate rejects: that
 # gate requires flags bit 15 (0x8000) and every DCT track (0x1000) lacks it,
