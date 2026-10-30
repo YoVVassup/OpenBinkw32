@@ -1,0 +1,140 @@
+# openbinkw32
+
+Чистовая реимплементация `binkw32.dll` 1.0q (RAD Game Tools Bink Video) на C11.
+Drop-in замена: читает и декодирует Bink-видео, совместима по API с оригинальной
+DLL, без внешних зависимостей (только KERNEL32/USER32/WINMM/GDI32).
+
+## Сборка
+
+Требуется Visual Studio 2026 (MSVC 18) с компонентом C/C++ и CMake ≥ 3.28.
+
+```powershell
+cmake -B build -G "Visual Studio 18 2026" -A Win32
+cmake --build build --config Release
+```
+
+Результат: `build\bin\Release\binkw32.dll` (+ `.pdb`).
+
+### С FFmpeg (опционально)
+
+Для поддержки не-Bink форматов:
+
+```powershell
+cmake -B build -DUSE_FFMPEG=ON `
+      -DFFMPEG_DIR=E:\Git\openbinkw32\ffmpeg-install `
+      -G "Visual Studio 18 2026" -A Win32
+cmake --build build --config Release
+```
+
+## Тестирование
+
+Четыре независимых бинарника (каждый — отдельный процесс, потому что
+устройства waveOut/DirectSound/DirectDraw и sound-драйвер Bink —
+process-wide одноразовые переключатели):
+
+| Бинарник | Что проверяет |
+|---|---|
+| `openbinkw32_tests` | Unit-тесты. Исходники компилируются напрямую, без DLL. Внутренние алгоритмы: контейнер, blit, bitstream, Huffman, RDFT, VLC, декодер видео. |
+| `openbinkw32_apitests` | API через `LoadLibraryA` + `GetProcAddress`. Экспорты DLL, waveOut-вывод, Miles-загрузчик (fake MSS32.DLL). |
+| `openbinkw32_realtests` | DirectSound / DirectDraw на живом оборудовании. Пропускаются на WDDM/виртуалках без устройств. |
+| `test_bink_player` | Декодирование реального `.bik` через DLL, покадровый прогон. |
+
+Запуск всех через CTest:
+
+```powershell
+cd build
+ctest -C Release --output-on-failure
+```
+
+Или по отдельности (из `build\tests\Release\`):
+
+```powershell
+.\openbinkw32_tests.exe
+.\openbinkw32_apitests.exe
+.\openbinkw32_realtests.exe
+```
+
+Игрок (требует `ffmpeg-install\bin` в PATH при сборке с FFmpeg):
+
+```powershell
+$env:PATH = "E:\Git\openbinkw32\ffmpeg-install\bin;$env:PATH"
+cd build\Release
+.\test_bink_player.exe "E:\Git\openbinkw32\third-party\ra2mdre00.bik" 120
+```
+
+### Сравнение с оригиналом (cmp8)
+
+`tools/compare/` содержит утилиты для байт-в-байт сверки с orig 1.0q
+(`E:\Git\Proxy_Bink32w\Real\binkw32_1.0q.dll`). Ключевой прогон —
+64 комбинации флагов/форматов на `ra2mdre00.bik`:
+
+```
+checked 64 combos, 0 failed
+```
+
+Регрессия: **cmp8 всегда должен давать 64/64, 0 failed.**
+
+## Логирование
+
+По умолчанию лог выключен (оригинал не пишет лог-файл; наши ~124 сайта
+`fprintf` дали бы ~752K строк и замедлили декод в 4–14 раз).
+
+Включить переменной окружения:
+
+```powershell
+$env:BINK_LOG = "1"
+```
+
+Пишет `bink.log` рядом с запускаемым EXE (fallback — рабочая директория).
+
+## Конфигурация (`binkw32.ini`)
+
+Файл рядом с DLL. Секция `[openbinkw32]`:
+
+| Ключ | По умолч. | Описание |
+|---|---|---|
+| `deblocking` | `0` | Фильтр деблокинга: 0=выкл, 1=вкл (иногда ухудшает banding) |
+| `deblock_passes` | `2` | Число проходов деблокинга (1–3) |
+| `deblock_thresh` | `12` | Порог деблокинга (4–20, выше = сильнее) |
+| `use_ffmpeg` | `1` | Использовать FFmpeg-декодер (если собран с `USE_FFMPEG`) |
+| `format` | `auto` | `auto` — определять по заголовку, `bink` — только Bink |
+| `blit_mode` | `10q` | Конверсия YUV→RGB: `10q` (binkw32 1.0q) или `27g` (2.7g + dither) |
+
+## Структура проекта
+
+```
+include/            Публичные заголовки (binkw32.h — структуры, флаги, константы)
+src/                Реализация (≈6200 строк)
+  binkw32.c         API-слой: BinkOpen/Close/DoFrame/CopyToBuffer/Service,
+                    устройства (waveOut/DirectSound/Miles), DirectDraw, фоновый поток
+  bink_container.c  Парсер заголовка Bink (.bik), треки, FrameOffsets
+  bink_video_decoder.c  Декодер видео: DCT/IDCT, motion vectors, Huffman/VLC
+  bink_audio.c      Декодер аудио: DCT/RDFT, бандлы, квантизация
+  bink_blit.c       Конверсия YUV→RGB, масштабирование, dither
+  bink_bitstream.c  Потоковый читатель бит
+  bink_huffman.c    Huffman-деревья
+  bink_vlc.c        Variable-length codes
+  bink_rdft.c       Real discrete Fourier transform (аудио)
+  bink_config.c     Чтение binkw32.ini
+  bink_video.c      Видео-утилиты
+  bink_ffmpeg.c     FFmpeg-бэкенд (полностью #ifdef USE_FFMPEG)
+tests/              GTest-сьюты + fake_mss32.c (Miles-фикстура)
+tools/
+  harness/          test_bink_player, test_dll_api
+  compare/          dct_pcm_dump, dct_vs_ffmpeg.ps1
+  media/            reencode_bik.bat
+third-party/        Тестовые .bik файлы (не в git)
+ffmpeg-install/     FFmpeg-сборка (не в git)
+```
+
+## Зависимости
+
+- **GoogleTest** — подтягивается автоматически через CMake `FetchContent` (v1.15.2).
+- **FFmpeg** — опционально, только для не-Bink форматов.
+- **MSS32.DLL** — опционально; без неё аудио-вывод идёт через waveOut/DirectSound.
+
+## Установка
+
+Скопируйте `binkw32.dll` в каталог игры рядом с оригинальным `binkw32.dll`
+(или вместо него). DLL собрана со статическим CRT (`/MT`) — не требует
+VCRUNTIME140 / api-ms-win-crt-*.

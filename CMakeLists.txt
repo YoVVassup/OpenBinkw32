@@ -90,6 +90,7 @@ set_target_properties(openbinkw32 PROPERTIES
 # Tests
 option(BUILD_TESTS "Build unit tests" ON)
 if(BUILD_TESTS)
+    enable_testing()
     add_subdirectory(tests)
 endif()
 
@@ -139,3 +140,14 @@ foreach(tool test_bink_player test_dll_api)
         COMMENT "Copying binkw32.dll next to ${tool}"
     )
 endforeach()
+
+# CTest registrations for the harness tools. Both need a real .bik to open;
+# third-party/ holds the checked-in fixtures (gitignored binary deps).
+if(BUILD_TESTS AND EXISTS "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik")
+    # Smoke: load the DLL, resolve exports by name + ordinal, open a file.
+    add_test(NAME test_dll_api
+        COMMAND test_dll_api "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik")
+    # Decode a short frame window through the DLL (30 frames, no bench/tail).
+    add_test(NAME test_bink_player
+        COMMAND test_bink_player "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik" 5 30)
+endif()
