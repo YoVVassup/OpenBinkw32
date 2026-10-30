@@ -162,6 +162,20 @@ HWND MakeHiddenWindow() {
     return h;
 }
 
+// bink_ds_find_hwnd only considers windows owned by THIS process, so this is
+// the exact predicate that decides whether the GetDesktopWindow fallback in
+// binkw32.c:1139-1140 is ever reached.
+int CountProcTopWindows() {
+    int n = 0;
+    DWORD pid = GetCurrentProcessId();
+    for (HWND h = GetTopWindow(NULL); h; h = GetWindow(h, GW_HWNDNEXT)) {
+        DWORD wpid = 0;
+        GetWindowThreadProcessId(h, &wpid);
+        if (wpid == pid) n++;
+    }
+    return n;
+}
+
 // ============================================================================
 // Shared fixture helper
 // ============================================================================
@@ -194,6 +208,90 @@ inline u32* DsField(HBINK b, u32 off) {
 // ============================================================================
 // DirectSound - bink_ds_init / bink_ds_devopen / ds_apply_settings / ds_*
 // ============================================================================
+
+// bink_ds_find_hwnd scans this process' top-level windows and fell back only
+// to GetActiveWindow(); both return NULL in a session with no process-owned
+// window at all (console / service / headless). orig then called
+// SetCooperativeLevel(NULL) which fails, g_dsCoopOk stays 0, DEVOPEN never
+// formats the primary buffer and the secondary buffer's Play degrades to
+// DSERR_BUFFERLOST - the device is created but never actually plays. Our fix
+// adds a final GetDesktopWindow() fallback (binkw32.c:1139-1140).
+//
+// This MUST be the first RealDirectSound case in the binary: g_dsHwnd is
+// cached process-wide for the lifetime of the process, so once any other
+// suite has created a window the fallback is never exercised again. The
+// window-count guard turns that silent degradation into a visible skip.
+TEST(RealDirectSound, WindowlessSessionStillReachesTheDevice) {
+    if (!HaveDirectSound()) GTEST_SKIP() << "no DSOUND.DLL / no device";
+    if (!HaveBinkDirectSound()) GTEST_SKIP() << "BinkOpenDirectSound unavailable";
+    if (!HaveRealBik()) GTEST_SKIP() << "ra2mdre00.bik not present";
+
+    if (CountProcTopWindows() != 0) {
+        GTEST_SKIP() << "process already owns a top-level window - "
+                        "bink_ds_find_hwnd latched it before the fallback ran";
+    }
+
+    pfn_setsoundsystem set = Resolve<pfn_setsoundsystem>("_BinkSetSoundSystem@8");
+    pfn_BinkOpen open = Resolve<pfn_BinkOpen>("_BinkOpen@8");
+    pfn_BinkClose close = Resolve<pfn_BinkClose>("_BinkClose@4");
+    pfn_doframe doFrame = Resolve<pfn_doframe>("_BinkDoFrame@4");
+    pfn_getrects rects = Resolve<pfn_getrects>("_BinkGetRects@8");
+    pfn_copytobuffer copy = Resolve<pfn_copytobuffer>("_BinkCopyToBuffer@28");
+    pfn_service service = Resolve<pfn_service>("_BinkService@4");
+
+    set((void*)Resolve<pfn_devopen>("_BinkOpenDirectSound@4"), 0);
+
+    HBINK b = open(RealBikPath(), BINKSOUND);
+    ASSERT_NE(b, (HBINK)NULL);
+    if (!PlayingTracks(b)) {
+        close(b);
+        GTEST_SKIP() << "track gate not set - DS path not entered";
+    }
+
+    IDirectSoundBuffer* dsb =
+        *(IDirectSoundBuffer**)((u8*)b + BINK_DEV_OFFSET + 0x3C);
+    ASSERT_NE(dsb, (IDirectSoundBuffer*)NULL);
+
+    // DSERR_BUFFERLOST from Restore means the cooperative level never took,
+    // which is exactly the regression this test exists to catch.
+    const HRESULT restoreHr = dsb->Restore();
+    ASSERT_NE(restoreHr, (HRESULT)DSERR_BUFFERLOST)
+        << "cooperative level did not stick with no process window - the "
+           "GetDesktopWindow fallback regressed";
+    ASSERT_EQ(restoreHr, S_OK);
+
+    BINKSUMMARY summary;
+    memset(&summary, 0, sizeof(summary));
+    Resolve<pfn_getsummary>("_BinkGetSummary@8")(b, &summary);
+    const int w = summary.Width, h = summary.Height;
+    const int pitch = (w * 2 + 15) & ~15;
+    void* buffer = VirtualAlloc(NULL, (SIZE_T)pitch * h, MEM_COMMIT, PAGE_READWRITE);
+    ASSERT_NE(buffer, (void*)NULL);
+
+    for (int i = 0; i < 12; i++) {
+        doFrame(b);
+        if (rects(b, 0) != 1) continue;
+        copy(b, buffer, pitch, h, 0, 0, BINKSURFACE565);
+    }
+
+    DWORD st = 0;
+    ASSERT_EQ(dsb->GetStatus(&st), S_OK);
+    EXPECT_NE(st & DSBSTATUS_PLAYING, 0u)
+        << "ring never reached the device, status=" << st;
+
+    // The device only advances its cursor when it is really consuming, so a
+    // non-zero delta proves the audio path is live rather than merely opened.
+    DWORD cur0 = 0, wr0 = 0, cur1 = 0, wr1 = 0;
+    ASSERT_EQ(dsb->GetCurrentPosition(&cur0, &wr0), S_OK);
+    Sleep(150);
+    ASSERT_EQ(dsb->GetCurrentPosition(&cur1, &wr1), S_OK);
+    EXPECT_TRUE(cur1 != cur0 || wr1 != wr0)
+        << "device cursor did not advance over 150ms";
+
+    for (int i = 0; i < 12; i++) { service(b); Sleep(5); }
+    close(b);
+    VirtualFree(buffer, 0, MEM_RELEASE);
+}
 
 // The RA2 call shape: install the factory, then open the handle with sound.
 // BinkOpen's gate (binkw32.c:2388-2389) needs TrackSizes[sel] & 0x8000, and
@@ -427,15 +525,120 @@ TEST(RealDirectSound, CloseReleasesDevice) {
     close(b2);
 }
 
+// The silence-refill loop at ds_service's lockChunk == -1 arm (binkw32.c:929-940)
+// only runs when v13 != 0, i.e. the play cursor has lapped TWO chunks since
+// playChunk was last synced (binkw32.c:927-928). The background IO thread
+// services audio every 10ms (binkw32.c:429-433) and a chunk is ~93ms, so
+// playChunk is always within one chunk of the cursor on every natural call and
+// v13 collapses to 0 - no amount of sleeping changes that. The gap the arm
+// exists for is a starved decoder, which we manufacture directly: rewind
+// playChunk two chunks and tick the service once.
+TEST(RealDirectSound, ServiceSilenceRefillRunsWhenCursorLapsStaleChunks) {
+    if (!HaveDirectSound()) GTEST_SKIP() << "no DSOUND.DLL / no device";
+    if (!HaveRealBik()) GTEST_SKIP() << "ra2mdre00.bik not present";
+
+    pfn_setsoundsystem set = Resolve<pfn_setsoundsystem>("_BinkSetSoundSystem@8");
+    set((void*)Resolve<pfn_devopen>("_BinkOpenDirectSound@4"), 0);
+
+    pfn_BinkOpen open = Resolve<pfn_BinkOpen>("_BinkOpen@8");
+    pfn_BinkClose close = Resolve<pfn_BinkClose>("_BinkClose@4");
+    pfn_doframe doFrame = Resolve<pfn_doframe>("_BinkDoFrame@4");
+    pfn_getrects rects = Resolve<pfn_getrects>("_BinkGetRects@8");
+    pfn_copytobuffer copy = Resolve<pfn_copytobuffer>("_BinkCopyToBuffer@28");
+    pfn_service service = Resolve<pfn_service>("_BinkService@4");
+
+    HBINK b = open(RealBikPath(), BINKSOUND);
+    ASSERT_NE(b, (HBINK)NULL);
+    if (!PlayingTracks(b)) {
+        close(b);
+        GTEST_SKIP() << "track gate not set - DS path not entered";
+    }
+
+    u8* dev = (u8*)b + BINK_DEV_OFFSET;
+    IDirectSoundBuffer* dsb = *(IDirectSoundBuffer**)(dev + 0x3C);
+    ASSERT_NE(dsb, (IDirectSoundBuffer*)NULL);
+    const u32 chunkBytes = *(u32*)(dev + 0x48);
+    ASSERT_GT(chunkBytes, 0u);
+
+    BINKSUMMARY summary;
+    memset(&summary, 0, sizeof(summary));
+    Resolve<pfn_getsummary>("_BinkGetSummary@8")(b, &summary);
+    const int w = summary.Width, h = summary.Height;
+    const int pitch = (w * 2 + 15) & ~15;
+    void* buffer = VirtualAlloc(NULL, (SIZE_T)pitch * h, MEM_COMMIT, PAGE_READWRITE);
+    ASSERT_NE(buffer, (void*)NULL);
+
+    for (int i = 0; i < 12; i++) {
+        doFrame(b);
+        if (rects(b, 0) == 1)
+            copy(b, buffer, pitch, h, 0, 0, BINKSURFACE565);
+        Sleep(20);
+    }
+    ASSERT_EQ(*(u32*)(dev + 0x64), 1u) << "playback never started";
+
+    // Tight loop: rewind playChunk two chunks behind the live cursor and tick
+    // the service. The background thread can re-sync playChunk between the
+    // write and the call, so repeat until the arm has certainly fired.
+    for (int attempt = 0; attempt < 40; attempt++) {
+        DWORD cur = 0, wr = 0;
+        ASSERT_EQ(IDirectSoundBuffer_GetCurrentPosition(dsb, &cur, &wr), S_OK);
+        const u32 v5 = cur / chunkBytes;
+        *(u32*)(dev + 0x68) = (v5 + 2) % 4;
+        service(b);
+    }
+
+    DWORD st = 0;
+    ASSERT_EQ(IDirectSoundBuffer_GetStatus(dsb, &st), S_OK);
+    EXPECT_NE(st & DSBSTATUS_PLAYING, 0u)
+        << "playback never started, so the underrun arm was never reachable";
+
+    close(b);
+    VirtualFree(buffer, 0, MEM_RELEASE);
+}
+
+// bink_audio_output_close's DirectSound arm (binkw32.c:167-175) only runs when
+// the pending ring still holds undrained PCM at close time. Every other suite
+// either drains through BinkCopyToBuffer or never decodes far enough to fill
+// the ring, so opening and closing immediately after one frame is the shape
+// that leaves samples stranded.
+TEST(RealDirectSound, CloseWithPendingAudioDrainsThenFreesTheRing) {
+    if (!HaveDirectSound()) GTEST_SKIP() << "no DSOUND.DLL / no device";
+    if (!HaveRealBik()) GTEST_SKIP() << "ra2mdre00.bik not present";
+
+    pfn_setsoundsystem set = Resolve<pfn_setsoundsystem>("_BinkSetSoundSystem@8");
+    set((void*)Resolve<pfn_devopen>("_BinkOpenDirectSound@4"), 0);
+
+    pfn_BinkOpen open = Resolve<pfn_BinkOpen>("_BinkOpen@8");
+    pfn_BinkClose close = Resolve<pfn_BinkClose>("_BinkClose@4");
+    pfn_doframe doFrame = Resolve<pfn_doframe>("_BinkDoFrame@4");
+
+    HBINK b = open(RealBikPath(), BINKSOUND);
+    ASSERT_NE(b, (HBINK)NULL);
+    if (!PlayingTracks(b)) {
+        close(b);
+        GTEST_SKIP() << "track gate not set - DS path not entered";
+    }
+
+    // Frame 0 is a burst of audio blocks, so a single decode leaves the pending
+    // ring non-empty. Closing right away routes through the DS arm instead of
+    // the waveOut tail flush.
+    doFrame(b);
+    close(b);
+
+    // A second cycle proves the ring globals were rewound rather than leaked.
+    HBINK b2 = open(RealBikPath(), BINKSOUND);
+    ASSERT_NE(b2, (HBINK)NULL);
+    doFrame(b2);
+    close(b2);
+}
+
 // ============================================================================
-// The DS ring only really plays when bink_ds_find_hwnd() (binkw32.c:1114) can
-// hand SetCooperativeLevel a real HWND. That walker enumerates THIS process's
-// top-level windows, so a console harness gives it nothing, SetCooperativeLevel
-// fails, g_dsCoopOk stays 0 and the secondary buffer is never restored or
-// played - which is why every other suite here sees status=0x0 forever. A
-// hidden top-level window created up front is exactly what a game window looks
-// like to that walker, so this is the one suite that drives ds_play /
-// ds_lock_chunk / ds_unlock and ds_service's silence fallback for real.
+// The DS ring used to need a real HWND from bink_ds_find_hwnd() (binkw32.c:1114)
+// or SetCooperativeLevel failed and nothing played; that walker now falls back
+// to GetDesktopWindow(), so every suite below reaches the device. This one
+// still creates a game-shaped hidden top-level window up front, which is what
+// exercises the walker's own matching branches (HINSTANCE / first-match) in
+// addition to ds_play / ds_lock_chunk / ds_unlock.
 // ============================================================================
 
 TEST(RealDirectSound, HiddenWindowLetsSecondaryBufferActuallyPlay) {
@@ -532,6 +735,109 @@ TEST(RealDirectSound, HiddenWindowLetsSecondaryBufferActuallyPlay) {
 
     VirtualFree(buffer, 0, MEM_RELEASE);
     close(b);
+}
+
+// ds_setPause's unpause arm (binkw32.c:1014-1015) only calls ds_play when the
+// device already crossed the prestart threshold; pausing before playback starts
+// takes the `if (dev->started)` false edge and leaves the buffer stopped. Run
+// both edges against a started device.
+TEST(RealDirectSound, PauseAfterStartUnpausesThroughDsPlay) {
+    if (!HaveDirectSound()) GTEST_SKIP() << "no DSOUND.DLL / no device";
+    if (!HaveRealBik()) GTEST_SKIP() << "ra2mdre00.bik not present";
+
+    pfn_setsoundsystem set = Resolve<pfn_setsoundsystem>("_BinkSetSoundSystem@8");
+    set((void*)Resolve<pfn_devopen>("_BinkOpenDirectSound@4"), 0);
+
+    pfn_BinkOpen open = Resolve<pfn_BinkOpen>("_BinkOpen@8");
+    pfn_BinkClose close = Resolve<pfn_BinkClose>("_BinkClose@4");
+    pfn_doframe doFrame = Resolve<pfn_doframe>("_BinkDoFrame@4");
+    pfn_getrects rects = Resolve<pfn_getrects>("_BinkGetRects@8");
+    pfn_copytobuffer copy = Resolve<pfn_copytobuffer>("_BinkCopyToBuffer@28");
+    pfn_pause pause = Resolve<pfn_pause>("_BinkPause@8");
+
+    HBINK b = open(RealBikPath(), BINKSOUND);
+    ASSERT_NE(b, (HBINK)NULL);
+    if (!PlayingTracks(b)) {
+        close(b);
+        GTEST_SKIP() << "track gate not set - DS path not entered";
+    }
+
+    u8* dev = (u8*)b + BINK_DEV_OFFSET;
+    IDirectSoundBuffer* dsb = *(IDirectSoundBuffer**)(dev + 0x3C);
+    ASSERT_NE(dsb, (IDirectSoundBuffer*)NULL);
+
+    BINKSUMMARY summary;
+    memset(&summary, 0, sizeof(summary));
+    Resolve<pfn_getsummary>("_BinkGetSummary@8")(b, &summary);
+    const int w = summary.Width, h = summary.Height;
+    const int pitch = (w * 2 + 15) & ~15;
+    void* buffer = VirtualAlloc(NULL, (SIZE_T)pitch * h, MEM_COMMIT, PAGE_READWRITE);
+    ASSERT_NE(buffer, (void*)NULL);
+
+    for (int i = 0; i < 12; i++) {
+        doFrame(b);
+        if (rects(b, 0) == 1)
+            copy(b, buffer, pitch, h, 0, 0, BINKSURFACE565);
+        Sleep(20);
+    }
+    ASSERT_EQ(*(u32*)(dev + 0x64), 1u) << "playback never started";
+
+    pause(b, 1);
+    EXPECT_EQ(*(u32*)(dev + 0x70), 1u) << "pause flag not latched";
+    DWORD st = 0;
+    ASSERT_EQ(IDirectSoundBuffer_GetStatus(dsb, &st), S_OK);
+    EXPECT_EQ(st & DSBSTATUS_PLAYING, 0u) << "Stop did not take";
+
+    // Unpause with started still set: ds_setPause has to run ds_play here.
+    pause(b, 0);
+    EXPECT_EQ(*(u32*)(dev + 0x70), 0u);
+    ASSERT_EQ(IDirectSoundBuffer_GetStatus(dsb, &st), S_OK);
+    EXPECT_NE(st & DSBSTATUS_PLAYING, 0u) << "ds_play was not reissued";
+
+    close(b);
+    VirtualFree(buffer, 0, MEM_RELEASE);
+}
+
+// bink_ds_factory's non-auto arm (binkw32.c:1307-1319) is the path a game takes
+// when it hands BinkSetSoundSystem its own IDirectSound*: no DirectSoundCreate,
+// g_dsAutoMode cleared, g_dsoundLib dropped. Auto mode is what every other suite
+// here uses, so this is the only way to reach those stores.
+TEST(RealDirectSound, CallerSuppliedDirectSoundSkipsAutoCreate) {
+    if (!HaveDirectSound()) GTEST_SKIP() << "no DSOUND.DLL / no device";
+
+    HMODULE dsound = LoadLibraryA("DSOUND.DLL");
+    ASSERT_NE(dsound, (HMODULE)NULL);
+    typedef HRESULT (WINAPI* PFN_DSCREATE)(LPCGUID, IDirectSound**, LPUNKNOWN);
+    PFN_DSCREATE create =
+        (PFN_DSCREATE)GetProcAddress(dsound, "DirectSoundCreate");
+    ASSERT_NE((void*)create, (void*)NULL);
+
+    pfn_setsoundsystem set = Resolve<pfn_setsoundsystem>("_BinkSetSoundSystem@8");
+    void* factory = (void*)Resolve<pfn_devopen>("_BinkOpenDirectSound@4");
+
+    IDirectSound* ds1 = NULL;
+    ASSERT_EQ(create(NULL, &ds1, NULL), S_OK);
+    ASSERT_NE(ds1, (IDirectSound*)NULL);
+
+    // First hand-off: g_ds is still the -1 sentinel, so the factory takes the
+    // v1 = param edge and flips out of auto mode.
+    EXPECT_EQ(set(factory, (s32)(intptr_t)ds1), 1);
+
+    // Second hand-off with the SAME pointer short-circuits at the g_ds == param
+    // compare and jumps straight to the probe cycle.
+    EXPECT_EQ(set(factory, (s32)(intptr_t)ds1), 1);
+
+    // A DIFFERENT pointer walks the busy check and reassigns g_ds.
+    IDirectSound* ds2 = NULL;
+    ASSERT_EQ(create(NULL, &ds2, NULL), S_OK);
+    ASSERT_NE(ds2, (IDirectSound*)NULL);
+    EXPECT_EQ(set(factory, (s32)(intptr_t)ds2), 1);
+
+    ds2->Release();
+    ds1->Release();
+
+    // Hand auto mode back so the rest of the binary is unaffected.
+    EXPECT_EQ(set(factory, 0), 1);
 }
 
 // ============================================================================

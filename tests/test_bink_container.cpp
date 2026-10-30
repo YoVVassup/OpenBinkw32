@@ -508,6 +508,43 @@ TEST(BinkContainer, BinkFrameRateOverrideRescalesFreq) {
 }
 
 // ============================================================================
+// BINKFROMMEMORY (0x04000000): bink_compute_mem sizes for a caller-supplied
+// buffer, so the !memOpen arm that pushes the IO block set is skipped and
+// HighestMemAmount (+568/u[142]) comes back strictly smaller. The open itself
+// still runs on the by-path container, so only the accounting differs.
+// ============================================================================
+
+TEST(BinkContainer, FromMemoryFlagSkipsTheIoBlockPushes) {
+    BinkSetSoundSystem((void*)dummy_sound_system, 0);
+
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_from_memory.bik");
+
+    const u32 maxDecoded[1] = {69120};
+    const u32 rates[1] = {22050};
+    const u16 flags[1] = {0x8000};
+    const u32 ids[1] = {0};
+    CreateBikWithTracks(path, 64, 64, 1, 1, maxDecoded, rates, flags, ids);
+
+    HBINK b = BinkOpen(path, 0);
+    ASSERT_NE(b, (HBINK)NULL);
+    u32 plainMem = ((u32*)b)[568 / 4];
+    BinkClose(b);
+
+    b = BinkOpen(path, 0x04000000);
+    ASSERT_NE(b, (HBINK)NULL);
+    u32 memModeMem = ((u32*)b)[568 / 4];
+    BinkClose(b);
+
+    EXPECT_GT(plainMem, 0u);
+    EXPECT_LT(memModeMem, plainMem)
+        << "BINKFROMMEMORY must drop the IO block pushes (binkw32.c:1981-1984)";
+
+    DeleteFileA(path);
+}
+
+// ============================================================================
 // BinkCRC32 (.mix filename resolution). Uppercases, pads to a 4-byte
 // multiple by repeating the last char, then CRC32 (poly 0xEDB88320).
 // ============================================================================

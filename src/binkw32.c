@@ -74,7 +74,7 @@ static void audio_cs_enter(void) {
     }
     EnterCriticalSection(&g_audioCS);
 }
-static void audio_cs_leave(void) { LeaveCriticalSection(&g_audioCS); }
+static BINK_NOINLINE void audio_cs_leave(void) { LeaveCriticalSection(&g_audioCS); }
 
 // Set while BinkGoto catch-up decodes intermediate frames — audio is decoded
 // (to advance decoder state) but not written to the pending buffer
@@ -376,7 +376,7 @@ static BINK_NOINLINE void bink_audio_service_body(HBINK bink) {
     u[222] = now + 750;
 }
 
-static void bink_audio_service(HBINK bink) {
+static BINK_NOINLINE void bink_audio_service(HBINK bink) {
     if (!bink) return;
     if (InterlockedCompareExchange(&g_audioSvcBusy, 1, 0) != 0) return;
     bink_audio_service_body(bink);
@@ -853,7 +853,7 @@ static int ds_lock_chunk(BINKDEV_DS* dev, s32 chunkIdx) {
 }
 
 // orig 1002B0F0
-static int ds_unlock(BINKDEV_DS* dev) {
+static BINK_NOINLINE int ds_unlock(BINKDEV_DS* dev) {
     return IDirectSoundBuffer_Unlock(dev->dsb, dev->lockPtr, dev->lockSize,
                                      dev->lockPtr2, dev->lockSize2);
 }
@@ -882,7 +882,7 @@ static s32 ds_play_chunk(BINKDEV_DS* dev) {
 }
 
 // orig 1002B390 — Stop via vtable+72, set the ctx paused flag.
-static void ds_stop(BINKDEV_DS* dev) {
+static BINK_NOINLINE void ds_stop(BINKDEV_DS* dev) {
     IDirectSoundBuffer_Stop(dev->dsb);
     dev->paused = 1;
 }
@@ -1108,9 +1108,13 @@ static BINK_NOINLINE int bink_ds_uninit(void) {
 // orig 1002A890 — cached top-level-window hunt for SetCooperativeLevel:
 // scan every top-level window, prefer the last one owned by this process
 // whose HINSTANCE is the EXE and which is not a WS_CHILD; the first window
-// is the fallback when nothing passes the filters; GetForegroundWindow is
+// is the fallback when nothing passes the filters; GetActiveWindow is
 // the last resort when the desktop list is empty. The result is cached for
 // the lifetime of the process, exactly like orig's [1004F1B4].
+// GetDesktopWindow is NOT in orig: it is our last resort for sessions with
+// no process-owned window at all (console/service/headless), where orig's
+// SetCooperativeLevel(NULL) fails and the whole DS device silently degrades
+// (g_dsCoopOk=0 -> no primary -> secondary Play -> DSERR_BUFFERLOST).
 static BINK_NOINLINE HWND bink_ds_find_hwnd(void) {
     HWND h;
     DWORD pid;
@@ -1132,6 +1136,8 @@ static BINK_NOINLINE HWND bink_ds_find_hwnd(void) {
     }
     if (!g_dsHwnd)
         g_dsHwnd = GetActiveWindow();               // orig A924 [10033128]
+    if (!g_dsHwnd)
+        g_dsHwnd = GetDesktopWindow();
     return g_dsHwnd;
 }
 

@@ -739,18 +739,126 @@ TEST(AudioOutput, RealFileDecodePushesPcmIntoWaveOut) {
     EXPECT_EQ(waveOutGetPosition(hw, &mt, sizeof(mt)), (MMRESULT)MMSYSERR_NOERROR);
     EXPECT_GT(mt.u.sample, 0u) << "no PCM reached the waveOut device";
 
+    // Arm blockCount: the write threshold (binkw32.c:658, half a second of
+    // PCM) only trips once the driver has freed headers between bursts - one
+    // full ring of BINK_AUDIO_BUFFERS headers is well under it, so a single
+    // decode burst saturates the queue and stalls at binkw32.c:139. Keep
+    // feeding, paced, until binkw32.c:152 latches blockCount.
+    pfn_service service = Resolve<pfn_service>("_BinkService@4");
+    for (int i = 0; i < 400 && Dev(b)->blockCount == 0; i++) {
+        Sleep(10);
+        service(b);
+        if (doFrame(b) && rects(b, 0) == 1)
+            copy(b, buffer, pitch, h, 0, 0, BINKSURFACE565);
+    }
+    EXPECT_EQ(Dev(b)->blockCount, 1u)
+        << "write threshold never armed blockCount (blockBytesDone="
+        << Dev(b)->blockBytesDone << " threshold=" << Dev(b)->threshold << ")";
+
     // Full drain: once EVERY waveOut header reports WHDR_DONE, wo_service
     // takes the reset branch (binkw32.c:524-532) that clears blockCount,
     // blockBytesDone, lastBlock and curBlock. That branch only runs when
     // BinkService keeps ticking after playback has caught up, so the loop
     // has to outlast the queued PCM.
-    pfn_service service = Resolve<pfn_service>("_BinkService@4");
     for (int i = 0; i < 100 && Dev(b)->blockCount != 0; i++) {
         Sleep(20);
         service(b);
     }
     EXPECT_EQ(Dev(b)->blockCount, 0u)
         << "wo_service never drained the waveOut headers to WHDR_DONE";
+
+    VirtualFree(buffer, 0, MEM_RELEASE);
+    CloseBik(b);
+}
+
+// bink_audio_service_body's pad latch (binkw32.c:367-376) runs only when the
+// pending ring is running AHEAD of the device (pending > blockBytes) on a tick
+// where rsvd024 is still latched. Two things keep that from happening
+// naturally: bink_audio_pending_flush stops writing once pending <= blockBytes
+// (:256-257), so the ring settles back under the bar; and when the device is
+// full wo_service returns 0 at :538, so :361 bails before :363 is even read.
+// So the arm is forced:
+//   A. feed until the write threshold arms blockCount;
+//   B. drain without blitting - every header WHDR_DONE with blockCount set is
+//      what latches rsvd024 at :527, and the pending <= blockBytes return at
+//      :364 leaves the latch set rather than consuming it;
+//   C. decode a burst with NextFrame but WITHOUT copy, so only bink_bg_loop's
+//      10ms flush can drain - decode outruns playback and pending runs away;
+//   D. tick service; the bg loop orders service BEFORE flush (:432-433), so
+//      the tick that sees a just-freed header also sees pending > blockBytes.
+// :374 calls bink_audio_pending_pad(u[221]) and u[221] is never written, so
+// targetBytes is 0 and the pad body returns at :299-301 - enough to light
+// 287-301 as well as 368-376.
+TEST(AudioOutput, PendingPadLatchRunsWhenRingOutrunsTheDevice) {
+    REQUIRE_WAVEOUT();
+    ASSERT_EQ(RegisterWaveOut(), 1);
+
+    const char* path = BINK_TEST_DATA_DIR "/ra2mdre00.bik";
+    if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
+        GTEST_SKIP() << "ra2mdre00.bik not present at " << path;
+
+    HBINK b = OpenBik(path);
+    ASSERT_NE(b, (HBINK)NULL);
+    if (!PlayingTracks(b)) {
+        CloseBik(b);
+        GTEST_SKIP() << "ra2mdre00.bik has no gated audio track";
+    }
+
+    BINKSUMMARY summary;
+    memset(&summary, 0, sizeof(summary));
+    Resolve<pfn_getsummary>("_BinkGetSummary@8")(b, &summary);
+    const int w = summary.Width, h = summary.Height;
+    const int pitch = (w * 2 + 15) & ~15;
+    void* buffer = VirtualAlloc(NULL, (SIZE_T)pitch * h, MEM_COMMIT, PAGE_READWRITE);
+    ASSERT_NE(buffer, (void*)NULL);
+
+    pfn_doframe doFrame = Resolve<pfn_doframe>("_BinkDoFrame@4");
+    pfn_getrects rects = Resolve<pfn_getrects>("_BinkGetRects@8");
+    pfn_copytobuffer copy = Resolve<pfn_copytobuffer>("_BinkCopyToBuffer@28");
+    pfn_service service = Resolve<pfn_service>("_BinkService@4");
+    pfn_nextframe nextFrame = Resolve<pfn_nextframe>("_BinkNextFrame@4");
+
+    // Phase A: feed until the write threshold arms blockCount. Frames advance
+    // so the trackTotal gate (:3012) keeps emitting PCM; without NextFrame
+    // every doFrame re-decodes frame 0 and the gate zeroes the burst.
+    for (int i = 0; i < 400 && Dev(b)->blockCount == 0; i++) {
+        Sleep(10);
+        service(b);
+        if (doFrame(b) && rects(b, 0) == 1)
+            copy(b, buffer, pitch, h, 0, 0, BINKSURFACE565);
+        nextFrame(b);
+    }
+    ASSERT_EQ(Dev(b)->blockCount, 1u)
+        << "write threshold never armed blockCount";
+
+    // Phase B: drain without blitting. Every header reaching WHDR_DONE with
+    // blockCount set is what latches rsvd024 at binkw32.c:527.
+    for (int i = 0; i < 100 && Dev(b)->rsvd024 == 0; i++) {
+        Sleep(20);
+        service(b);
+    }
+    ASSERT_EQ(Dev(b)->rsvd024, 1u)
+        << "wo_service never latched rsvd024 at binkw32.c:527";
+
+    // Step 2: balloon the ring. DoFrame appends into it and NextFrame advances
+    // the stream, but nothing here blits, so the only flush is bink_bg_loop's
+    // 10ms tick - and it can only push what the device has taken back. Decode
+    // outruns playback (5880 B/frame vs 88200 B/s), so pending runs away.
+    for (int i = 0; i < 60; i++) {
+        doFrame(b);
+        nextFrame(b);
+    }
+
+    // Step 3: tick. pending > blockBytes skips :363-366, rsvd024 == 1 passes
+    // :367, and :368-376 run. u[222] starts 0, so :372 never trips.
+    for (int i = 0; i < 60; i++) {
+        service(b);
+        Sleep(10);
+        if (Dev(b)->rsvd024 == 0)
+            break;                 // latch consumed -> the body ran
+    }
+    EXPECT_EQ(Dev(b)->rsvd024, 0u)
+        << "pad latch never consumed (binkw32.c:368 did not run)";
 
     VirtualFree(buffer, 0, MEM_RELEASE);
     CloseBik(b);
