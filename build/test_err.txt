@@ -1,7 +1,0 @@
-DEBUG open: C:\Temp\test_blit565.bik
-DEBUG: File size check...
-DEBUG: fileSize=48
-DEBUG marker: 0x694B4942 (expected: 0x664B4942-0x694B4942)
-DEBUG: NumFrames=1, indexSize=8, dataStart=52, pos=44
-DEBUG: ReadFile result=1, bytesRead=4, expected=8, error=0
-DEBUG: Frame index read FAILED

@@ -1,5 +1,0 @@
-if(EXISTS "D:/Git/openbinkw32/build/tests/openbinkw32_tests[1]_tests.cmake")
-  include("D:/Git/openbinkw32/build/tests/openbinkw32_tests[1]_tests.cmake")
-else()
-  add_test(openbinkw32_tests_NOT_BUILT openbinkw32_tests_NOT_BUILT)
-endif()
