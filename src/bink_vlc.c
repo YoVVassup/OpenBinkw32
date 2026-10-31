@@ -133,6 +133,16 @@ void bink_vlc_dump_table(int tree_num) {
 
 int bink_vlc_decode(BINKBITSTREAM* bs, int tree_num) {
     int maxbits = bink_tree_lens[tree_num][15];
+
+    if (!bs->error && bs->bitCount >= maxbits) {
+        uint32_t idx = bs->bits & ((1u << maxbits) - 1);
+        VlcEntry e = vlc_tables[tree_num][idx & (VLC_TABLE_SIZE - 1)];
+        bs->bits >>= e.bits;
+        bs->bitCount -= e.bits;
+        bs->totalBitsRead += e.bits;
+        return e.symbol;
+    }
+
     uint32_t peek = bink_bs_peek_bits(bs, maxbits);
 
     VlcEntry e = vlc_tables[tree_num][peek & (VLC_TABLE_SIZE - 1)];

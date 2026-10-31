@@ -51,7 +51,11 @@ target_compile_definitions(openbinkw32 PRIVATE
     OPENBINKW32_EXPORTS
     BINK_STATIC_BUILD
 )
-target_compile_options(openbinkw32 PRIVATE /W3 /WX-)
+target_compile_options(openbinkw32 PRIVATE /W3 /WX- /GL)
+# LTO: lets MSVC inline the cross-TU hot chain
+# GET_HUFF -> bink_vlc_decode -> bink_bs_read_bit (called millions of times
+# per frame on bit-bound bundle/DCT reads).
+target_link_options(openbinkw32 PRIVATE /LTCG)
 # Audio must match orig's x87 float semantics (binkw32 1.0q era). MSVC's
 # default for Win32 is /arch:SSE2, which rounds every float operation to
 # single precision, while orig kept 80-bit intermediates and rounded only

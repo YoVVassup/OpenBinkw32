@@ -588,7 +588,7 @@ static BINK_NOINLINE void merge_lists(BINKBITSTREAM* bs, uint8_t* dst, uint8_t* 
     int size2 = size;
 
     do {
-        if (!bink_bs_read_bit(bs)) {
+        if (!bs_getbit(bs)) {
             *dst++ = *src++;
             size--;
         } else {
@@ -601,6 +601,30 @@ static BINK_NOINLINE void merge_lists(BINKBITSTREAM* bs, uint8_t* dst, uint8_t* 
         *dst++ = *src++;
     while (size2--)
         *dst++ = *src2++;
+}
+
+// Inline fast-path bit reads (identical to bink_bs_read_bit/_bits when the
+// accumulator has enough bits); refill/error delegated to the originals.
+static inline int bs_getbit(BINKBITSTREAM* bs) {
+    if (!bs->error && bs->bitCount > 0) {
+        int bit = bs->bits & 1;
+        bs->bits >>= 1;
+        bs->bitCount--;
+        bs->totalBitsRead++;
+        return bit;
+    }
+    return bink_bs_read_bit(bs);
+}
+
+static inline uint32_t bs_getbits(BINKBITSTREAM* bs, int count) {
+    if (count > 0 && !bs->error && bs->bitCount >= count) {
+        uint32_t r = bs->bits & ((1u << count) - 1);
+        bs->bits >>= count;
+        bs->bitCount -= count;
+        bs->totalBitsRead += count;
+        return r;
+    }
+    return bink_bs_read_bits(bs, count);
 }
 
 // ============================================================================
@@ -620,23 +644,23 @@ static int read_tree(BINKBITSTREAM* bs, BinkTree* tree) {
         BINK_FFLUSH();
     }
 
-    tree->vlc_num = bink_bs_read_bits(bs, 4);
+    tree->vlc_num = bs_getbits(bs, 4);
     if (!tree->vlc_num) {
         for (i = 0; i < 16; i++)
             tree->syms[i] = (uint8_t)i;
         return 0;
     }
-    if (bink_bs_read_bit(bs)) {
-        len = bink_bs_read_bits(bs, 3);
+    if (bs_getbit(bs)) {
+        len = bs_getbits(bs, 3);
         for (i = 0; i <= len; i++) {
-            tree->syms[i] = (uint8_t)bink_bs_read_bits(bs, 4);
+            tree->syms[i] = (uint8_t)bs_getbits(bs, 4);
             tmp1[tree->syms[i]] = 1;
         }
         for (i = 0; i < 16 && len < 16 - 1; i++)
             if (!tmp1[i])
                 tree->syms[++len] = (uint8_t)i;
     } else {
-        len = bink_bs_read_bits(bs, 2);
+        len = bs_getbits(bs, 2);
         for (i = 0; i < 16; i++)
             in[i] = (uint8_t)i;
         for (i = 0; i <= len; i++) {
@@ -687,7 +711,7 @@ void init_lengths(int width, int bw, BinkBundle* bundle) {
 #define CHECK_READ_VAL(bs, b, t) \
     if (!(b)->cur_dec || (b)->cur_dec != (b)->cur_ptr) \
         return 0; \
-    (t) = bink_bs_read_bits(bs, (b)->len); \
+    (t) = bs_getbits(bs, (b)->len); \
     if (!(t)) { \
         (b)->cur_ptr = (b)->data + 4; \
         (b)->cur_dec = (b)->data; \
@@ -726,6 +750,7 @@ int read_bundle(BINKBITSTREAM* bs, BinkBundle* b, int bundle_num, BINKVIDEODECOD
 
 int read_block_types(BINKBITSTREAM* bs, BinkBundle* b) {
     int t, v;
+
     int last = 0;
     const uint8_t* dec_end;
 
@@ -742,8 +767,8 @@ int read_block_types(BINKBITSTREAM* bs, BinkBundle* b) {
         BINK_LOG( "  [bt-reason] B bits_left<1 t=%d pos=%d (continue)\n", t, bink_bs_bits_read(bs));
         BINK_FFLUSH();
     }
-    if (bink_bs_read_bit(bs)) {
-        v = bink_bs_read_bits(bs, 4);
+    if (bs_getbit(bs)) {
+        v = bs_getbits(bs, 4);
         memset(b->cur_dec, v, t);
         b->cur_dec += t;
     } else {
@@ -790,7 +815,7 @@ static int read_colors(BINKBITSTREAM* bs, BinkBundle* b, BINKVIDEODECODER* dec) 
         BINK_LOG( "  [clr-reason] B t=%d pos=%d bc=%d rem=%d err=%d (orig: continue)\n",
                 t, bink_bs_bits_read(bs), bs->bitCount, bs->bufferRemaining, bs->error); BINK_FFLUSH();
     }
-    if (bink_bs_read_bit(bs)) {
+    if (bs_getbit(bs)) {
         dec->colLastVal = GET_HUFF(bs, dec->colHigh[dec->colLastVal]);
         v = GET_HUFF(bs, b->tree);
         v = (dec->colLastVal << 4) | v;
@@ -845,10 +870,10 @@ static int read_motion_values(BINKBITSTREAM* bs, BinkBundle* b) {
         BINK_LOG( "  [x-reason] B bits_left<1 t=%d pos=%d (continue)\n", t, bink_bs_bits_read(bs));
         BINK_FFLUSH();
     }
-    if (bink_bs_read_bit(bs)) {
-        v = bink_bs_read_bits(bs, 4);
+    if (bs_getbit(bs)) {
+        v = bs_getbits(bs, 4);
         if (v) {
-            sign = -bink_bs_read_bit(bs);
+            sign = -bs_getbit(bs);
             v = (v ^ sign) - sign;
         }
         memset(b->cur_dec, (uint8_t)v, t);
@@ -857,7 +882,7 @@ static int read_motion_values(BINKBITSTREAM* bs, BinkBundle* b) {
         while (b->cur_dec < dec_end) {
             v = GET_HUFF(bs, b->tree);
             if (v) {
-                sign = -bink_bs_read_bit(bs);
+                sign = -bs_getbit(bs);
                 v = (v ^ sign) - sign;
             }
             *b->cur_dec++ = (uint8_t)v;
@@ -887,8 +912,8 @@ static BINK_NOINLINE int read_runs(BINKBITSTREAM* bs, BinkBundle* b) {
         BINK_LOG( "  [run-reason] B bits_left<1 t=%d pos=%d (continue)\n", t, bink_bs_bits_read(bs));
         BINK_FFLUSH();
     }
-    if (bink_bs_read_bit(bs)) {
-        v = bink_bs_read_bits(bs, 4);
+    if (bs_getbit(bs)) {
+        v = bs_getbits(bs, 4);
         memset(b->cur_dec, v, t);
         b->cur_dec += t;
     } else {
@@ -944,21 +969,21 @@ static int read_dcs(BINKBITSTREAM* bs, BinkBundle* b, int start_bits, int has_si
     b->cur_ptr = b->data;
     b->cur_dec = b->data;
     dst = (int16_t*)b->cur_dec;
-    v = bink_bs_read_bits(bs, start_bits - has_sign);
+    v = bs_getbits(bs, start_bits - has_sign);
     if (v && has_sign) {
-        sign = -bink_bs_read_bit(bs);
+        sign = -bs_getbit(bs);
         v = (v ^ sign) - sign;
     }
     *dst++ = (int16_t)v;
     len--;
     for (i = 0; i < len; i += 8) {
         len2 = (len - i) < 8 ? (len - i) : 8;
-        bsize = bink_bs_read_bits(bs, 4);
+        bsize = bs_getbits(bs, 4);
         if (bsize) {
             for (j = 0; j < len2; j++) {
-                v2 = bink_bs_read_bits(bs, bsize);
+                v2 = bs_getbits(bs, bsize);
                 if (v2) {
-                    sign = -bink_bs_read_bit(bs);
+                    sign = -bs_getbit(bs);
                     v2 = (v2 ^ sign) - sign;
                 }
                 v += v2;
@@ -978,7 +1003,7 @@ static int read_dcs(BINKBITSTREAM* bs, BinkBundle* b, int start_bits, int has_si
 // (matches FFmpeg's get_value())
 // ============================================================================
 
-static BINK_NOINLINE int get_value(BINKVIDEODECODER* dec, int bundle) {
+static int get_value(BINKVIDEODECODER* dec, int bundle) {
     int ret;
     BinkBundle* b = &dec->bundle[bundle];
 
@@ -1004,6 +1029,19 @@ static inline int get_huff(BINKBITSTREAM* bs, BinkBundle* b) {
 // (matches FFmpeg's read_dct_coeffs())
 // ============================================================================
 
+#define DCT_LOAD() (_dctBits = bs->bits, _dctCount = bs->bitCount, \
+                    _dctTotal = bs->totalBitsRead, _dctErr = bs->error)
+#define DCT_SYNC() (bs->bits = _dctBits, bs->bitCount = _dctCount, \
+                    bs->totalBitsRead = _dctTotal, bs->error = _dctErr)
+#define DCT_BIT() (_dctErr ? 0 : (_dctCount > 0 ? \
+    (_dctOld = (int)(_dctBits & 1), _dctBits >>= 1, _dctCount--, _dctTotal++, _dctOld) : \
+    (DCT_SYNC(), _dctOld = bink_bs_read_bit(bs), DCT_LOAD(), _dctOld)))
+#define DCT_BITS(n) (_dctErr || (n) <= 0 ? 0 : \
+    (_dctCount >= (n) ? \
+     (_dctW = _dctBits & ((1u << (n)) - 1), _dctBits >>= (n), _dctCount -= (n), \
+      _dctTotal += (n), _dctW) : \
+     (DCT_SYNC(), _dctW = bink_bs_read_bits(bs, (n)), DCT_LOAD(), _dctW)))
+
 static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t block[64],
                             const uint8_t* scan, int* coef_count_,
                             int coef_idx[64], int q) {
@@ -1013,6 +1051,11 @@ static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t blo
     int list_start = 64, list_end = 64, list_pos;
     int coef_count = 0;
     int quant_idx;
+
+    uint32_t _dctBits = bs->bits;
+    int _dctCount = bs->bitCount, _dctTotal = bs->totalBitsRead, _dctErr = bs->error;
+    uint32_t _dctW;
+    int _dctOld;
 
     if (bink_bs_bits_left(bs) < 4) {
         BINK_LOG( "  [dct-reason] bits_left<4 pos=%d (orig: continue)\n",
@@ -1027,10 +1070,10 @@ static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t blo
     coef_list[list_end] = 2;  mode_list[list_end] = 3; list_end++;
     coef_list[list_end] = 3;  mode_list[list_end] = 3; list_end++;
 
-    for (bits = bink_bs_read_bits(bs, 4) - 1; bits >= 0; bits--) {
+    for (bits = DCT_BITS(4) - 1; bits >= 0; bits--) {
         list_pos = list_start;
         while (list_pos < list_end) {
-            if (!(mode_list[list_pos] | coef_list[list_pos]) || !bink_bs_read_bit(bs)) {
+            if (!(mode_list[list_pos] | coef_list[list_pos]) || !DCT_BIT()) {
                 list_pos++;
                 continue;
             }
@@ -1047,15 +1090,15 @@ static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t blo
                     mode_list[list_pos++] = 0;
                 }
                 for (i = 0; i < 4; i++, ccoef++) {
-                    if (bink_bs_read_bit(bs)) {
+                    if (DCT_BIT()) {
                         coef_list[--list_start] = ccoef;
                         mode_list[  list_start] = 3;
                     } else {
                         if (!bits) {
-                            t = 1 - (bink_bs_read_bit(bs) << 1);
+                            t = 1 - (DCT_BIT() << 1);
                         } else {
-                            t = bink_bs_read_bits(bs, bits) | 1 << bits;
-                            sign = -bink_bs_read_bit(bs);
+                            t = DCT_BITS(bits) | 1 << bits;
+                            sign = -DCT_BIT();
                             t = (t ^ sign) - sign;
                         }
                         block[scan[ccoef]] = t;
@@ -1073,10 +1116,10 @@ static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t blo
                 break;
             case 3:
                 if (!bits) {
-                    t = 1 - (bink_bs_read_bit(bs) << 1);
+                    t = 1 - (DCT_BIT() << 1);
                 } else {
-                    t = bink_bs_read_bits(bs, bits) | 1 << bits;
-                    sign = -bink_bs_read_bit(bs);
+                    t = DCT_BITS(bits) | 1 << bits;
+                    sign = -DCT_BIT();
                     t = (t ^ sign) - sign;
                 }
                 block[scan[ccoef]] = t;
@@ -1089,14 +1132,20 @@ static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t blo
     }
 
     if (q == -1) {
-        quant_idx = bink_bs_read_bits(bs, 4);
+        quant_idx = DCT_BITS(4);
     } else {
         quant_idx = q;
     }
 
+    DCT_SYNC();
     *coef_count_ = coef_count;
     return quant_idx;
 }
+
+#undef DCT_BIT
+#undef DCT_BITS
+#undef DCT_SYNC
+#undef DCT_LOAD
 
 // ============================================================================
 // unquantize_dct_coeffs — unquantize 8x8 DCT block
@@ -1390,11 +1439,11 @@ static int read_residue(BINKBITSTREAM* bs, int16_t block[64], int masks_count) {
     coef_list[list_end] = 44; mode_list[list_end] = 0; list_end++;
     coef_list[list_end] =  0; mode_list[list_end] = 2; list_end++;
 
-    bits = bink_bs_read_bits(bs, 3);
+    bits = bs_getbits(bs, 3);
     v63 = (int8_t)(1 << bits);
     for (round = 0; round <= bits; round++, v63 = (int8_t)((v63 >> 1) | (v63 & 0x80 ? 0x80 : 0))) {
         for (i = 0; i < nz_coeff_count; i++) {
-            if (!bink_bs_read_bit(bs)) {
+            if (!bs_getbit(bs)) {
                 continue;
             }
             if ((int8_t)block[nz_coeff[i]] < 0)
@@ -1408,7 +1457,7 @@ static int read_residue(BINKBITSTREAM* bs, int16_t block[64], int masks_count) {
         }
         list_pos = list_start;
         while (list_pos < list_end) {
-            if (!(coef_list[list_pos] | mode_list[list_pos]) || !bink_bs_read_bit(bs)) {
+            if (!(coef_list[list_pos] | mode_list[list_pos]) || !bs_getbit(bs)) {
                 list_pos++;
                 continue;
             }
@@ -1425,7 +1474,7 @@ static int read_residue(BINKBITSTREAM* bs, int16_t block[64], int masks_count) {
                     mode_list[list_pos++] = 0;
                 }
                 for (i = 0; i < 4; i++, ccoef++) {
-                    if (bink_bs_read_bit(bs)) {
+                    if (bs_getbit(bs)) {
                         if (list_start > 0) {
                             coef_list[--list_start] = ccoef;
                             mode_list[  list_start] = 3;
@@ -1435,7 +1484,7 @@ static int read_residue(BINKBITSTREAM* bs, int16_t block[64], int masks_count) {
                         nz_coeff[nz_coeff_count] = bink_scan[ccoef];
                         nz_coeff_count++;
                         }
-                        sign = -bink_bs_read_bit(bs);
+                        sign = -bs_getbit(bs);
                         block[bink_scan[ccoef]] = (int8_t)((v63 ^ sign) - sign);
                         masks_count--;
                         if (masks_count < 0) {
@@ -1459,7 +1508,7 @@ static int read_residue(BINKBITSTREAM* bs, int16_t block[64], int masks_count) {
                 nz_coeff[nz_coeff_count] = bink_scan[ccoef];
                 nz_coeff_count++;
                 }
-                sign = -bink_bs_read_bit(bs);
+                sign = -bs_getbit(bs);
                 block[bink_scan[ccoef]] = (int8_t)((v63 ^ sign) - sign);
                 coef_list[list_pos]   = 0;
                 mode_list[list_pos++] = 0;
@@ -1498,13 +1547,13 @@ static int decode_sub_block(BINKVIDEODECODER* dec, BINKBITSTREAM* bs,
                 bink_bs_bits_read(bs));
         BINK_FFLUSH();
     }
-        scan = bink_patterns[bink_bs_read_bits(bs, 4)];
+        scan = bink_patterns[bs_getbits(bs, 4)];
         i = 0;
         do {
             int run = get_value(dec, BINK_SRC_RUN) + 1;
             i += run;
             if (i > 64) return -1;
-            if (bink_bs_read_bit(bs)) {
+            if (bs_getbit(bs)) {
                 v = get_value(dec, BINK_SRC_COLORS);
                 for (j = 0; j < run; j++)
                     ublock[*scan++] = (uint8_t)v;
@@ -1568,7 +1617,16 @@ static int decode_sub_block(BINKVIDEODECODER* dec, BINKBITSTREAM* bs,
 // ============================================================================
 
 static BINK_NOINLINE void scale_block(const uint8_t* ublock, uint8_t* dst, int stride) {
-    int i, j;
+    int j;
+#if defined(_M_IX86) || defined(_M_X64)
+    for (j = 0; j < 8; j++) {
+        __m128i q = _mm_loadl_epi64((const __m128i*)(ublock + j * 8));
+        __m128i d = _mm_unpacklo_epi8(q, q);
+        _mm_storeu_si128((__m128i*)(dst + (j * 2) * stride), d);
+        _mm_storeu_si128((__m128i*)(dst + (j * 2 + 1) * stride), d);
+    }
+#else
+    int i;
     for (j = 0; j < 8; j++) {
         for (i = 0; i < 8; i++) {
             int val = ublock[j * 8 + i];
@@ -1578,6 +1636,7 @@ static BINK_NOINLINE void scale_block(const uint8_t* ublock, uint8_t* dst, int s
             dst[(j * 2 + 1) * stride + i * 2 + 1] = (uint8_t)val;
         }
     }
+#endif
 }
 
 // ============================================================================
@@ -1695,13 +1754,13 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                                 bink_bs_bits_read(bs));
                         BINK_FFLUSH();
                     }
-                    scan = bink_patterns[bink_bs_read_bits(bs, 4)];
+                    scan = bink_patterns[bs_getbits(bs, 4)];
                     i = 0;
                     do {
                         int run = get_value(dec, BINK_SRC_RUN) + 1;
                         i += run;
                         if (i > 64) return -1;
-                        if (bink_bs_read_bit(bs)) {
+                        if (bs_getbit(bs)) {
                             v = get_value(dec, BINK_SRC_COLORS);
                             for (j = 0; j < run; j++)
                                 ublock[*scan++] = (uint8_t)v;
@@ -1772,13 +1831,13 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                 break;
             }
             case BINK_RUN: {
-                int _pat = bink_bs_read_bits(bs, 4);
+                int _pat = bs_getbits(bs, 4);
                 scan = bink_patterns[_pat];
                 i = 0;
                 do {
                     int run = get_value(dec, BINK_SRC_RUN) + 1;
                     i += run;
-                    if (bink_bs_read_bit(bs)) {
+                    if (bs_getbit(bs)) {
                         v = get_value(dec, BINK_SRC_COLORS);
                         for (j = 0; j < run; j++)
                             row_dst[coordmap[*scan++]] = (uint8_t)v;
@@ -1810,7 +1869,7 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                     }
                 }
                 memset(block, 0, sizeof(block));
-                v = bink_bs_read_bits(bs, 7);
+                v = bs_getbits(bs, 7);
                 read_residue(bs, block, v);
                 for (i = 0; i < 8; i++)
                     for (j = 0; j < 8; j++) {
@@ -2095,7 +2154,7 @@ int bink_video_decoder_decode_frame(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, in
     // skips the read for version < 'i').
     uint32_t ySize = 0;
     if (!dec->oldFrameFormat)
-        ySize = bink_bs_read_bits(bs, 32);
+        ySize = bs_getbits(bs, 32);
 
     // Decode 3 planes: Y(0), U(1), V(2)
     // Version 'i' uses YUV plane order
