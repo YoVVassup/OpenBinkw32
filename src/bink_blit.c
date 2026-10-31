@@ -239,7 +239,6 @@ void blit_row_565_sse2(const u8* yLine, const u8* u0, const u8* v0,
     const __m128i pm12837 = _mm_set_epi16(0, 12837, 0, 12837, 0, 12837, 0, 12837);
     const __m128i pm565 = _mm_set_epi16(0, 565, 0, 565, 0, 565, 0, 565);
     const __m128i c32767 = _mm_set1_epi32(32767);
-    const __m128i c255 = _mm_set1_epi32(255);
     const __m128i kTrv = _mm_set1_epi32(-6694272);
     const __m128i kTgv = _mm_set1_epi32(3409792);
     const __m128i kTgu = _mm_set1_epi32(1643136);
@@ -389,13 +388,13 @@ static BINK_NOINLINE void blit_row_32_sse2(const u8* yLine, const u8* u0, const 
     u32* dstLine, int x0, int outW, int reversed) {
     const __m128i zero = _mm_setzero_si128();
     const __m128i c16w = _mm_set1_epi16(16);
+    const __m128i c255w = _mm_set1_epi16(255);
     const __m128i pm5386 = _mm_set_epi16(0, 5386, 0, 5386, 0, 5386, 0, 5386);
     const __m128i pmN13237 = _mm_set_epi16(0, -13237, 0, -13237, 0, -13237, 0, -13237);
     const __m128i pm26639 = _mm_set_epi16(0, 26639, 0, 26639, 0, 26639, 0, 26639);
     const __m128i pm12837 = _mm_set_epi16(0, 12837, 0, 12837, 0, 12837, 0, 12837);
     const __m128i pm565 = _mm_set_epi16(0, 565, 0, 565, 0, 565, 0, 565);
     const __m128i c32767 = _mm_set1_epi32(32767);
-    const __m128i c255 = _mm_set1_epi32(255);
     const __m128i kTrv = _mm_set1_epi32(-6694272);
     const __m128i kTgv = _mm_set1_epi32(3409792);
     const __m128i kTgu = _mm_set1_epi32(1643136);
@@ -403,8 +402,9 @@ static BINK_NOINLINE void blit_row_32_sse2(const u8* yLine, const u8* u0, const 
     __m128i y_w, yy_w, d0, d1, yr0, yr1, bias;
     __m128i v_b, u_b, vd, ud, vlo, vhi, ulo, uhi;
     __m128i n, t0, t1;
-    __m128i r0, r1, g0, g1, b0, b1, m;
-    __m128i R0, R1, B0, B1, hi, mid, lo, px;
+    __m128i r0, r1, g0, g1, b0, b1;
+    __m128i R0, R1, G0, G1, B0, B1, hi, mid, lo, px;
+    __m128i rw, gw, bw;
     int col = 0;
     int ri = g_blit_rbinvert;
     const u8* vSrc = ri ? u0 : v0;
@@ -466,32 +466,31 @@ static BINK_NOINLINE void blit_row_32_sse2(const u8* yLine, const u8* u0, const 
         bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767);
         b1 = _mm_add_epi32(yr1, _mm_srai_epi32(_mm_add_epi32(n, bias), 15));
 
-        m = _mm_cmpgt_epi32(zero, r0); r0 = _mm_andnot_si128(m, r0);
-        m = _mm_cmpgt_epi32(r0, c255); r0 = _mm_or_si128(_mm_andnot_si128(m, r0), _mm_and_si128(m, c255));
-        m = _mm_cmpgt_epi32(zero, r1); r1 = _mm_andnot_si128(m, r1);
-        m = _mm_cmpgt_epi32(r1, c255); r1 = _mm_or_si128(_mm_andnot_si128(m, r1), _mm_and_si128(m, c255));
-        m = _mm_cmpgt_epi32(zero, g0); g0 = _mm_andnot_si128(m, g0);
-        m = _mm_cmpgt_epi32(g0, c255); g0 = _mm_or_si128(_mm_andnot_si128(m, g0), _mm_and_si128(m, c255));
-        m = _mm_cmpgt_epi32(zero, g1); g1 = _mm_andnot_si128(m, g1);
-        m = _mm_cmpgt_epi32(g1, c255); g1 = _mm_or_si128(_mm_andnot_si128(m, g1), _mm_and_si128(m, c255));
-        m = _mm_cmpgt_epi32(zero, b0); b0 = _mm_andnot_si128(m, b0);
-        m = _mm_cmpgt_epi32(b0, c255); b0 = _mm_or_si128(_mm_andnot_si128(m, b0), _mm_and_si128(m, c255));
-        m = _mm_cmpgt_epi32(zero, b1); b1 = _mm_andnot_si128(m, b1);
-        m = _mm_cmpgt_epi32(b1, c255); b1 = _mm_or_si128(_mm_andnot_si128(m, b1), _mm_and_si128(m, c255));
+        /* channels stay in int16 for all y/u/v 0..255 (see 565 kernel), so
+           pack first and clamp 0..255 on words (9 ops vs 36 dwords); restore
+           the dword lanes with unpacklo/hi_epi16 for pixel assembly */
+        rw = _mm_packs_epi32(r0, r1);
+        gw = _mm_packs_epi32(g0, g1);
+        bw = _mm_packs_epi32(b0, b1);
+        rw = _mm_min_epi16(_mm_max_epi16(rw, zero), c255w);
+        gw = _mm_min_epi16(_mm_max_epi16(gw, zero), c255w);
+        bw = _mm_min_epi16(_mm_max_epi16(bw, zero), c255w);
 
         /* rbinvert: the swapped sources put the final-R expression in b and
            the final-B expression in r; exchange them (G is symmetric). */
-        if (ri) { R0 = b0; R1 = b1; B0 = r0; B1 = r1; }
-        else    { R0 = r0; R1 = r1; B0 = b0; B1 = b1; }
+        if (ri) { px = rw; rw = bw; bw = px; }
+        R0 = _mm_unpacklo_epi16(rw, zero); R1 = _mm_unpackhi_epi16(rw, zero);
+        G0 = _mm_unpacklo_epi16(gw, zero); G1 = _mm_unpackhi_epi16(gw, zero);
+        B0 = _mm_unpacklo_epi16(bw, zero); B1 = _mm_unpackhi_epi16(bw, zero);
 
         if (reversed) { hi = _mm_slli_epi32(B0, 16); lo = R0; }
         else          { hi = _mm_slli_epi32(R0, 16); lo = B0; }
-        mid = _mm_slli_epi32(g0, 8);
+        mid = _mm_slli_epi32(G0, 8);
         px = _mm_or_si128(_mm_or_si128(hi, mid), lo);
         _mm_storeu_si128((__m128i*)(dstLine + col), px);
         if (reversed) { hi = _mm_slli_epi32(B1, 16); lo = R1; }
         else          { hi = _mm_slli_epi32(R1, 16); lo = B1; }
-        mid = _mm_slli_epi32(g1, 8);
+        mid = _mm_slli_epi32(G1, 8);
         px = _mm_or_si128(_mm_or_si128(hi, mid), lo);
         _mm_storeu_si128((__m128i*)(dstLine + col + 4), px);
     }
@@ -530,13 +529,13 @@ static BINK_NOINLINE void blit_row_24_sse2(const u8* yLine, const u8* u0, const 
     u8* dstLine, int x0, int outW, int reversed) {
     const __m128i zero = _mm_setzero_si128();
     const __m128i c16w = _mm_set1_epi16(16);
+    const __m128i c255w = _mm_set1_epi16(255);
     const __m128i pm5386 = _mm_set_epi16(0, 5386, 0, 5386, 0, 5386, 0, 5386);
     const __m128i pmN13237 = _mm_set_epi16(0, -13237, 0, -13237, 0, -13237, 0, -13237);
     const __m128i pm26639 = _mm_set_epi16(0, 26639, 0, 26639, 0, 26639, 0, 26639);
     const __m128i pm12837 = _mm_set_epi16(0, 12837, 0, 12837, 0, 12837, 0, 12837);
     const __m128i pm565 = _mm_set_epi16(0, 565, 0, 565, 0, 565, 0, 565);
     const __m128i c32767 = _mm_set1_epi32(32767);
-    const __m128i c255 = _mm_set1_epi32(255);
     const __m128i kTrv = _mm_set1_epi32(-6694272);
     const __m128i kTgv = _mm_set1_epi32(3409792);
     const __m128i kTgu = _mm_set1_epi32(1643136);
@@ -547,8 +546,9 @@ static BINK_NOINLINE void blit_row_24_sse2(const u8* yLine, const u8* u0, const 
     __m128i y_w, yy_w, d0, d1, yr0, yr1, bias;
     __m128i v_b, u_b, vd, ud, vlo, vhi, ulo, uhi;
     __m128i n, t0, t1;
-    __m128i r0, r1, g0, g1, b0, b1, m;
-    __m128i R0, R1, B0, B1, hi, mid, lo, px;
+    __m128i r0, r1, g0, g1, b0, b1;
+    __m128i R0, R1, G0, G1, B0, B1, hi, mid, lo, px;
+    __m128i rw, gw, bw;
     __m128i q, s, t, a, bb, c, s1, s2, xw;
     int col = 0;
     int ri = g_blit_rbinvert;
@@ -611,25 +611,26 @@ static BINK_NOINLINE void blit_row_24_sse2(const u8* yLine, const u8* u0, const 
         bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767);
         b1 = _mm_add_epi32(yr1, _mm_srai_epi32(_mm_add_epi32(n, bias), 15));
 
-        m = _mm_cmpgt_epi32(zero, r0); r0 = _mm_andnot_si128(m, r0);
-        m = _mm_cmpgt_epi32(r0, c255); r0 = _mm_or_si128(_mm_andnot_si128(m, r0), _mm_and_si128(m, c255));
-        m = _mm_cmpgt_epi32(zero, r1); r1 = _mm_andnot_si128(m, r1);
-        m = _mm_cmpgt_epi32(r1, c255); r1 = _mm_or_si128(_mm_andnot_si128(m, r1), _mm_and_si128(m, c255));
-        m = _mm_cmpgt_epi32(zero, g0); g0 = _mm_andnot_si128(m, g0);
-        m = _mm_cmpgt_epi32(g0, c255); g0 = _mm_or_si128(_mm_andnot_si128(m, g0), _mm_and_si128(m, c255));
-        m = _mm_cmpgt_epi32(zero, g1); g1 = _mm_andnot_si128(m, g1);
-        m = _mm_cmpgt_epi32(g1, c255); g1 = _mm_or_si128(_mm_andnot_si128(m, g1), _mm_and_si128(m, c255));
-        m = _mm_cmpgt_epi32(zero, b0); b0 = _mm_andnot_si128(m, b0);
-        m = _mm_cmpgt_epi32(b0, c255); b0 = _mm_or_si128(_mm_andnot_si128(m, b0), _mm_and_si128(m, c255));
-        m = _mm_cmpgt_epi32(zero, b1); b1 = _mm_andnot_si128(m, b1);
-        m = _mm_cmpgt_epi32(b1, c255); b1 = _mm_or_si128(_mm_andnot_si128(m, b1), _mm_and_si128(m, c255));
+        /* channels stay in int16 for all y/u/v 0..255 (see 565 kernel), so
+           pack first and clamp 0..255 on words (9 ops vs 36 dwords); restore
+           the dword lanes with unpacklo/hi_epi16 for pixel assembly */
+        rw = _mm_packs_epi32(r0, r1);
+        gw = _mm_packs_epi32(g0, g1);
+        bw = _mm_packs_epi32(b0, b1);
+        rw = _mm_min_epi16(_mm_max_epi16(rw, zero), c255w);
+        gw = _mm_min_epi16(_mm_max_epi16(gw, zero), c255w);
+        bw = _mm_min_epi16(_mm_max_epi16(bw, zero), c255w);
 
-        if (ri) { R0 = b0; R1 = b1; B0 = r0; B1 = r1; }
-        else    { R0 = r0; R1 = r1; B0 = b0; B1 = b1; }
+        /* rbinvert: the swapped sources put the final-R expression in b and
+           the final-B expression in r; exchange them (G is symmetric). */
+        if (ri) { px = rw; rw = bw; bw = px; }
+        R0 = _mm_unpacklo_epi16(rw, zero); R1 = _mm_unpackhi_epi16(rw, zero);
+        G0 = _mm_unpacklo_epi16(gw, zero); G1 = _mm_unpackhi_epi16(gw, zero);
+        B0 = _mm_unpacklo_epi16(bw, zero); B1 = _mm_unpackhi_epi16(bw, zero);
 
         if (reversed) { hi = _mm_slli_epi32(B0, 16); lo = R0; }
         else          { hi = _mm_slli_epi32(R0, 16); lo = B0; }
-        mid = _mm_slli_epi32(g0, 8);
+        mid = _mm_slli_epi32(G0, 8);
         px = _mm_or_si128(_mm_or_si128(hi, mid), lo);
         q = _mm_shuffle_epi32(px, _MM_SHUFFLE(0, 3, 2, 1));
         s = _mm_shuffle_epi32(px, _MM_SHUFFLE(1, 0, 3, 2));
@@ -649,7 +650,7 @@ static BINK_NOINLINE void blit_row_24_sse2(const u8* yLine, const u8* u0, const 
 
         if (reversed) { hi = _mm_slli_epi32(B1, 16); lo = R1; }
         else          { hi = _mm_slli_epi32(R1, 16); lo = B1; }
-        mid = _mm_slli_epi32(g1, 8);
+        mid = _mm_slli_epi32(G1, 8);
         px = _mm_or_si128(_mm_or_si128(hi, mid), lo);
         q = _mm_shuffle_epi32(px, _MM_SHUFFLE(0, 3, 2, 1));
         s = _mm_shuffle_epi32(px, _MM_SHUFFLE(1, 0, 3, 2));
