@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 #include <cmath>
 #include <cstring>
+#include <memory>
 #include <vector>
 #include "../include/bink_rdft.h"
 
@@ -31,6 +32,15 @@ struct RdftBuf {
         : a(n, 0.f),
           ip(2 + (int)std::ceil(std::sqrt(n / 2.0)) + 8, 0),
           w(n / 2 + 8, 0.f) {}
+    // bink_rdft's bit-reverse builder (Ooura bitrv2) caches its table state in
+    // statics keyed by (n, ip pointer): if a freed ip chunk comes back at the
+    // same address with the same n, the rebuild is skipped and a fresh zeroed
+    // buffer gets a garbage permutation. Real Bink keeps ip alive for the whole
+    // session, so pin every test buffer until process exit to mirror that.
+    ~RdftBuf() {
+        static std::vector<std::unique_ptr<std::vector<int>>> pinned;
+        pinned.push_back(std::make_unique<std::vector<int>>(std::move(ip)));
+    }
 };
 
 // Forward a real signal packed as a[0]=x[0], a[1]=x[1], ... then call
