@@ -78,7 +78,6 @@ typedef struct {
     // (w needs n/2+1 = 2049 floats, ip needs 2+sqrt(n/2) ~ 34 ints).
     int rdftIp[48];
     float rdftW[2056];
-    float rdftA[BINK_AUDIO_MAX_FRAME_LEN + 2];
 
     // State
     int first;

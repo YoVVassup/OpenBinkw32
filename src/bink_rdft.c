@@ -32,6 +32,134 @@
 
 #define CDFT_RECURSIVE_N 512
 
+#if defined(_MSC_VER) && defined(_M_IX86)
+#define BINK_RDFT_SSE2 1
+#include <emmintrin.h>
+#include <intrin.h>
+#endif
+
+static int g_rdft_sse2 = -1;
+
+static BINK_NOINLINE int rdft_detect_sse2(void)
+    {
+        int info[4];
+        __cpuid(info, 1);
+        return (info[3] & (1 << 26)) != 0;
+    }
+
+static int rdft_sse2(void)
+    {
+#ifdef BINK_RDFT_SSE2
+        if (g_rdft_sse2 < 0) {
+            g_rdft_sse2 = rdft_detect_sse2();
+        }
+        return g_rdft_sse2;
+#else
+        return 0;
+#endif
+    }
+
+#ifdef BINK_RDFT_SSE2
+#if defined(_MSC_VER)
+#define BINK_RDFT_INLINE __forceinline
+#else
+#define BINK_RDFT_INLINE static inline
+#endif
+
+static BINK_RDFT_INLINE __m128 rdft_cmul_ps(__m128 zr, __m128 zi, __m128 wr, __m128 wi)
+    {
+        __m128 r = _mm_sub_ps(_mm_mul_ps(wr, zr), _mm_mul_ps(wi, zi));
+        __m128 i = _mm_add_ps(_mm_mul_ps(wr, zi), _mm_mul_ps(wi, zr));
+        return _mm_unpacklo_ps(r, i);
+    }
+
+static BINK_RDFT_INLINE __m128 rdft_cmul_conj_ps(__m128 zr, __m128 zi, __m128 wr, __m128 wi)
+    {
+        __m128 r = _mm_add_ps(_mm_mul_ps(wr, zr), _mm_mul_ps(wi, zi));
+        __m128 i = _mm_sub_ps(_mm_mul_ps(wr, zi), _mm_mul_ps(wi, zr));
+        return _mm_unpacklo_ps(r, i);
+    }
+
+static BINK_RDFT_INLINE __m128 rdft_cswap_mul_ps(__m128 zr, __m128 zi, __m128 wr, __m128 wi)
+    {
+        __m128 r = _mm_sub_ps(_mm_mul_ps(wi, zr), _mm_mul_ps(wr, zi));
+        __m128 i = _mm_add_ps(_mm_mul_ps(wi, zi), _mm_mul_ps(wr, zr));
+        return _mm_unpacklo_ps(r, i);
+    }
+
+static BINK_RDFT_INLINE __m128 rdft_cswap_conj_mul_ps(__m128 zr, __m128 zi, __m128 wr, __m128 wi)
+    {
+        __m128 r = _mm_add_ps(_mm_mul_ps(wi, zr), _mm_mul_ps(wr, zi));
+        __m128 i = _mm_sub_ps(_mm_mul_ps(wi, zi), _mm_mul_ps(wr, zr));
+        return _mm_unpacklo_ps(r, i);
+    }
+
+static BINK_RDFT_INLINE __m128 rdft_swap_pairs(__m128 v)
+    {
+        return _mm_shuffle_ps(v, v, _MM_SHUFFLE(2, 3, 0, 1));
+    }
+
+static BINK_RDFT_INLINE __m128 rdft_rev_pairs(__m128 v)
+    {
+        return _mm_shuffle_ps(v, v, _MM_SHUFFLE(1, 0, 3, 2));
+    }
+static BINK_RDFT_INLINE __m128 rdft_mul_i_ps(__m128 z)
+    {
+        return _mm_xor_ps(_mm_shuffle_ps(z, z, _MM_SHUFFLE(2, 3, 0, 1)),
+            _mm_castsi128_ps(_mm_set_epi32(0, 0x80000000, 0, 0x80000000)));
+    }
+
+static BINK_RDFT_INLINE __m128 rdft_rot_ps(__m128 z)
+    {
+        __m128 p = _mm_shuffle_ps(z, z, _MM_SHUFFLE(2, 0, 2, 0));
+        __m128 q = _mm_shuffle_ps(z, z, _MM_SHUFFLE(3, 1, 3, 1));
+        return _mm_unpacklo_ps(_mm_sub_ps(p, q), _mm_add_ps(p, q));
+    }
+
+static BINK_RDFT_INLINE __m128 rdft_rot2_ps(__m128 z)
+    {
+        __m128 p = _mm_shuffle_ps(z, z, _MM_SHUFFLE(2, 0, 2, 0));
+        __m128 q = _mm_shuffle_ps(z, z, _MM_SHUFFLE(3, 1, 3, 1));
+        return _mm_unpacklo_ps(_mm_add_ps(p, q), _mm_sub_ps(q, p));
+    }
+
+static BINK_RDFT_INLINE __m128 rdft_bc_ps(__m128 x, __m128 y)
+    {
+        return _mm_shuffle_ps(_mm_add_ps(x, y), _mm_sub_ps(x, y), _MM_SHUFFLE(1, 0, 1, 0));
+    }
+
+static BINK_RDFT_INLINE __m128 rdft_cmul_i_ps(__m128 z, __m128 wr, __m128 wi)
+    {
+        return rdft_cmul_ps(_mm_shuffle_ps(z, z, _MM_SHUFFLE(2, 0, 2, 0)),
+            _mm_shuffle_ps(z, z, _MM_SHUFFLE(3, 1, 3, 1)), wr, wi);
+    }
+
+static BINK_RDFT_INLINE __m128 rdft_cswap_mul_i_ps(__m128 z, __m128 wr, __m128 wi)
+    {
+        return rdft_cswap_mul_ps(_mm_shuffle_ps(z, z, _MM_SHUFFLE(2, 0, 2, 0)),
+            _mm_shuffle_ps(z, z, _MM_SHUFFLE(3, 1, 3, 1)), wr, wi);
+    }
+
+static BINK_RDFT_INLINE __m128 rdft_cmulc_ps(__m128 z, __m128 c)
+    {
+        __m128 cr, ci, t1, t2;
+
+        cr = _mm_shuffle_ps(c, c, _MM_SHUFFLE(2, 2, 0, 0));
+        ci = _mm_shuffle_ps(c, c, _MM_SHUFFLE(3, 3, 1, 1));
+        t1 = _mm_mul_ps(z, cr);
+        t2 = _mm_mul_ps(_mm_shuffle_ps(z, z, _MM_SHUFFLE(2, 3, 0, 1)), ci);
+        return _mm_add_ps(t1, _mm_xor_ps(t2, _mm_set_ps(0.0f, -0.0f, 0.0f, -0.0f)));
+    }
+
+static BINK_RDFT_INLINE __m128 rdft_conj_ps(__m128 z)
+    {
+        return _mm_xor_ps(z, _mm_set_ps(-0.0f, 0.0f, -0.0f, 0.0f));
+    }
+
+
+
+#endif
+
 static void makewt(int nw, int* ip, float* w);
 static void makect(int nc, int* ip, float* c, int cP);
 static void cftfsub(int n, float* a, int* ip, int ipP, int nw, float* w);
@@ -158,11 +286,109 @@ static void rftbsub(int n, float* a, int nc, float* c, int cP);
         }
     }
 
+static void bitrv2_sse2(int n, int* ip, int ipP, float* a)
+    {
+        static int g_n = -1, g_m, g_l;
+        static int* g_p;
+        int j, j1, k, k1, l, m, m2;
+        __m128 X, Y;
+
+        X = _mm_setzero_ps();
+        Y = _mm_setzero_ps();
+        if (g_n != n || g_p != ip)
+        {
+            ip[ipP + 0] = 0;
+            l = n;
+            m = 1;
+            while ((m << 3) < l)
+            {
+                l >>= 1;
+                for (j = 0; j < m; j++)
+                {
+                    ip[ipP + m + j] = ip[ipP + j] + l;
+                }
+                m <<= 1;
+            }
+            g_n = n;
+            g_p = ip;
+            g_m = m;
+            g_l = l;
+        }
+        else
+        {
+            m = g_m;
+            l = g_l;
+        }
+        m2 = 2 * m;
+        if ((m << 3) == l)
+        {
+            for (k = 0; k < m; k++)
+            {
+                for (j = 0; j < k; j++)
+                {
+                    j1 = 2 * j + ip[ipP + k];
+                    k1 = 2 * k + ip[ipP + j];
+                    X = _mm_loadl_pi(X, (__m64 const*)(a + j1));
+                    Y = _mm_loadl_pi(Y, (__m64 const*)(a + k1));
+                    _mm_storel_pi((__m64*)(a + j1), Y);
+                    _mm_storel_pi((__m64*)(a + k1), X);
+                    j1 += m2;
+                    k1 += 2 * m2;
+                    X = _mm_loadl_pi(X, (__m64 const*)(a + j1));
+                    Y = _mm_loadl_pi(Y, (__m64 const*)(a + k1));
+                    _mm_storel_pi((__m64*)(a + j1), Y);
+                    _mm_storel_pi((__m64*)(a + k1), X);
+                    j1 += m2;
+                    k1 -= m2;
+                    X = _mm_loadl_pi(X, (__m64 const*)(a + j1));
+                    Y = _mm_loadl_pi(Y, (__m64 const*)(a + k1));
+                    _mm_storel_pi((__m64*)(a + j1), Y);
+                    _mm_storel_pi((__m64*)(a + k1), X);
+                    j1 += m2;
+                    k1 += 2 * m2;
+                    X = _mm_loadl_pi(X, (__m64 const*)(a + j1));
+                    Y = _mm_loadl_pi(Y, (__m64 const*)(a + k1));
+                    _mm_storel_pi((__m64*)(a + j1), Y);
+                    _mm_storel_pi((__m64*)(a + k1), X);
+                }
+                j1 = 2 * k + m2 + ip[ipP + k];
+                k1 = j1 + m2;
+                X = _mm_loadl_pi(X, (__m64 const*)(a + j1));
+                Y = _mm_loadl_pi(Y, (__m64 const*)(a + k1));
+                _mm_storel_pi((__m64*)(a + j1), Y);
+                _mm_storel_pi((__m64*)(a + k1), X);
+            }
+        }
+        else
+        {
+            for (k = 1; k < m; k++)
+            {
+                for (j = 0; j < k; j++)
+                {
+                    j1 = 2 * j + ip[ipP + k];
+                    k1 = 2 * k + ip[ipP + j];
+                    X = _mm_loadl_pi(X, (__m64 const*)(a + j1));
+                    Y = _mm_loadl_pi(Y, (__m64 const*)(a + k1));
+                    _mm_storel_pi((__m64*)(a + j1), Y);
+                    _mm_storel_pi((__m64*)(a + k1), X);
+                    X = _mm_loadl_pi(X, (__m64 const*)(a + j1 + m2));
+                    Y = _mm_loadl_pi(Y, (__m64 const*)(a + k1 + m2));
+                    _mm_storel_pi((__m64*)(a + j1 + m2), Y);
+                    _mm_storel_pi((__m64*)(a + k1 + m2), X);
+                }
+            }
+        }
+    }
+
         static void bitrv2(int n, int* ip, int ipP, float* a)
     {
         int j, j1, k, k1, l, m, m2;
         float xr, xi, yr, yi;
 
+        if (rdft_sse2()) {
+            bitrv2_sse2(n, ip, ipP, a);
+            return;
+        }
         ip[ipP + 0] = 0;
         l = n;
         m = 1;
@@ -266,11 +492,125 @@ static void rftbsub(int n, float* a, int nc, float* c, int cP);
         }
     }
 
+static void bitrv2conj_sse2(int n, int* ip, int ipP, float* a)
+    {
+        static int g_n = -1, g_m, g_l;
+        static int* g_p;
+        int j, j1, k, k1, l, m, m2;
+        __m128 X, Y, CONJ;
+
+        X = _mm_setzero_ps();
+        Y = _mm_setzero_ps();
+        CONJ = _mm_setr_ps(0.0f, -0.0f, 0.0f, -0.0f);
+        if (g_n != n || g_p != ip)
+        {
+            ip[ipP + 0] = 0;
+            l = n;
+            m = 1;
+            while ((m << 3) < l)
+            {
+                l >>= 1;
+                for (j = 0; j < m; j++)
+                {
+                    ip[ipP + m + j] = ip[ipP + j] + l;
+                }
+                m <<= 1;
+            }
+            g_n = n;
+            g_p = ip;
+            g_m = m;
+            g_l = l;
+        }
+        else
+        {
+            m = g_m;
+            l = g_l;
+        }
+        m2 = 2 * m;
+        if ((m << 3) == l)
+        {
+            for (k = 0; k < m; k++)
+            {
+                for (j = 0; j < k; j++)
+                {
+                    j1 = 2 * j + ip[ipP + k];
+                    k1 = 2 * k + ip[ipP + j];
+                    X = _mm_loadl_pi(X, (__m64 const*)(a + j1));
+                    Y = _mm_loadl_pi(Y, (__m64 const*)(a + k1));
+                    _mm_storel_pi((__m64*)(a + j1), _mm_xor_ps(Y, CONJ));
+                    _mm_storel_pi((__m64*)(a + k1), _mm_xor_ps(X, CONJ));
+                    j1 += m2;
+                    k1 += 2 * m2;
+                    X = _mm_loadl_pi(X, (__m64 const*)(a + j1));
+                    Y = _mm_loadl_pi(Y, (__m64 const*)(a + k1));
+                    _mm_storel_pi((__m64*)(a + j1), _mm_xor_ps(Y, CONJ));
+                    _mm_storel_pi((__m64*)(a + k1), _mm_xor_ps(X, CONJ));
+                    j1 += m2;
+                    k1 -= m2;
+                    X = _mm_loadl_pi(X, (__m64 const*)(a + j1));
+                    Y = _mm_loadl_pi(Y, (__m64 const*)(a + k1));
+                    _mm_storel_pi((__m64*)(a + j1), _mm_xor_ps(Y, CONJ));
+                    _mm_storel_pi((__m64*)(a + k1), _mm_xor_ps(X, CONJ));
+                    j1 += m2;
+                    k1 += 2 * m2;
+                    X = _mm_loadl_pi(X, (__m64 const*)(a + j1));
+                    Y = _mm_loadl_pi(Y, (__m64 const*)(a + k1));
+                    _mm_storel_pi((__m64*)(a + j1), _mm_xor_ps(Y, CONJ));
+                    _mm_storel_pi((__m64*)(a + k1), _mm_xor_ps(X, CONJ));
+                }
+                k1 = 2 * k + ip[ipP + k];
+                X = _mm_loadl_pi(X, (__m64 const*)(a + k1));
+                _mm_storel_pi((__m64*)(a + k1), _mm_xor_ps(X, CONJ));
+                j1 = k1 + m2;
+                k1 = j1 + m2;
+                X = _mm_loadl_pi(X, (__m64 const*)(a + j1));
+                Y = _mm_loadl_pi(Y, (__m64 const*)(a + k1));
+                _mm_storel_pi((__m64*)(a + j1), _mm_xor_ps(Y, CONJ));
+                _mm_storel_pi((__m64*)(a + k1), _mm_xor_ps(X, CONJ));
+                k1 += m2;
+                X = _mm_loadl_pi(X, (__m64 const*)(a + k1));
+                _mm_storel_pi((__m64*)(a + k1), _mm_xor_ps(X, CONJ));
+            }
+        }
+        else
+        {
+            X = _mm_loadl_pi(X, (__m64 const*)(a + 0));
+            _mm_storel_pi((__m64*)(a + 0), _mm_xor_ps(X, CONJ));
+            X = _mm_loadl_pi(X, (__m64 const*)(a + m2));
+            _mm_storel_pi((__m64*)(a + m2), _mm_xor_ps(X, CONJ));
+            for (k = 1; k < m; k++)
+            {
+                for (j = 0; j < k; j++)
+                {
+                    j1 = 2 * j + ip[ipP + k];
+                    k1 = 2 * k + ip[ipP + j];
+                    X = _mm_loadl_pi(X, (__m64 const*)(a + j1));
+                    Y = _mm_loadl_pi(Y, (__m64 const*)(a + k1));
+                    _mm_storel_pi((__m64*)(a + j1), _mm_xor_ps(Y, CONJ));
+                    _mm_storel_pi((__m64*)(a + k1), _mm_xor_ps(X, CONJ));
+                    X = _mm_loadl_pi(X, (__m64 const*)(a + j1 + m2));
+                    Y = _mm_loadl_pi(Y, (__m64 const*)(a + k1 + m2));
+                    _mm_storel_pi((__m64*)(a + j1 + m2), _mm_xor_ps(Y, CONJ));
+                    _mm_storel_pi((__m64*)(a + k1 + m2), _mm_xor_ps(X, CONJ));
+                }
+                k1 = 2 * k + ip[ipP + k];
+                X = _mm_loadl_pi(X, (__m64 const*)(a + k1));
+                _mm_storel_pi((__m64*)(a + k1), _mm_xor_ps(X, CONJ));
+                X = _mm_loadl_pi(X, (__m64 const*)(a + k1 + m2));
+                _mm_storel_pi((__m64*)(a + k1 + m2), _mm_xor_ps(X, CONJ));
+            }
+        }
+    }
+
         static void bitrv2conj(int n, int* ip, int ipP, float* a)
     {
         int j, j1, k, k1, l, m, m2;
         float xr, xi, yr, yi;
 
+        if (rdft_sse2()) {
+            bitrv2conj_sse2(n, ip, ipP, a);
+            return;
+        }
         ip[ipP + 0] = 0;
         l = n;
         m = 1;
@@ -559,12 +899,169 @@ static BINK_NOINLINE void bitrv208neg(float* a)
         a[15] = x4i;
     }
 
+static void cftf1st_sse2(int n, float* a, float* w, int wP)
+    {
+        int j, j0, j1, j2, j3, k, m, mh;
+        float wn4r, csc1, csc3, wk1r, wk1i, wk3r, wk3i, wd1r, wd1i, wd3r, wd3i;
+        float x0r, x0i, x1r, x1i, x2r, x2i, x3r, x3i;
+        __m128 M0, M1, M2, M3, R0, R1, R2, R3, U, V, W, Z, D;
+
+        mh = n >> 3;
+        m = 2 * mh;
+        j1 = m;
+        j2 = j1 + m;
+        j3 = j2 + m;
+        x0r = a[0] + a[j2];
+        x0i = a[1] + a[j2 + 1];
+        x1r = a[0] - a[j2];
+        x1i = a[1] - a[j2 + 1];
+        x2r = a[j1] + a[j3];
+        x2i = a[j1 + 1] + a[j3 + 1];
+        x3r = a[j1] - a[j3];
+        x3i = a[j1 + 1] - a[j3 + 1];
+        a[0] = x0r + x2r;
+        a[1] = x0i + x2i;
+        a[j1] = x0r - x2r;
+        a[j1 + 1] = x0i - x2i;
+        a[j2] = x1r - x3i;
+        a[j2 + 1] = x1i + x3r;
+        a[j3] = x1r + x3i;
+        a[j3 + 1] = x1i - x3r;
+        wn4r = w[wP + 1];
+        csc1 = w[wP + 2];
+        csc3 = w[wP + 3];
+        wd1r = 1;
+        wd1i = 0;
+        wd3r = 1;
+        wd3i = 0;
+        k = 0;
+        for (j = 2; j < mh - 2; j += 4)
+        {
+            k += 4;
+            wk1r = csc1 * (wd1r + w[wP + k]);
+            wk1i = csc1 * (wd1i + w[wP + k + 1]);
+            wk3r = csc3 * (wd3r + w[wP + k + 2]);
+            wk3i = csc3 * (wd3i - w[wP + k + 3]);
+            wd1r = w[wP + k];
+            wd1i = w[wP + k + 1];
+            wd3r = w[wP + k + 2];
+            wd3i = -w[wP + k + 3];
+            j1 = j + m;
+            j2 = j1 + m;
+            j3 = j2 + m;
+            M0 = _mm_loadu_ps(a + j);
+            M1 = _mm_loadu_ps(a + j1);
+            M2 = _mm_loadu_ps(a + j2);
+            M3 = _mm_loadu_ps(a + j3);
+            U = _mm_add_ps(M0, M2);
+            V = _mm_add_ps(M1, M3);
+            W = _mm_sub_ps(M0, M2);
+            Z = _mm_sub_ps(M1, M3);
+            _mm_storeu_ps(a + j, _mm_add_ps(U, V));
+            _mm_storeu_ps(a + j1, _mm_sub_ps(U, V));
+            D = _mm_add_ps(W, rdft_mul_i_ps(Z));
+            _mm_storeu_ps(a + j2, rdft_cmulc_ps(D, _mm_setr_ps(wk1r, wk1i, wd1r, wd1i)));
+            D = _mm_sub_ps(W, rdft_mul_i_ps(Z));
+            _mm_storeu_ps(a + j3, rdft_cmulc_ps(D, _mm_setr_ps(wk3r, -wk3i, wd3r, -wd3i)));
+            j0 = m - j;
+            j1 = j0 + m;
+            j2 = j1 + m;
+            j3 = j2 + m;
+            R0 = _mm_loadu_ps(a + j0 - 2);
+            R1 = _mm_loadu_ps(a + j1 - 2);
+            R2 = _mm_loadu_ps(a + j2 - 2);
+            R3 = _mm_loadu_ps(a + j3 - 2);
+            U = _mm_add_ps(R0, R2);
+            V = _mm_add_ps(R1, R3);
+            W = _mm_sub_ps(R0, R2);
+            Z = _mm_sub_ps(R1, R3);
+            _mm_storeu_ps(a + j0 - 2, _mm_add_ps(U, V));
+            _mm_storeu_ps(a + j1 - 2, _mm_sub_ps(U, V));
+            D = _mm_add_ps(W, rdft_mul_i_ps(Z));
+            _mm_storeu_ps(a + j2 - 2, rdft_cmulc_ps(D, _mm_setr_ps(wd1i, wd1r, wk1i, wk1r)));
+            D = _mm_sub_ps(W, rdft_mul_i_ps(Z));
+            _mm_storeu_ps(a + j3 - 2, rdft_cmulc_ps(D, _mm_setr_ps(wd3i, -wd3r, wk3i, -wk3r)));
+        }
+        wk1r = csc1 * (wd1r + wn4r);
+        wk1i = csc1 * (wd1i + wn4r);
+        wk3r = csc3 * (wd3r - wn4r);
+        wk3i = csc3 * (wd3i - wn4r);
+        j0 = mh;
+        j1 = j0 + m;
+        j2 = j1 + m;
+        j3 = j2 + m;
+        x0r = a[j0 - 2] + a[j2 - 2];
+        x0i = a[j0 - 1] + a[j2 - 1];
+        x1r = a[j0 - 2] - a[j2 - 2];
+        x1i = a[j0 - 1] - a[j2 - 1];
+        x2r = a[j1 - 2] + a[j3 - 2];
+        x2i = a[j1 - 1] + a[j3 - 1];
+        x3r = a[j1 - 2] - a[j3 - 2];
+        x3i = a[j1 - 1] - a[j3 - 1];
+        a[j0 - 2] = x0r + x2r;
+        a[j0 - 1] = x0i + x2i;
+        a[j1 - 2] = x0r - x2r;
+        a[j1 - 1] = x0i - x2i;
+        x0r = x1r - x3i;
+        x0i = x1i + x3r;
+        a[j2 - 2] = wk1r * x0r - wk1i * x0i;
+        a[j2 - 1] = wk1r * x0i + wk1i * x0r;
+        x0r = x1r + x3i;
+        x0i = x1i - x3r;
+        a[j3 - 2] = wk3r * x0r + wk3i * x0i;
+        a[j3 - 1] = wk3r * x0i - wk3i * x0r;
+        x0r = a[j0] + a[j2];
+        x0i = a[j0 + 1] + a[j2 + 1];
+        x1r = a[j0] - a[j2];
+        x1i = a[j0 + 1] - a[j2 + 1];
+        x2r = a[j1] + a[j3];
+        x2i = a[j1 + 1] + a[j3 + 1];
+        x3r = a[j1] - a[j3];
+        x3i = a[j1 + 1] - a[j3 + 1];
+        a[j0] = x0r + x2r;
+        a[j0 + 1] = x0i + x2i;
+        a[j1] = x0r - x2r;
+        a[j1 + 1] = x0i - x2i;
+        x0r = x1r - x3i;
+        x0i = x1i + x3r;
+        a[j2] = wn4r * (x0r - x0i);
+        a[j2 + 1] = wn4r * (x0i + x0r);
+        x0r = x1r + x3i;
+        x0i = x1i - x3r;
+        a[j3] = -wn4r * (x0r + x0i);
+        a[j3 + 1] = -wn4r * (x0i - x0r);
+        x0r = a[j0 + 2] + a[j2 + 2];
+        x0i = a[j0 + 3] + a[j2 + 3];
+        x1r = a[j0 + 2] - a[j2 + 2];
+        x1i = a[j0 + 3] - a[j2 + 3];
+        x2r = a[j1 + 2] + a[j3 + 2];
+        x2i = a[j1 + 3] + a[j3 + 3];
+        x3r = a[j1 + 2] - a[j3 + 2];
+        x3i = a[j1 + 3] - a[j3 + 3];
+        a[j0 + 2] = x0r + x2r;
+        a[j0 + 3] = x0i + x2i;
+        a[j1 + 2] = x0r - x2r;
+        a[j1 + 3] = x0i - x2i;
+        x0r = x1r - x3i;
+        x0i = x1i + x3r;
+        a[j2 + 2] = wk1i * x0r - wk1r * x0i;
+        a[j2 + 3] = wk1i * x0i + wk1r * x0r;
+        x0r = x1r + x3i;
+        x0i = x1i - x3r;
+        a[j3 + 2] = wk3i * x0r + wk3r * x0i;
+        a[j3 + 3] = wk3i * x0i - wk3r * x0r;
+    }
+
         static void cftf1st(int n, float* a, float* w, int wP)
     {
         int j, j0, j1, j2, j3, k, m, mh;
         float wn4r, csc1, csc3, wk1r, wk1i, wk3r, wk3i, wd1r, wd1i, wd3r, wd3i;
         float x0r, x0i, x1r, x1i, x2r, x2i, x3r, x3i, y0r, y0i, y1r, y1i, y2r, y2i, y3r, y3i;
 
+        if (rdft_sse2()) {
+            cftf1st_sse2(n, a, w, wP);
+            return;
+        }
         mh = n >> 3;
         m = 2 * mh;
         j1 = m;
@@ -763,12 +1260,169 @@ static BINK_NOINLINE void bitrv208neg(float* a)
         a[j3 + 3] = wk3i * x0i - wk3r * x0r;
     }
 
+static void cftb1st_sse2(int n, float* a, float* w, int wP)
+    {
+        int j, j0, j1, j2, j3, k, m, mh;
+        float wn4r, csc1, csc3, wk1r, wk1i, wk3r, wk3i, wd1r, wd1i, wd3r, wd3i;
+        float x0r, x0i, x1r, x1i, x2r, x2i, x3r, x3i;
+        __m128 M0, M1, M2, M3, R0, R1, R2, R3, U, V, W, Z, D;
+
+        mh = n >> 3;
+        m = 2 * mh;
+        j1 = m;
+        j2 = j1 + m;
+        j3 = j2 + m;
+        x0r = a[0] + a[j2];
+        x0i = -a[1] - a[j2 + 1];
+        x1r = a[0] - a[j2];
+        x1i = -a[1] + a[j2 + 1];
+        x2r = a[j1] + a[j3];
+        x2i = a[j1 + 1] + a[j3 + 1];
+        x3r = a[j1] - a[j3];
+        x3i = a[j1 + 1] - a[j3 + 1];
+        a[0] = x0r + x2r;
+        a[1] = x0i - x2i;
+        a[j1] = x0r - x2r;
+        a[j1 + 1] = x0i + x2i;
+        a[j2] = x1r + x3i;
+        a[j2 + 1] = x1i + x3r;
+        a[j3] = x1r - x3i;
+        a[j3 + 1] = x1i - x3r;
+        wn4r = w[wP + 1];
+        csc1 = w[wP + 2];
+        csc3 = w[wP + 3];
+        wd1r = 1;
+        wd1i = 0;
+        wd3r = 1;
+        wd3i = 0;
+        k = 0;
+        for (j = 2; j < mh - 2; j += 4)
+        {
+            k += 4;
+            wk1r = csc1 * (wd1r + w[wP + k]);
+            wk1i = csc1 * (wd1i + w[wP + k + 1]);
+            wk3r = csc3 * (wd3r + w[wP + k + 2]);
+            wk3i = csc3 * (wd3i - w[wP + k + 3]);
+            wd1r = w[wP + k];
+            wd1i = w[wP + k + 1];
+            wd3r = w[wP + k + 2];
+            wd3i = -w[wP + k + 3];
+            j1 = j + m;
+            j2 = j1 + m;
+            j3 = j2 + m;
+            M0 = _mm_loadu_ps(a + j);
+            M1 = _mm_loadu_ps(a + j1);
+            M2 = _mm_loadu_ps(a + j2);
+            M3 = _mm_loadu_ps(a + j3);
+            U = _mm_add_ps(M0, M2);
+            V = _mm_add_ps(M1, M3);
+            W = _mm_sub_ps(M0, M2);
+            Z = _mm_sub_ps(M1, M3);
+            _mm_storeu_ps(a + j, rdft_conj_ps(_mm_add_ps(U, V)));
+            _mm_storeu_ps(a + j1, rdft_conj_ps(_mm_sub_ps(U, V)));
+            D = rdft_conj_ps(_mm_sub_ps(W, rdft_mul_i_ps(Z)));
+            _mm_storeu_ps(a + j2, rdft_cmulc_ps(D, _mm_setr_ps(wk1r, wk1i, wd1r, wd1i)));
+            D = rdft_conj_ps(_mm_add_ps(W, rdft_mul_i_ps(Z)));
+            _mm_storeu_ps(a + j3, rdft_cmulc_ps(D, _mm_setr_ps(wk3r, -wk3i, wd3r, -wd3i)));
+            j0 = m - j;
+            j1 = j0 + m;
+            j2 = j1 + m;
+            j3 = j2 + m;
+            R0 = _mm_loadu_ps(a + j0 - 2);
+            R1 = _mm_loadu_ps(a + j1 - 2);
+            R2 = _mm_loadu_ps(a + j2 - 2);
+            R3 = _mm_loadu_ps(a + j3 - 2);
+            U = _mm_add_ps(R0, R2);
+            V = _mm_add_ps(R1, R3);
+            W = _mm_sub_ps(R0, R2);
+            Z = _mm_sub_ps(R1, R3);
+            _mm_storeu_ps(a + j0 - 2, rdft_conj_ps(_mm_add_ps(U, V)));
+            _mm_storeu_ps(a + j1 - 2, rdft_conj_ps(_mm_sub_ps(U, V)));
+            D = rdft_conj_ps(_mm_sub_ps(W, rdft_mul_i_ps(Z)));
+            _mm_storeu_ps(a + j2 - 2, rdft_cmulc_ps(D, _mm_setr_ps(wd1i, wd1r, wk1i, wk1r)));
+            D = rdft_conj_ps(_mm_add_ps(W, rdft_mul_i_ps(Z)));
+            _mm_storeu_ps(a + j3 - 2, rdft_cmulc_ps(D, _mm_setr_ps(wd3i, -wd3r, wk3i, -wk3r)));
+        }
+        wk1r = csc1 * (wd1r + wn4r);
+        wk1i = csc1 * (wd1i + wn4r);
+        wk3r = csc3 * (wd3r - wn4r);
+        wk3i = csc3 * (wd3i - wn4r);
+        j0 = mh;
+        j1 = j0 + m;
+        j2 = j1 + m;
+        j3 = j2 + m;
+        x0r = a[j0 - 2] + a[j2 - 2];
+        x0i = -a[j0 - 1] - a[j2 - 1];
+        x1r = a[j0 - 2] - a[j2 - 2];
+        x1i = -a[j0 - 1] + a[j2 - 1];
+        x2r = a[j1 - 2] + a[j3 - 2];
+        x2i = a[j1 - 1] + a[j3 - 1];
+        x3r = a[j1 - 2] - a[j3 - 2];
+        x3i = a[j1 - 1] - a[j3 - 1];
+        a[j0 - 2] = x0r + x2r;
+        a[j0 - 1] = x0i - x2i;
+        a[j1 - 2] = x0r - x2r;
+        a[j1 - 1] = x0i + x2i;
+        x0r = x1r + x3i;
+        x0i = x1i + x3r;
+        a[j2 - 2] = wk1r * x0r - wk1i * x0i;
+        a[j2 - 1] = wk1r * x0i + wk1i * x0r;
+        x0r = x1r - x3i;
+        x0i = x1i - x3r;
+        a[j3 - 2] = wk3r * x0r + wk3i * x0i;
+        a[j3 - 1] = wk3r * x0i - wk3i * x0r;
+        x0r = a[j0] + a[j2];
+        x0i = -a[j0 + 1] - a[j2 + 1];
+        x1r = a[j0] - a[j2];
+        x1i = -a[j0 + 1] + a[j2 + 1];
+        x2r = a[j1] + a[j3];
+        x2i = a[j1 + 1] + a[j3 + 1];
+        x3r = a[j1] - a[j3];
+        x3i = a[j1 + 1] - a[j3 + 1];
+        a[j0] = x0r + x2r;
+        a[j0 + 1] = x0i - x2i;
+        a[j1] = x0r - x2r;
+        a[j1 + 1] = x0i + x2i;
+        x0r = x1r + x3i;
+        x0i = x1i + x3r;
+        a[j2] = wn4r * (x0r - x0i);
+        a[j2 + 1] = wn4r * (x0i + x0r);
+        x0r = x1r - x3i;
+        x0i = x1i - x3r;
+        a[j3] = -wn4r * (x0r + x0i);
+        a[j3 + 1] = -wn4r * (x0i - x0r);
+        x0r = a[j0 + 2] + a[j2 + 2];
+        x0i = -a[j0 + 3] - a[j2 + 3];
+        x1r = a[j0 + 2] - a[j2 + 2];
+        x1i = -a[j0 + 3] + a[j2 + 3];
+        x2r = a[j1 + 2] + a[j3 + 2];
+        x2i = a[j1 + 3] + a[j3 + 3];
+        x3r = a[j1 + 2] - a[j3 + 2];
+        x3i = a[j1 + 3] - a[j3 + 3];
+        a[j0 + 2] = x0r + x2r;
+        a[j0 + 3] = x0i - x2i;
+        a[j1 + 2] = x0r - x2r;
+        a[j1 + 3] = x0i + x2i;
+        x0r = x1r + x3i;
+        x0i = x1i + x3r;
+        a[j2 + 2] = wk1i * x0r - wk1r * x0i;
+        a[j2 + 3] = wk1i * x0i + wk1r * x0r;
+        x0r = x1r - x3i;
+        x0i = x1i - x3r;
+        a[j3 + 2] = wk3i * x0r + wk3r * x0i;
+        a[j3 + 3] = wk3i * x0i - wk3r * x0r;
+    }
+
         static void cftb1st(int n, float* a, float* w, int wP)
     {
         int j, j0, j1, j2, j3, k, m, mh;
         float wn4r, csc1, csc3, wk1r, wk1i, wk3r, wk3i, wd1r, wd1i, wd3r, wd3i;
         float x0r, x0i, x1r, x1i, x2r, x2i, x3r, x3i, y0r, y0i, y1r, y1i, y2r, y2i, y3r, y3i;
 
+        if (rdft_sse2()) {
+            cftb1st_sse2(n, a, w, wP);
+            return;
+        }
         mh = n >> 3;
         m = 2 * mh;
         j1 = m;
@@ -1082,12 +1736,187 @@ static BINK_NOINLINE void cftexp2(int n, float* a, int aP, int nw, float* w)
         }
     }
 
+#ifdef BINK_RDFT_SSE2
+static void cftmdl1_sse2(int n, float* a, int aP, float* w, int wP)
+    {
+        int j, j0, j1, j2, j3, k, m, mh;
+        float wn4r, wk1r, wk1i, wk3r, wk3i;
+        float x0r, x0i, x1r, x1i, x2r, x2i, x3r, x3i;
+        const __m128i evenSign = _mm_set_epi32(0, (int)0x80000000u, 0, (int)0x80000000u);
+
+        mh = n >> 3;
+        m = 2 * mh;
+        j1 = m;
+        j2 = j1 + m;
+        j3 = j2 + m;
+        x0r = a[aP + 0] + a[aP + j2];
+        x0i = a[aP + 1] + a[aP + j2 + 1];
+        x1r = a[aP + 0] - a[aP + j2];
+        x1i = a[aP + 1] - a[aP + j2 + 1];
+        x2r = a[aP + j1] + a[aP + j3];
+        x2i = a[aP + j1 + 1] + a[aP + j3 + 1];
+        x3r = a[aP + j1] - a[aP + j3];
+        x3i = a[aP + j1 + 1] - a[aP + j3 + 1];
+        a[aP + 0] = x0r + x2r;
+        a[aP + 1] = x0i + x2i;
+        a[aP + j1] = x0r - x2r;
+        a[aP + j1 + 1] = x0i - x2i;
+        a[aP + j2] = x1r - x3i;
+        a[aP + j2 + 1] = x1i + x3r;
+        a[aP + j3] = x1r + x3i;
+        a[aP + j3 + 1] = x1i - x3r;
+        wn4r = w[wP + 1];
+        k = 4;
+        for (j = 2; j < mh - 2; j += 4)
+        {
+            __m128 a0, a1, a2, a3, x0, x1, x2, x3, sw3, rot, zA, zB;
+            __m128 zr, zi, W0, W1, U1, U3, wr1, wi1, wr3, wi3;
+            __m128 b0, b1, b2, b3, y0, y1, y2, y3;
+
+            a0 = _mm_loadu_ps(a + aP + j);
+            a1 = _mm_loadu_ps(a + aP + j + j1);
+            a2 = _mm_loadu_ps(a + aP + j + j2);
+            a3 = _mm_loadu_ps(a + aP + j + j3);
+            x0 = _mm_add_ps(a0, a2);
+            x1 = _mm_sub_ps(a0, a2);
+            x2 = _mm_add_ps(a1, a3);
+            x3 = _mm_sub_ps(a1, a3);
+            _mm_storeu_ps(a + aP + j, _mm_add_ps(x0, x2));
+            _mm_storeu_ps(a + aP + j + j1, _mm_sub_ps(x0, x2));
+            sw3 = rdft_swap_pairs(x3);
+            rot = _mm_xor_ps(sw3, _mm_castsi128_ps(evenSign));
+            zA = _mm_add_ps(x1, rot);
+            zB = _mm_sub_ps(x1, rot);
+            zr = _mm_shuffle_ps(zA, zA, _MM_SHUFFLE(2, 0, 2, 0));
+            zi = _mm_shuffle_ps(zA, zA, _MM_SHUFFLE(3, 1, 3, 1));
+            W0 = _mm_xor_ps(_mm_loadu_ps(w + wP + k), _mm_castsi128_ps(_mm_set_epi32((int)0x80000000u, 0, 0, 0)));
+            W1 = _mm_xor_ps(_mm_loadu_ps(w + wP + k + 4), _mm_castsi128_ps(_mm_set_epi32((int)0x80000000u, 0, 0, 0)));
+            U1 = _mm_unpacklo_ps(W0, W1);
+            wr1 = _mm_shuffle_ps(U1, U1, _MM_SHUFFLE(1, 0, 1, 0));
+            wi1 = _mm_shuffle_ps(U1, U1, _MM_SHUFFLE(3, 2, 3, 2));
+            U3 = _mm_unpackhi_ps(W0, W1);
+            wr3 = _mm_shuffle_ps(U3, U3, _MM_SHUFFLE(1, 0, 1, 0));
+            wi3 = _mm_shuffle_ps(U3, U3, _MM_SHUFFLE(3, 2, 3, 2));
+            _mm_storeu_ps(a + aP + j + j2, rdft_cmul_ps(zr, zi, wr1, wi1));
+            zr = _mm_shuffle_ps(zB, zB, _MM_SHUFFLE(2, 0, 2, 0));
+            zi = _mm_shuffle_ps(zB, zB, _MM_SHUFFLE(3, 1, 3, 1));
+            _mm_storeu_ps(a + aP + j + j3, rdft_cmul_conj_ps(zr, zi, wr3, wi3));
+
+            j0 = m - j - 2;
+            b0 = rdft_rev_pairs(_mm_loadu_ps(a + aP + j0));
+            b1 = rdft_rev_pairs(_mm_loadu_ps(a + aP + j0 + j1));
+            b2 = rdft_rev_pairs(_mm_loadu_ps(a + aP + j0 + j2));
+            b3 = rdft_rev_pairs(_mm_loadu_ps(a + aP + j0 + j3));
+            y0 = _mm_add_ps(b0, b2);
+            y1 = _mm_sub_ps(b0, b2);
+            y2 = _mm_add_ps(b1, b3);
+            y3 = _mm_sub_ps(b1, b3);
+            _mm_storeu_ps(a + aP + j0, rdft_rev_pairs(_mm_add_ps(y0, y2)));
+            _mm_storeu_ps(a + aP + j0 + j1, rdft_rev_pairs(_mm_sub_ps(y0, y2)));
+            sw3 = rdft_swap_pairs(y3);
+            rot = _mm_xor_ps(sw3, _mm_castsi128_ps(evenSign));
+            zA = _mm_add_ps(y1, rot);
+            zB = _mm_sub_ps(y1, rot);
+            zr = _mm_shuffle_ps(zA, zA, _MM_SHUFFLE(2, 0, 2, 0));
+            zi = _mm_shuffle_ps(zA, zA, _MM_SHUFFLE(3, 1, 3, 1));
+            _mm_storeu_ps(a + aP + j0 + j2, rdft_rev_pairs(rdft_cswap_mul_ps(zr, zi, wr1, wi1)));
+            zr = _mm_shuffle_ps(zB, zB, _MM_SHUFFLE(2, 0, 2, 0));
+            zi = _mm_shuffle_ps(zB, zB, _MM_SHUFFLE(3, 1, 3, 1));
+            _mm_storeu_ps(a + aP + j0 + j3, rdft_rev_pairs(rdft_cswap_conj_mul_ps(zr, zi, wr3, wi3)));
+            k += 8;
+        }
+        for (; j < mh; j += 2)
+        {
+            wk1r = w[wP + k];
+            wk1i = w[wP + k + 1];
+            wk3r = w[wP + k + 2];
+            wk3i = -w[wP + k + 3];
+            j1 = j + m;
+            j2 = j1 + m;
+            j3 = j2 + m;
+            x0r = a[aP + j] + a[aP + j2];
+            x0i = a[aP + j + 1] + a[aP + j2 + 1];
+            x1r = a[aP + j] - a[aP + j2];
+            x1i = a[aP + j + 1] - a[aP + j2 + 1];
+            x2r = a[aP + j1] + a[aP + j3];
+            x2i = a[aP + j1 + 1] + a[aP + j3 + 1];
+            x3r = a[aP + j1] - a[aP + j3];
+            x3i = a[aP + j1 + 1] - a[aP + j3 + 1];
+            a[aP + j] = x0r + x2r;
+            a[aP + j + 1] = x0i + x2i;
+            a[aP + j1] = x0r - x2r;
+            a[aP + j1 + 1] = x0i - x2i;
+            x0r = x1r - x3i;
+            x0i = x1i + x3r;
+            a[aP + j2] = wk1r * x0r - wk1i * x0i;
+            a[aP + j2 + 1] = wk1r * x0i + wk1i * x0r;
+            x0r = x1r + x3i;
+            x0i = x1i - x3r;
+            a[aP + j3] = wk3r * x0r + wk3i * x0i;
+            a[aP + j3 + 1] = wk3r * x0i - wk3i * x0r;
+            j0 = m - j;
+            j1 = j0 + m;
+            j2 = j1 + m;
+            j3 = j2 + m;
+            x0r = a[aP + j0] + a[aP + j2];
+            x0i = a[aP + j0 + 1] + a[aP + j2 + 1];
+            x1r = a[aP + j0] - a[aP + j2];
+            x1i = a[aP + j0 + 1] - a[aP + j2 + 1];
+            x2r = a[aP + j1] + a[aP + j3];
+            x2i = a[aP + j1 + 1] + a[aP + j3 + 1];
+            x3r = a[aP + j1] - a[aP + j3];
+            x3i = a[aP + j1 + 1] - a[aP + j3 + 1];
+            a[aP + j0] = x0r + x2r;
+            a[aP + j0 + 1] = x0i + x2i;
+            a[aP + j1] = x0r - x2r;
+            a[aP + j1 + 1] = x0i - x2i;
+            x0r = x1r - x3i;
+            x0i = x1i + x3r;
+            a[aP + j2] = wk1i * x0r - wk1r * x0i;
+            a[aP + j2 + 1] = wk1i * x0i + wk1r * x0r;
+            x0r = x1r + x3i;
+            x0i = x1i - x3r;
+            a[aP + j3] = wk3i * x0r + wk3r * x0i;
+            a[aP + j3 + 1] = wk3i * x0i - wk3r * x0r;
+            k += 4;
+        }
+        j0 = mh;
+        j1 = j0 + m;
+        j2 = j1 + m;
+        j3 = j2 + m;
+        x0r = a[aP + j0] + a[aP + j2];
+        x0i = a[aP + j0 + 1] + a[aP + j2 + 1];
+        x1r = a[aP + j0] - a[aP + j2];
+        x1i = a[aP + j0 + 1] - a[aP + j2 + 1];
+        x2r = a[aP + j1] + a[aP + j3];
+        x2i = a[aP + j1 + 1] + a[aP + j3 + 1];
+        x3r = a[aP + j1] - a[aP + j3];
+        x3i = a[aP + j1 + 1] - a[aP + j3 + 1];
+        a[aP + j0] = x0r + x2r;
+        a[aP + j0 + 1] = x0i + x2i;
+        a[aP + j1] = x0r - x2r;
+        a[aP + j1 + 1] = x0i - x2i;
+        x0r = x1r - x3i;
+        x0i = x1i + x3r;
+        a[aP + j2] = wn4r * (x0r - x0i);
+        a[aP + j2 + 1] = wn4r * (x0i + x0r);
+        x0r = x1r + x3i;
+        x0i = x1i - x3r;
+        a[aP + j3] = -wn4r * (x0r + x0i);
+        a[aP + j3 + 1] = -wn4r * (x0i - x0r);
+    }
+#endif
+
         static void cftmdl1(int n, float* a, int aP, float* w, int wP)
     {
         int j, j0, j1, j2, j3, k, m, mh;
         float wn4r, wk1r, wk1i, wk3r, wk3i;
         float x0r, x0i, x1r, x1i, x2r, x2i, x3r, x3i;
 
+        if (rdft_sse2()) {
+            cftmdl1_sse2(n, a, aP, w, wP);
+            return;
+        }
         mh = n >> 3;
         m = 2 * mh;
         j1 = m;
@@ -1192,11 +2021,232 @@ static BINK_NOINLINE void cftexp2(int n, float* a, int aP, int nw, float* w)
         a[aP + j3 + 1] = -wn4r * (x0i - x0r);
     }
 
+static void cftmdl2_sse2(int n, float* a, int aP, float* w, int wP)
+    {
+        int j, j0, j1, j2, j3, k, kr, m, mh;
+        float wn4r, wk1r, wk1i, wk3r, wk3i, wd1r, wd1i, wd3r, wd3i;
+        float x0r, x0i, x1r, x1i, x2r, x2i, x3r, x3i, y0r, y0i, y2r, y2i;
+        const __m128i negLane3 = _mm_set_epi32((int)0x80000000u, 0, 0, 0);
+
+        mh = n >> 3;
+        m = 2 * mh;
+        wn4r = w[wP + 1];
+        j1 = m;
+        j2 = j1 + m;
+        j3 = j2 + m;
+        x0r = a[aP + 0] - a[aP + j2 + 1];
+        x0i = a[aP + 1] + a[aP + j2];
+        x1r = a[aP + 0] + a[aP + j2 + 1];
+        x1i = a[aP + 1] - a[aP + j2];
+        x2r = a[aP + j1] - a[aP + j3 + 1];
+        x2i = a[aP + j1 + 1] + a[aP + j3];
+        x3r = a[aP + j1] + a[aP + j3 + 1];
+        x3i = a[aP + j1 + 1] - a[aP + j3];
+        y0r = wn4r * (x2r - x2i);
+        y0i = wn4r * (x2i + x2r);
+        a[aP + 0] = x0r + y0r;
+        a[aP + 1] = x0i + y0i;
+        a[aP + j1] = x0r - y0r;
+        a[aP + j1 + 1] = x0i - y0i;
+        y0r = wn4r * (x3r - x3i);
+        y0i = wn4r * (x3i + x3r);
+        a[aP + j2] = x1r - y0i;
+        a[aP + j2 + 1] = x1i + y0r;
+        a[aP + j3] = x1r + y0i;
+        a[aP + j3 + 1] = x1i - y0r;
+        k = 4;
+        kr = 2 * m - 4;
+        for (j = 2; j < mh - 2; j += 4)
+        {
+            __m128 A, B, C, D, P, Q, R, S;
+            __m128 xr0, xi0, xr1, xi1, xr2, xi2, xr3, xi3;
+            __m128 W0, W1, U1, U3, w1r, w1i, w3r, w3i;
+            __m128 D0, D1, V1, V3, d1r, d1i, d3r, d3i;
+            __m128 t0, t2, u0, u2;
+
+            A = _mm_loadu_ps(a + aP + j);
+            B = _mm_loadu_ps(a + aP + j + j2);
+            C = _mm_loadu_ps(a + aP + j + j1);
+            D = _mm_loadu_ps(a + aP + j + j3);
+            P = _mm_sub_ps(A, rdft_swap_pairs(B));
+            Q = _mm_add_ps(A, rdft_swap_pairs(B));
+            R = _mm_sub_ps(C, rdft_swap_pairs(D));
+            S = _mm_add_ps(C, rdft_swap_pairs(D));
+            xr0 = _mm_shuffle_ps(P, P, _MM_SHUFFLE(2, 0, 2, 0));
+            xi1 = _mm_shuffle_ps(P, P, _MM_SHUFFLE(3, 1, 3, 1));
+            xi0 = _mm_shuffle_ps(Q, Q, _MM_SHUFFLE(3, 1, 3, 1));
+            xr1 = _mm_shuffle_ps(Q, Q, _MM_SHUFFLE(2, 0, 2, 0));
+            xr2 = _mm_shuffle_ps(R, R, _MM_SHUFFLE(2, 0, 2, 0));
+            xi3 = _mm_shuffle_ps(R, R, _MM_SHUFFLE(3, 1, 3, 1));
+            xi2 = _mm_shuffle_ps(S, S, _MM_SHUFFLE(3, 1, 3, 1));
+            xr3 = _mm_shuffle_ps(S, S, _MM_SHUFFLE(2, 0, 2, 0));
+            W0 = _mm_xor_ps(_mm_loadu_ps(w + wP + k), _mm_castsi128_ps(negLane3));
+            W1 = _mm_xor_ps(_mm_loadu_ps(w + wP + k + 4), _mm_castsi128_ps(negLane3));
+            U1 = _mm_unpacklo_ps(W0, W1);
+            U3 = _mm_unpackhi_ps(W0, W1);
+            w1r = _mm_shuffle_ps(U1, U1, _MM_SHUFFLE(1, 0, 1, 0));
+            w1i = _mm_shuffle_ps(U1, U1, _MM_SHUFFLE(3, 2, 3, 2));
+            w3r = _mm_shuffle_ps(U3, U3, _MM_SHUFFLE(1, 0, 1, 0));
+            w3i = _mm_shuffle_ps(U3, U3, _MM_SHUFFLE(3, 2, 3, 2));
+            D0 = _mm_xor_ps(_mm_loadu_ps(w + wP + kr), _mm_castsi128_ps(negLane3));
+            D1 = _mm_xor_ps(_mm_loadu_ps(w + wP + kr - 4), _mm_castsi128_ps(negLane3));
+            V1 = _mm_unpacklo_ps(D0, D1);
+            V3 = _mm_unpackhi_ps(D0, D1);
+            d1r = _mm_shuffle_ps(V1, V1, _MM_SHUFFLE(3, 2, 3, 2));
+            d1i = _mm_shuffle_ps(V1, V1, _MM_SHUFFLE(1, 0, 1, 0));
+            d3r = _mm_shuffle_ps(V3, V3, _MM_SHUFFLE(3, 2, 3, 2));
+            d3i = _mm_shuffle_ps(V3, V3, _MM_SHUFFLE(1, 0, 1, 0));
+            t0 = rdft_cmul_ps(xr0, xi0, w1r, w1i);
+            t2 = rdft_cmul_ps(xr2, xi2, d1r, d1i);
+            _mm_storeu_ps(a + aP + j, _mm_add_ps(t0, t2));
+            _mm_storeu_ps(a + aP + j + j1, _mm_sub_ps(t0, t2));
+            u0 = rdft_cmul_conj_ps(xr1, xi1, w3r, w3i);
+            u2 = rdft_cmul_conj_ps(xr3, xi3, d3r, d3i);
+            _mm_storeu_ps(a + aP + j + j2, _mm_add_ps(u0, u2));
+            _mm_storeu_ps(a + aP + j + j3, _mm_sub_ps(u0, u2));
+
+            j0 = m - j - 2;
+            A = _mm_loadu_ps(a + aP + j0);
+            B = _mm_loadu_ps(a + aP + j0 + j2);
+            C = _mm_loadu_ps(a + aP + j0 + j1);
+            D = _mm_loadu_ps(a + aP + j0 + j3);
+            A = rdft_rev_pairs(A);
+            B = rdft_rev_pairs(B);
+            C = rdft_rev_pairs(C);
+            D = rdft_rev_pairs(D);
+            P = _mm_sub_ps(A, rdft_swap_pairs(B));
+            Q = _mm_add_ps(A, rdft_swap_pairs(B));
+            R = _mm_sub_ps(C, rdft_swap_pairs(D));
+            S = _mm_add_ps(C, rdft_swap_pairs(D));
+            xr0 = _mm_shuffle_ps(P, P, _MM_SHUFFLE(2, 0, 2, 0));
+            xi1 = _mm_shuffle_ps(P, P, _MM_SHUFFLE(3, 1, 3, 1));
+            xi0 = _mm_shuffle_ps(Q, Q, _MM_SHUFFLE(3, 1, 3, 1));
+            xr1 = _mm_shuffle_ps(Q, Q, _MM_SHUFFLE(2, 0, 2, 0));
+            xr2 = _mm_shuffle_ps(R, R, _MM_SHUFFLE(2, 0, 2, 0));
+            xi3 = _mm_shuffle_ps(R, R, _MM_SHUFFLE(3, 1, 3, 1));
+            xi2 = _mm_shuffle_ps(S, S, _MM_SHUFFLE(3, 1, 3, 1));
+            xr3 = _mm_shuffle_ps(S, S, _MM_SHUFFLE(2, 0, 2, 0));
+            t0 = rdft_cswap_mul_ps(xr0, xi0, d1r, d1i);
+            t2 = rdft_cswap_mul_ps(xr2, xi2, w1r, w1i);
+            _mm_storeu_ps(a + aP + j0, rdft_rev_pairs(_mm_add_ps(t0, t2)));
+            _mm_storeu_ps(a + aP + j0 + j1, rdft_rev_pairs(_mm_sub_ps(t0, t2)));
+            u0 = rdft_cswap_conj_mul_ps(xr1, xi1, d3r, d3i);
+            u2 = rdft_cswap_conj_mul_ps(xr3, xi3, w3r, w3i);
+            _mm_storeu_ps(a + aP + j0 + j2, rdft_rev_pairs(_mm_add_ps(u0, u2)));
+            _mm_storeu_ps(a + aP + j0 + j3, rdft_rev_pairs(_mm_sub_ps(u0, u2)));
+            k += 8;
+            kr -= 8;
+        }
+        for (; j < mh; j += 2)
+        {
+            wk1r = w[wP + k];
+            wk1i = w[wP + k + 1];
+            wk3r = w[wP + k + 2];
+            wk3i = -w[wP + k + 3];
+            wd1i = w[wP + kr];
+            wd1r = w[wP + kr + 1];
+            wd3i = w[wP + kr + 2];
+            wd3r = -w[wP + kr + 3];
+            j1 = j + m;
+            j2 = j1 + m;
+            j3 = j2 + m;
+            x0r = a[aP + j] - a[aP + j2 + 1];
+            x0i = a[aP + j + 1] + a[aP + j2];
+            x1r = a[aP + j] + a[aP + j2 + 1];
+            x1i = a[aP + j + 1] - a[aP + j2];
+            x2r = a[aP + j1] - a[aP + j3 + 1];
+            x2i = a[aP + j1 + 1] + a[aP + j3];
+            x3r = a[aP + j1] + a[aP + j3 + 1];
+            x3i = a[aP + j1 + 1] - a[aP + j3];
+            y0r = wk1r * x0r - wk1i * x0i;
+            y0i = wk1r * x0i + wk1i * x0r;
+            y2r = wd1r * x2r - wd1i * x2i;
+            y2i = wd1r * x2i + wd1i * x2r;
+            a[aP + j] = y0r + y2r;
+            a[aP + j + 1] = y0i + y2i;
+            a[aP + j1] = y0r - y2r;
+            a[aP + j1 + 1] = y0i - y2i;
+            y0r = wk3r * x1r + wk3i * x1i;
+            y0i = wk3r * x1i - wk3i * x1r;
+            y2r = wd3r * x3r + wd3i * x3i;
+            y2i = wd3r * x3i - wd3i * x3r;
+            a[aP + j2] = y0r + y2r;
+            a[aP + j2 + 1] = y0i + y2i;
+            a[aP + j3] = y0r - y2r;
+            a[aP + j3 + 1] = y0i - y2i;
+            j0 = m - j;
+            j1 = j0 + m;
+            j2 = j1 + m;
+            j3 = j2 + m;
+            x0r = a[aP + j0] - a[aP + j2 + 1];
+            x0i = a[aP + j0 + 1] + a[aP + j2];
+            x1r = a[aP + j0] + a[aP + j2 + 1];
+            x1i = a[aP + j0 + 1] - a[aP + j2];
+            x2r = a[aP + j1] - a[aP + j3 + 1];
+            x2i = a[aP + j1 + 1] + a[aP + j3];
+            x3r = a[aP + j1] + a[aP + j3 + 1];
+            x3i = a[aP + j1 + 1] - a[aP + j3];
+            y0r = wd1i * x0r - wd1r * x0i;
+            y0i = wd1i * x0i + wd1r * x0r;
+            y2r = wk1i * x2r - wk1r * x2i;
+            y2i = wk1i * x2i + wk1r * x2r;
+            a[aP + j0] = y0r + y2r;
+            a[aP + j0 + 1] = y0i + y2i;
+            a[aP + j1] = y0r - y2r;
+            a[aP + j1 + 1] = y0i - y2i;
+            y0r = wd3i * x1r + wd3r * x1i;
+            y0i = wd3i * x1i - wd3r * x1r;
+            y2r = wk3i * x3r + wk3r * x3i;
+            y2i = wk3i * x3i - wk3r * x3r;
+            a[aP + j2] = y0r + y2r;
+            a[aP + j2 + 1] = y0i + y2i;
+            a[aP + j3] = y0r - y2r;
+            a[aP + j3 + 1] = y0i - y2i;
+            k += 4;
+            kr -= 4;
+        }
+        wk1r = w[wP + m];
+        wk1i = w[wP + m + 1];
+        j0 = mh;
+        j1 = j0 + m;
+        j2 = j1 + m;
+        j3 = j2 + m;
+        x0r = a[aP + j0] - a[aP + j2 + 1];
+        x0i = a[aP + j0 + 1] + a[aP + j2];
+        x1r = a[aP + j0] + a[aP + j2 + 1];
+        x1i = a[aP + j0 + 1] - a[aP + j2];
+        x2r = a[aP + j1] - a[aP + j3 + 1];
+        x2i = a[aP + j1 + 1] + a[aP + j3];
+        x3r = a[aP + j1] + a[aP + j3 + 1];
+        x3i = a[aP + j1 + 1] - a[aP + j3];
+        y0r = wk1r * x0r - wk1i * x0i;
+        y0i = wk1r * x0i + wk1i * x0r;
+        y2r = wk1i * x2r - wk1r * x2i;
+        y2i = wk1i * x2i + wk1r * x2r;
+        a[aP + j0] = y0r + y2r;
+        a[aP + j0 + 1] = y0i + y2i;
+        a[aP + j1] = y0r - y2r;
+        a[aP + j1 + 1] = y0i - y2i;
+        y0r = wk1i * x1r - wk1r * x1i;
+        y0i = wk1i * x1i + wk1r * x1r;
+        y2r = wk1r * x3r - wk1i * x3i;
+        y2i = wk1r * x3i + wk1i * x3r;
+        a[aP + j2] = y0r - y2r;
+        a[aP + j2 + 1] = y0i - y2i;
+        a[aP + j3] = y0r + y2r;
+        a[aP + j3 + 1] = y0i + y2i;
+    }
+
         static void cftmdl2(int n, float* a, int aP, float* w, int wP)
     {
         int j, j0, j1, j2, j3, k, kr, m, mh;
         float wn4r, wk1r, wk1i, wk3r, wk3i, wd1r, wd1i, wd3r, wd3i;
         float x0r, x0i, x1r, x1i, x2r, x2i, x3r, x3i, y0r, y0i, y2r, y2i;
+
+        if (rdft_sse2()) {
+            cftmdl2_sse2(n, a, aP, w, wP);
+            return;
+        }
 
         mh = n >> 3;
         m = 2 * mh;
@@ -1362,9 +2412,84 @@ static BINK_NOINLINE void cftexp2(int n, float* a, int aP, int nw, float* w)
         }
     }
 
+static void cftf161_sse2(float* a, int aP, float* w, int wP)
+    {
+        float wn4r, wk1r, wk1i;
+        __m128 L0, L2, L4, L6, L8, L10, L12, L14;
+        __m128 S0, D0, S2, D2, S4, D4, S6, D6;
+        __m128 YA, YB, YC, YD, JE, KE, J2, K2;
+        __m128 YE, YF, YG, YH, wn, wr, wi, t0, t1, t2;
+
+        wn4r = w[wP + 1];
+        wk1i = wn4r * w[wP + 2];
+        wk1r = wk1i + w[wP + 2];
+        wn = _mm_set1_ps(wn4r);
+        wr = _mm_set1_ps(wk1r);
+        wi = _mm_set1_ps(wk1i);
+        L0 = _mm_loadu_ps(a + aP + 0);
+        L8 = _mm_loadu_ps(a + aP + 16);
+        L4 = _mm_loadu_ps(a + aP + 8);
+        L12 = _mm_loadu_ps(a + aP + 24);
+        L2 = _mm_loadu_ps(a + aP + 4);
+        L10 = _mm_loadu_ps(a + aP + 20);
+        L6 = _mm_loadu_ps(a + aP + 12);
+        L14 = _mm_loadu_ps(a + aP + 28);
+        S0 = _mm_add_ps(L0, L8);
+        D0 = _mm_sub_ps(L0, L8);
+        S4 = _mm_add_ps(L4, L12);
+        D4 = _mm_sub_ps(L4, L12);
+        S2 = _mm_add_ps(L2, L10);
+        D2 = _mm_sub_ps(L2, L10);
+        S6 = _mm_add_ps(L6, L14);
+        D6 = _mm_sub_ps(L6, L14);
+        YA = _mm_add_ps(S0, S4);
+        YB = _mm_sub_ps(S0, S4);
+        YC = _mm_add_ps(S2, S6);
+        YD = _mm_sub_ps(S2, S6);
+        t0 = rdft_mul_i_ps(D4);
+        JE = _mm_add_ps(D0, t0);
+        KE = _mm_sub_ps(D0, t0);
+        t0 = rdft_mul_i_ps(D6);
+        J2 = _mm_add_ps(D2, t0);
+        K2 = _mm_sub_ps(D2, t0);
+        YE = _mm_shuffle_ps(JE, rdft_cmul_i_ps(rdft_rev_pairs(JE), wr, wi), _MM_SHUFFLE(1, 0, 1, 0));
+        YG = _mm_shuffle_ps(KE, rdft_cswap_mul_i_ps(rdft_rev_pairs(KE), wr, wi), _MM_SHUFFLE(1, 0, 1, 0));
+        t0 = rdft_cswap_mul_i_ps(rdft_rev_pairs(J2), wr, wi);
+        YF = _mm_shuffle_ps(_mm_mul_ps(wn, rdft_rot_ps(J2)), t0, _MM_SHUFFLE(1, 0, 1, 0));
+        t0 = rdft_cmul_i_ps(rdft_rev_pairs(K2), wr, wi);
+        YH = _mm_shuffle_ps(_mm_mul_ps(wn, rdft_rot2_ps(K2)), t0, _MM_SHUFFLE(1, 0, 1, 0));
+        t0 = _mm_add_ps(YA, YC);
+        t1 = _mm_sub_ps(YA, YC);
+        _mm_storeu_ps(a + aP + 0, rdft_bc_ps(t0, rdft_rev_pairs(t0)));
+        t2 = rdft_mul_i_ps(rdft_rev_pairs(t1));
+        _mm_storeu_ps(a + aP + 4, rdft_bc_ps(t1, t2));
+        t2 = rdft_mul_i_ps(YD);
+        t0 = _mm_add_ps(YB, t2);
+        t1 = _mm_mul_ps(wn, rdft_rot_ps(_mm_add_ps(rdft_rev_pairs(YB), rdft_mul_i_ps(rdft_rev_pairs(YD)))));
+        _mm_storeu_ps(a + aP + 8, rdft_bc_ps(t0, t1));
+        t0 = _mm_sub_ps(YB, t2);
+        t1 = _mm_mul_ps(wn, rdft_rot_ps(_mm_sub_ps(rdft_rev_pairs(YB), rdft_mul_i_ps(rdft_rev_pairs(YD)))));
+        _mm_storeu_ps(a + aP + 12, rdft_bc_ps(t0, rdft_mul_i_ps(t1)));
+        t0 = _mm_add_ps(YE, YF);
+        t1 = _mm_sub_ps(YE, YF);
+        _mm_storeu_ps(a + aP + 16, rdft_bc_ps(t0, rdft_rev_pairs(t0)));
+        t2 = rdft_mul_i_ps(rdft_rev_pairs(t1));
+        _mm_storeu_ps(a + aP + 20, rdft_bc_ps(t1, t2));
+        t0 = _mm_sub_ps(YG, YH);
+        t1 = _mm_add_ps(YG, YH);
+        _mm_storeu_ps(a + aP + 24, rdft_bc_ps(t0, rdft_rev_pairs(t0)));
+        t2 = rdft_mul_i_ps(rdft_rev_pairs(t1));
+        _mm_storeu_ps(a + aP + 28, rdft_bc_ps(t1, t2));
+    }
+
         static void cftf161(float* a, int aP, float* w, int wP)
     {
         float wn4r, wk1r, wk1i, x0r, x0i, x1r, x1i, x2r, x2i, x3r, x3i, y0r, y0i, y1r, y1i, y2r, y2i, y3r, y3i, y4r, y4i, y5r, y5i, y6r, y6i, y7r, y7i, y8r, y8i, y9r, y9i, y10r, y10i, y11r, y11i, y12r, y12i, y13r, y13i, y14r, y14i, y15r, y15i;
+
+        if (rdft_sse2()) {
+            cftf161_sse2(a, aP, w, wP);
+            return;
+        }
 
         wn4r = w[wP + 1];
         wk1i = wn4r * w[wP + 2];
@@ -1515,9 +2640,91 @@ static BINK_NOINLINE void cftexp2(int n, float* a, int aP, int nw, float* w)
         a[aP + 7] = x1i - x3r;
     }
 
-        static void cftf162(float* a, int aP, float* w, int wP)
+static void cftf162_sse2(float* a, int aP, float* w, int wP)
+    {
+        float wn4r, wk1r, wk1i, wk2r, wk2i, wk3r, wk3i;
+        __m128 W0, W2, W4, W6, W8, WA, WC, WE;
+        __m128 A, Am, B, Bm, c1, c2, x1, x2, t, t2, wn;
+        __m128 P, Q, R, S, T, U, G, H;
+
+        wn4r = w[wP + 1];
+        wk1r = w[wP + 4];
+        wk1i = w[wP + 5];
+        wk3r = w[wP + 6];
+        wk3i = w[wP + 7];
+        wk2r = w[wP + 8];
+        wk2i = w[wP + 9];
+        wn = _mm_set1_ps(wn4r);
+        W0 = _mm_loadu_ps(a + aP + 0);
+        W2 = _mm_loadu_ps(a + aP + 4);
+        W4 = _mm_loadu_ps(a + aP + 8);
+        W6 = _mm_loadu_ps(a + aP + 12);
+        W8 = _mm_loadu_ps(a + aP + 16);
+        WA = _mm_loadu_ps(a + aP + 20);
+        WC = _mm_loadu_ps(a + aP + 24);
+        WE = _mm_loadu_ps(a + aP + 28);
+        t = rdft_mul_i_ps(W8);
+        A = _mm_add_ps(W0, t);
+        Am = _mm_sub_ps(W0, t);
+        t = rdft_mul_i_ps(WC);
+        B = _mm_add_ps(W4, t);
+        Bm = _mm_sub_ps(W4, t);
+        c1 = _mm_setr_ps(1.0f, 0.0f, wk1r, wk1i);
+        c2 = _mm_setr_ps(wn4r, wn4r, wk3i, wk3r);
+        x1 = rdft_cmulc_ps(A, c1);
+        x2 = rdft_cmulc_ps(B, c2);
+        P = _mm_add_ps(x1, x2);
+        R = _mm_sub_ps(x1, x2);
+        c1 = _mm_setr_ps(1.0f, 0.0f, wk3r, wk3i);
+        c2 = _mm_setr_ps(wn4r, -wn4r, wk1r, -wk1i);
+        x1 = rdft_cmulc_ps(Am, c1);
+        x2 = rdft_cmulc_ps(Bm, c2);
+        T = _mm_sub_ps(x1, x2);
+        G = _mm_add_ps(x1, x2);
+        t = rdft_mul_i_ps(WA);
+        A = _mm_add_ps(W2, t);
+        Am = _mm_sub_ps(W2, t);
+        t = rdft_mul_i_ps(WE);
+        B = _mm_add_ps(W6, t);
+        Bm = _mm_sub_ps(W6, t);
+        c1 = _mm_setr_ps(wk2r, wk2i, wk3r, wk3i);
+        c2 = _mm_setr_ps(wk2i, wk2r, wk1i, wk1r);
+        x1 = rdft_cmulc_ps(A, c1);
+        x2 = rdft_cmulc_ps(B, c2);
+        Q = _mm_add_ps(x1, x2);
+        S = _mm_sub_ps(x1, x2);
+        c1 = _mm_setr_ps(wk2i, wk2r, wk1i, -wk1r);
+        c2 = _mm_setr_ps(wk2r, wk2i, -wk3i, -wk3r);
+        x1 = rdft_cmulc_ps(Am, c1);
+        x2 = rdft_cmulc_ps(Bm, c2);
+        U = _mm_sub_ps(x1, x2);
+        H = _mm_add_ps(x1, x2);
+        t = _mm_add_ps(P, Q);
+        _mm_storeu_ps(a + aP + 0, rdft_bc_ps(t, rdft_rev_pairs(t)));
+        t = _mm_sub_ps(P, Q);
+        _mm_storeu_ps(a + aP + 4, rdft_bc_ps(t, rdft_mul_i_ps(rdft_rev_pairs(t))));
+        t = _mm_add_ps(R, rdft_mul_i_ps(S));
+        _mm_storeu_ps(a + aP + 8, rdft_bc_ps(t, _mm_mul_ps(wn, rdft_rot_ps(_mm_add_ps(rdft_rev_pairs(R), rdft_mul_i_ps(rdft_rev_pairs(S)))))));
+        t = _mm_sub_ps(R, rdft_mul_i_ps(S));
+        _mm_storeu_ps(a + aP + 12, rdft_bc_ps(t, rdft_mul_i_ps(_mm_mul_ps(wn, rdft_rot_ps(_mm_sub_ps(rdft_rev_pairs(R), rdft_mul_i_ps(rdft_rev_pairs(S))))))));
+        t2 = _mm_add_ps(T, U);
+        x1 = _mm_sub_ps(T, U);
+        _mm_storeu_ps(a + aP + 16, rdft_bc_ps(t2, rdft_rev_pairs(x1)));
+        _mm_storeu_ps(a + aP + 20, rdft_bc_ps(x1, rdft_mul_i_ps(rdft_rev_pairs(t2))));
+        t = _mm_add_ps(G, rdft_mul_i_ps(H));
+        _mm_storeu_ps(a + aP + 24, rdft_bc_ps(t, _mm_mul_ps(wn, rdft_rot_ps(_mm_sub_ps(rdft_rev_pairs(G), rdft_mul_i_ps(rdft_rev_pairs(H)))))));
+        t = _mm_sub_ps(G, rdft_mul_i_ps(H));
+        _mm_storeu_ps(a + aP + 28, rdft_bc_ps(t, rdft_mul_i_ps(_mm_mul_ps(wn, rdft_rot_ps(_mm_add_ps(rdft_rev_pairs(G), rdft_mul_i_ps(rdft_rev_pairs(H))))))));
+    }
+
+static void cftf162(float* a, int aP, float* w, int wP)
     {
         float wn4r, wk1r, wk1i, wk2r, wk2i, wk3r, wk3i, x0r, x0i, x1r, x1i, x2r, x2i, y0r, y0i, y1r, y1i, y2r, y2i, y3r, y3i, y4r, y4i, y5r, y5i, y6r, y6i, y7r, y7i, y8r, y8i, y9r, y9i, y10r, y10i, y11r, y11i, y12r, y12i, y13r, y13i, y14r, y14i, y15r, y15i;
+
+        if (rdft_sse2()) {
+            cftf162_sse2(a, aP, w, wP);
+            return;
+        }
 
         wn4r = w[wP + 1];
         wk1r = w[wP + 4];
@@ -1692,9 +2899,44 @@ static BINK_NOINLINE void cftexp2(int n, float* a, int aP, int nw, float* w)
         a[aP + 31] = x1i - x2r;
     }
 
+static void cftf081_sse2(float* a, int aP, float* w, int wP)
+    {
+        float wn4r;
+        __m128 V0, V1, V2, V3, S04, D04, S26, D26, U04, U26, iq, J, K, wn, t;
+
+        wn4r = w[wP + 1];
+        wn = _mm_set1_ps(wn4r);
+        V0 = _mm_loadu_ps(a + aP + 0);
+        V1 = _mm_loadu_ps(a + aP + 8);
+        V2 = _mm_loadu_ps(a + aP + 4);
+        V3 = _mm_loadu_ps(a + aP + 12);
+        S04 = _mm_add_ps(V0, V1);
+        D04 = _mm_sub_ps(V0, V1);
+        S26 = _mm_add_ps(V2, V3);
+        D26 = _mm_sub_ps(V2, V3);
+        U04 = _mm_add_ps(S04, S26);
+        U26 = _mm_sub_ps(S04, S26);
+        iq = rdft_mul_i_ps(D26);
+        J = _mm_add_ps(D04, iq);
+        K = _mm_sub_ps(D04, iq);
+        t = rdft_rev_pairs(U04);
+        _mm_storeu_ps(a + aP + 0, rdft_bc_ps(U04, t));
+        t = rdft_mul_i_ps(rdft_rev_pairs(U26));
+        _mm_storeu_ps(a + aP + 4, rdft_bc_ps(U26, t));
+        t = _mm_mul_ps(wn, rdft_rot_ps(rdft_rev_pairs(J)));
+        _mm_storeu_ps(a + aP + 8, rdft_bc_ps(J, t));
+        t = rdft_mul_i_ps(_mm_mul_ps(wn, rdft_rot_ps(rdft_rev_pairs(K))));
+        _mm_storeu_ps(a + aP + 12, rdft_bc_ps(K, t));
+    }
+
         static void cftf081(float* a, int aP, float* w, int wP)
     {
         float wn4r, x0r, x0i, x1r, x1i, x2r, x2i, x3r, x3i, y0r, y0i, y1r, y1i, y2r, y2i, y3r, y3i, y4r, y4i, y5r, y5i, y6r, y6i, y7r, y7i;
+
+        if (rdft_sse2()) {
+            cftf081_sse2(a, aP, w, wP);
+            return;
+        }
 
         wn4r = w[wP + 1];
         x0r = a[aP + 0] + a[aP + 8];
@@ -1751,9 +2993,62 @@ static BINK_NOINLINE void cftexp2(int n, float* a, int aP, int nw, float* w)
         a[aP + 7] = y2i - y6r;
     }
 
+static void cftf082_sse2(float* a, int aP, float* w, int wP)
+    {
+        float wn4r, wk1r, wk1i;
+        __m128 V0, V1, V2, V3, d0, d1, d2, d3, d4, d5, d6, d7;
+        __m128 y0, y1, y2, y3, y4, y5, y6, y7, wn, wr, wi, t;
+
+        wn4r = w[wP + 1];
+        wk1r = w[wP + 4];
+        wk1i = w[wP + 5];
+        wn = _mm_set1_ps(wn4r);
+        wr = _mm_set1_ps(wk1r);
+        wi = _mm_set1_ps(wk1i);
+        V0 = _mm_loadu_ps(a + aP + 0);
+        V1 = _mm_loadu_ps(a + aP + 8);
+        V2 = _mm_loadu_ps(a + aP + 4);
+        V3 = _mm_loadu_ps(a + aP + 12);
+        d0 = _mm_shuffle_ps(V0, V0, _MM_SHUFFLE(1, 0, 1, 0));
+        d1 = _mm_shuffle_ps(V0, V0, _MM_SHUFFLE(3, 2, 3, 2));
+        d2 = _mm_shuffle_ps(V2, V2, _MM_SHUFFLE(1, 0, 1, 0));
+        d3 = _mm_shuffle_ps(V2, V2, _MM_SHUFFLE(3, 2, 3, 2));
+        d4 = _mm_shuffle_ps(V1, V1, _MM_SHUFFLE(1, 0, 1, 0));
+        d5 = _mm_shuffle_ps(V1, V1, _MM_SHUFFLE(3, 2, 3, 2));
+        d6 = _mm_shuffle_ps(V3, V3, _MM_SHUFFLE(1, 0, 1, 0));
+        d7 = _mm_shuffle_ps(V3, V3, _MM_SHUFFLE(3, 2, 3, 2));
+        y0 = _mm_add_ps(d0, rdft_mul_i_ps(d4));
+        y1 = _mm_sub_ps(d0, rdft_mul_i_ps(d4));
+        t = _mm_add_ps(d2, rdft_mul_i_ps(d6));
+        y2 = _mm_mul_ps(wn, rdft_rot_ps(t));
+        t = _mm_sub_ps(d2, rdft_mul_i_ps(d6));
+        y3 = _mm_mul_ps(wn, rdft_rot_ps(t));
+        t = _mm_add_ps(d1, rdft_mul_i_ps(d5));
+        y4 = rdft_cmul_i_ps(t, wr, wi);
+        t = _mm_sub_ps(d1, rdft_mul_i_ps(d5));
+        y5 = rdft_cswap_mul_i_ps(t, wr, wi);
+        t = _mm_add_ps(d3, rdft_mul_i_ps(d7));
+        y6 = rdft_cswap_mul_i_ps(t, wr, wi);
+        t = _mm_sub_ps(d3, rdft_mul_i_ps(d7));
+        y7 = rdft_cmul_i_ps(t, wr, wi);
+        t = _mm_add_ps(y0, y2);
+        _mm_storeu_ps(a + aP + 0, rdft_bc_ps(t, _mm_add_ps(y4, y6)));
+        t = _mm_sub_ps(y0, y2);
+        _mm_storeu_ps(a + aP + 4, rdft_bc_ps(t, rdft_mul_i_ps(_mm_sub_ps(y4, y6))));
+        t = rdft_mul_i_ps(y3);
+        _mm_storeu_ps(a + aP + 8, rdft_bc_ps(_mm_add_ps(y1, t), _mm_sub_ps(y5, y7)));
+        t = rdft_mul_i_ps(_mm_add_ps(y5, y7));
+        _mm_storeu_ps(a + aP + 12, rdft_bc_ps(_mm_sub_ps(y1, rdft_mul_i_ps(y3)), t));
+    }
+
         static void cftf082(float* a, int aP, float* w, int wP)
     {
         float wn4r, wk1r, wk1i, x0r, x0i, x1r, x1i, y0r, y0i, y1r, y1i, y2r, y2i, y3r, y3i, y4r, y4i, y5r, y5i, y6r, y6i, y7r, y7i;
+
+        if (rdft_sse2()) {
+            cftf082_sse2(a, aP, w, wP);
+            return;
+        }
 
         wn4r = w[wP + 1];
         wk1r = w[wP + 4];
@@ -1876,11 +3171,117 @@ static BINK_NOINLINE void cftb040(float* a)
         a[3] = x0i;
     }
 
+#ifdef BINK_RDFT_SSE2
+static void rftfsub_sse2(int n, float* a, int nc, float* c, int cP)
+    {
+        int j, k, kk, m;
+        const __m128 half = _mm_set1_ps(0.5f);
+        const __m128i oddSign = _mm_set_epi32((int)0x80000000u, 0, (int)0x80000000u, 0);
+        float wkr, wki, xr, xi, yr, yi;
+
+        m = n >> 1;
+        kk = 1;
+        for (j = 2; j < m - 2; j += 4)
+        {
+            __m128 zj, zraw, zk, kc, kz, d, dxr, dxi, kr, ki, pr, pi, res, t;
+
+            zj = _mm_loadu_ps(a + j);
+            zraw = _mm_loadu_ps(a + n - j - 2);
+            zk = _mm_shuffle_ps(zraw, zraw, _MM_SHUFFLE(1, 0, 3, 2));
+            zk = _mm_xor_ps(zk, _mm_castsi128_ps(oddSign));
+            d = _mm_sub_ps(zj, zk);
+            dxr = _mm_shuffle_ps(d, d, _MM_SHUFFLE(2, 0, 2, 0));
+            dxi = _mm_shuffle_ps(d, d, _MM_SHUFFLE(3, 1, 3, 1));
+            kc = _mm_loadu_ps(c + cP + nc - kk - 1);
+            kr = _mm_sub_ps(half, _mm_shuffle_ps(kc, kc, _MM_SHUFFLE(2, 3, 0, 1)));
+            kz = _mm_loadu_ps(c + cP + kk);
+            ki = _mm_shuffle_ps(kz, kz, _MM_SHUFFLE(1, 0, 1, 0));
+            pr = _mm_sub_ps(_mm_mul_ps(kr, dxr), _mm_mul_ps(ki, dxi));
+            pi = _mm_add_ps(_mm_mul_ps(kr, dxi), _mm_mul_ps(ki, dxr));
+            res = _mm_unpacklo_ps(pr, pi);
+            _mm_storeu_ps(a + j, _mm_sub_ps(zj, res));
+            t = _mm_xor_ps(res, _mm_castsi128_ps(oddSign));
+            t = _mm_shuffle_ps(t, t, _MM_SHUFFLE(1, 0, 3, 2));
+            _mm_storeu_ps(a + n - j - 2, _mm_add_ps(zraw, t));
+            kk += 2;
+        }
+        for (; j < m; j += 2)
+        {
+            k = n - j;
+            wkr = 0.5f - c[cP + nc - kk];
+            wki = c[cP + kk];
+            xr = a[j] - a[k];
+            xi = a[j + 1] + a[k + 1];
+            yr = wkr * xr - wki * xi;
+            yi = wkr * xi + wki * xr;
+            a[j] -= yr;
+            a[j + 1] -= yi;
+            a[k] += yr;
+            a[k + 1] -= yi;
+            kk += 1;
+        }
+    }
+
+static void rftbsub_sse2(int n, float* a, int nc, float* c, int cP)
+    {
+        int j, k, kk, m;
+        const __m128 half = _mm_set1_ps(0.5f);
+        const __m128i oddSign = _mm_set_epi32((int)0x80000000u, 0, (int)0x80000000u, 0);
+        float wkr, wki, xr, xi, yr, yi;
+
+        m = n >> 1;
+        kk = 1;
+        for (j = 2; j < m - 2; j += 4)
+        {
+            __m128 zj, zraw, zk, kc, kz, d, dxr, dxi, kr, ki, pr, pi, res, t;
+
+            zj = _mm_loadu_ps(a + j);
+            zraw = _mm_loadu_ps(a + n - j - 2);
+            zk = _mm_shuffle_ps(zraw, zraw, _MM_SHUFFLE(1, 0, 3, 2));
+            zk = _mm_xor_ps(zk, _mm_castsi128_ps(oddSign));
+            d = _mm_sub_ps(zj, zk);
+            dxr = _mm_shuffle_ps(d, d, _MM_SHUFFLE(2, 0, 2, 0));
+            dxi = _mm_shuffle_ps(d, d, _MM_SHUFFLE(3, 1, 3, 1));
+            kc = _mm_loadu_ps(c + cP + nc - kk - 1);
+            kr = _mm_sub_ps(half, _mm_shuffle_ps(kc, kc, _MM_SHUFFLE(2, 3, 0, 1)));
+            kz = _mm_loadu_ps(c + cP + kk);
+            ki = _mm_shuffle_ps(kz, kz, _MM_SHUFFLE(1, 0, 1, 0));
+            pr = _mm_add_ps(_mm_mul_ps(kr, dxr), _mm_mul_ps(ki, dxi));
+            pi = _mm_sub_ps(_mm_mul_ps(kr, dxi), _mm_mul_ps(ki, dxr));
+            res = _mm_unpacklo_ps(pr, pi);
+            _mm_storeu_ps(a + j, _mm_sub_ps(zj, res));
+            t = _mm_xor_ps(res, _mm_castsi128_ps(oddSign));
+            t = _mm_shuffle_ps(t, t, _MM_SHUFFLE(1, 0, 3, 2));
+            _mm_storeu_ps(a + n - j - 2, _mm_add_ps(zraw, t));
+            kk += 2;
+        }
+        for (; j < m; j += 2)
+        {
+            k = n - j;
+            wkr = 0.5f - c[cP + nc - kk];
+            wki = c[cP + kk];
+            xr = a[j] - a[k];
+            xi = a[j + 1] + a[k + 1];
+            yr = wkr * xr + wki * xi;
+            yi = wkr * xi - wki * xr;
+            a[j] -= yr;
+            a[j + 1] -= yi;
+            a[k] += yr;
+            a[k + 1] -= yi;
+            kk += 1;
+        }
+    }
+#endif
+
 static BINK_NOINLINE void rftfsub(int n, float* a, int nc, float* c, int cP)
     {
         int j, k, kk, ks, m;
         float wkr, wki, xr, xi, yr, yi;
 
+        if (rdft_sse2() && 2 * nc / (n >> 1) == 1) {
+            rftfsub_sse2(n, a, nc, c, cP);
+            return;
+        }
         m = n >> 1;
         ks = 2 * nc / m;
         kk = 0;
@@ -1906,6 +3307,10 @@ static BINK_NOINLINE void rftbsub(int n, float* a, int nc, float* c, int cP)
         int j, k, kk, ks, m;
         float wkr, wki, xr, xi, yr, yi;
 
+        if (rdft_sse2() && 2 * nc / (n >> 1) == 1) {
+            rftbsub_sse2(n, a, nc, c, cP);
+            return;
+        }
         m = n >> 1;
         ks = 2 * nc / m;
         kk = 0;

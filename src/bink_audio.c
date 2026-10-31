@@ -128,28 +128,24 @@ static BINK_NOINLINE void fft_radix2(cmplx_f* data, int n, int inverse) {
 // Inverse RDFT: frequency-domain to time-domain for Bink audio
 //
 // Bink RDFT layout after decode_block glue (av_tx-style, see call site):
-//   in[0]=DC, in[1]=0, in[2k]=R[k], in[2k+1]=I[k] (already sign-flipped),
-//   in[N]=Nyquist, in[N+1]=0
+//   in[0]=DC, in[1]=0, in[2k]=R[k], in[2k+1]=I[k] (in[N]=Nyquist, in[N+1]=0)
 //
 // Replaces the old self-made radix-2 FFT with the Ooura rdft(n,-1) kernel —
-// the exact transform orig binkw32 uses (sub_100241E0). Ooura packed input:
-//   a[0]=R0, a[1]=R[N/2], a[2k]=R[k], a[2k+1]=-I[k]
+// the exact transform orig binkw32 uses (sub_100241E0). The stored imaginary
+// parts already carry the sign Ooura's packed input wants, so the pack is a
+// straight copy: the caller's odd-coefficient negation and this routine's old
+// negation cancelled (verified bit-identical on n=1024..4096). The copy lands
+// directly in out[] — no scratch plane, no trailing memcpy.
+//
 // Ooura IRDFT output = 1/2 * full IFFT sum = same scale the old code produced
 // via fft(N)*N/2, so downstream overlap-add/conversion is unchanged.
 // ============================================================================
 
 static BINK_NOINLINE void inverse_rdft(BINKAUDIO* audio, float* out, const float* in, int N) {
-    float* a = audio->rdftA;
-    int k;
-
-    a[0] = in[0];
-    a[1] = in[N];
-    for (k = 1; k < N / 2; k++) {
-        a[2 * k] = in[2 * k];
-        a[2 * k + 1] = -in[2 * k + 1];
-    }
-    bink_rdft(N, -1, a, audio->rdftIp, audio->rdftW);
-    memcpy(out, a, N * sizeof(float));
+    out[0] = in[0];
+    out[1] = in[N];
+    memcpy(out + 2, in + 2, (size_t)(N - 2) * sizeof(float));
+    bink_rdft(N, -1, out, audio->rdftIp, audio->rdftW);
 }
 
 // ============================================================================
@@ -499,9 +495,9 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
                 // full weight on coefficient 0 (no pre-scaling of coeffs[0]).
                 idct3(audio, outp, coeffs, frameLen);
             } else {
-                // RDFT: negate imaginary parts at odd positions, set special values
-                for (int idx = 2; idx < frameLen; idx += 2)
-                    coeffs[idx + 1] *= -1.0f;
+                // RDFT: relocate Nyquist from the coeffs[1] slot to coeffs[N],
+                // zero the vacated slot, then pack+transform straight into
+                // outp (inverse_rdft).
                 coeffs[frameLen] = coeffs[1];
                 coeffs[frameLen + 1] = 0.0f;
                 coeffs[1] = 0.0f;
