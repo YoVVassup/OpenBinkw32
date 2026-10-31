@@ -5014,22 +5014,22 @@ static s32 dd_surface_type(void* surface) {
     gmask  = *(unsigned long*)(ddpf + 20);
     bmask  = *(unsigned long*)(ddpf + 24);
     amask  = *(unsigned long*)(ddpf + 28);
-    if (fourcc == 0x59565955) return 14;  /* UYVY */
-    if (fourcc == 0x32315659) return 15;  /* YV12 */
-    if (fourcc == 0x32595559) return 13;  /* YUY2 */
-    if (bits == 8)  return 0;
-    if (bits == 24) return (rmask == 0xFF0000) ? 1 : 2;
+    if (fourcc == BINKFOURCC_UYVY) return BINKSURFACEUYVY;
+    if (fourcc == BINKFOURCC_YV12) return BINKSURFACEYV12;
+    if (fourcc == BINKFOURCC_YUY2) return BINKSURFACEYUY2;
+    if (bits == 8)  return BINKSURFACEP8;
+    if (bits == 24) return (rmask == 0xFF0000) ? BINKSURFACE24 : BINKSURFACE24R;
     if (bits == 32) {
-        if (amask == 0) return (rmask == 0xFF0000) ? 3 : 4;
-        return (rmask == 0xFF0000) ? 5 : 6;
+        if (amask == 0) return (rmask == 0xFF0000) ? BINKSURFACE32 : BINKSURFACE32R;
+        return (rmask == 0xFF0000) ? BINKSURFACE32A : BINKSURFACE32RA;
     }
     if (bits == 16) {
-        if (rmask == 0xF800 && gmask == 0x7E0 && bmask == 0x1F) return 10;
-        if (amask == 0x8000 && rmask == 0x7C00 && gmask == 0x3E0 && bmask == 0x1F) return 8;
-        if (rmask == 0x7C00 && gmask == 0x3E0 && bmask == 0x1F) return 9;
-        if (rmask == 0xFC00 && gmask == 0x3E0 && bmask == 0x1F) return 11;
-        if (rmask == 0xFC00 && gmask == 0x3F0 && bmask == 0xF)  return 12;
-        if (amask == 0xF000 && rmask == 0xF00 && gmask == 0xF0 && bmask == 0xF) return 7;
+        if (rmask == 0xF800 && gmask == 0x7E0 && bmask == 0x1F) return BINKSURFACE565;
+        if (amask == 0x8000 && rmask == 0x7C00 && gmask == 0x3E0 && bmask == 0x1F) return BINKSURFACE5551;
+        if (rmask == 0x7C00 && gmask == 0x3E0 && bmask == 0x1F) return BINKSURFACE555;
+        if (rmask == 0xFC00 && gmask == 0x3E0 && bmask == 0x1F) return BINKSURFACE655;
+        if (rmask == 0xFC00 && gmask == 0x3F0 && bmask == 0xF)  return BINKSURFACE664;
+        if (amask == 0xF000 && rmask == 0xF00 && gmask == 0xF0 && bmask == 0xF) return BINKSURFACE4444;
     }
     return -1;
 }

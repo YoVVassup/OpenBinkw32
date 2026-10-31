@@ -155,6 +155,11 @@ typedef struct {
 #define BINKSURFACEYV12     15  // YUV_blit_YV12
 #define BINKSURFACEMASK     0x000F
 
+/* FourCC codes seen in DDPF.dwFourCC when identifying a surface format. */
+#define BINKFOURCC_YUY2     0x32595559u  /* 'YUY2' */
+#define BINKFOURCC_UYVY     0x59565955u  /* 'UYVY' */
+#define BINKFOURCC_YV12     0x32315659u  /* 'YV12' */
+
 // ============================================================================
 // Video flags
 // ============================================================================
