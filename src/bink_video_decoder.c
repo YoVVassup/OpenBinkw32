@@ -1161,7 +1161,7 @@ static void bink_idct_col(int *dest, const int32_t *src)
     }
 }
 
-static void bink_idct_put(uint8_t* dst, int stride, int32_t block[64])
+void bink_idct_put_scalar(uint8_t* dst, int stride, int32_t block[64])
 {
     int i, temp[64];
 
@@ -1178,7 +1178,7 @@ static void bink_idct_put(uint8_t* dst, int stride, int32_t block[64])
     }
 }
 
-static BINK_NOINLINE void bink_idct_add(uint8_t* dst, int stride, int32_t block[64])
+BINK_NOINLINE void bink_idct_add_scalar(uint8_t* dst, int stride, int32_t block[64])
 {
     int i, j, temp[64];
 
@@ -1192,6 +1192,181 @@ static BINK_NOINLINE void bink_idct_add(uint8_t* dst, int stride, int32_t block[
             dst[j] += (uint8_t)((row[j] + 0x7F) >> 8);
         }
     }
+}
+
+#if defined(_M_IX86) || defined(_M_X64)
+
+#include <emmintrin.h>
+#include <intrin.h>
+
+static int g_idct_sse2 = -1;
+
+static BINK_NOINLINE int bink_idct_detect_sse2(void)
+{
+    int info[4];
+    __cpuid(info, 1);
+    return (info[3] & (1 << 26)) != 0;
+}
+
+static __m128i bink_mm_mul(__m128i x, int k)
+{
+    __m128i kk = _mm_set1_epi32(k);
+    __m128i lo = _mm_mul_epu32(x, kk);
+    __m128i hi = _mm_mul_epu32(_mm_srli_si128(x, 4), _mm_srli_si128(kk, 4));
+    return _mm_srai_epi32(
+        _mm_unpacklo_epi32(_mm_shuffle_epi32(lo, _MM_SHUFFLE(0,0,2,0)),
+                           _mm_shuffle_epi32(hi, _MM_SHUFFLE(0,0,2,0))), 11);
+}
+
+static void bink_idct_xf(__m128i *d, const __m128i *s)
+{
+    __m128i a0 = _mm_add_epi32(s[0], s[4]);
+    __m128i a1 = _mm_sub_epi32(s[0], s[4]);
+    __m128i a2 = _mm_add_epi32(s[2], s[6]);
+    __m128i a3 = bink_mm_mul(_mm_sub_epi32(s[2], s[6]), BINK_A1);
+    __m128i a4 = _mm_add_epi32(s[5], s[3]);
+    __m128i a5 = _mm_sub_epi32(s[5], s[3]);
+    __m128i a6 = _mm_add_epi32(s[1], s[7]);
+    __m128i a7 = _mm_sub_epi32(s[1], s[7]);
+    __m128i b0 = _mm_add_epi32(a4, a6);
+    __m128i b1 = bink_mm_mul(_mm_add_epi32(a5, a7), BINK_A3);
+    __m128i m4 = bink_mm_mul(a5, BINK_A4);
+    __m128i m1a = bink_mm_mul(_mm_sub_epi32(a6, a4), BINK_A1);
+    __m128i m2 = bink_mm_mul(a7, BINK_A2);
+    __m128i b2 = _mm_sub_epi32(_mm_add_epi32(m4, b1), b0);
+    __m128i b3 = _mm_sub_epi32(m1a, b2);
+    __m128i b4 = _mm_add_epi32(_mm_sub_epi32(m2, b1), b3);
+    d[0] = _mm_add_epi32(_mm_add_epi32(a0, a2), b0);
+    d[1] = _mm_sub_epi32(_mm_add_epi32(_mm_add_epi32(a1, a3), b2), a2);
+    d[2] = _mm_sub_epi32(_mm_add_epi32(_mm_add_epi32(a1, b3), a2), a3);
+    d[3] = _mm_sub_epi32(_mm_sub_epi32(a0, a2), b4);
+    d[4] = _mm_add_epi32(_mm_sub_epi32(a0, a2), b4);
+    d[5] = _mm_sub_epi32(_mm_sub_epi32(_mm_add_epi32(a1, a2), a3), b3);
+    d[6] = _mm_sub_epi32(_mm_sub_epi32(_mm_add_epi32(a1, a3), a2), b2);
+    d[7] = _mm_sub_epi32(_mm_add_epi32(a0, a2), b0);
+}
+
+static void bink_idct_t4(__m128i *x0, __m128i *x1, __m128i *x2, __m128i *x3)
+{
+    __m128i t0 = _mm_unpacklo_epi32(*x0, *x1);
+    __m128i t1 = _mm_unpacklo_epi32(*x2, *x3);
+    __m128i t2 = _mm_unpackhi_epi32(*x0, *x1);
+    __m128i t3 = _mm_unpackhi_epi32(*x2, *x3);
+    *x0 = _mm_unpacklo_epi64(t0, t1);
+    *x1 = _mm_unpackhi_epi64(t0, t1);
+    *x2 = _mm_unpacklo_epi64(t2, t3);
+    *x3 = _mm_unpackhi_epi64(t2, t3);
+}
+
+static void bink_idct_col_sse2(int *temp, const int32_t *block, int c0)
+{
+    __m128i s[8], d[8];
+    __m128i acc, zero;
+    int k;
+
+    for (k = 0; k < 8; k++)
+        s[k] = _mm_loadu_si128((const __m128i *)(block + k * 8 + c0));
+
+    acc = s[1];
+    acc = _mm_or_si128(acc, s[2]);
+    acc = _mm_or_si128(acc, s[3]);
+    acc = _mm_or_si128(acc, s[4]);
+    acc = _mm_or_si128(acc, s[5]);
+    acc = _mm_or_si128(acc, s[6]);
+    acc = _mm_or_si128(acc, s[7]);
+    zero = _mm_setzero_si128();
+    if (_mm_movemask_epi8(_mm_cmpeq_epi32(acc, zero)) == 0xF) {
+        for (k = 0; k < 8; k++)
+            d[k] = s[0];
+    } else {
+        bink_idct_xf(d, s);
+    }
+
+    for (k = 0; k < 8; k++)
+        _mm_storeu_si128((__m128i *)(temp + k * 8 + c0), d[k]);
+}
+
+static void bink_idct_rows_sse2(uint8_t *dst, int stride, const int temp[64],
+                                int r0, int do_add)
+{
+    __m128i l[4], h[4], o[8];
+    __m128i c127 = _mm_set1_epi32(0x7F);
+    __m128i cff = _mm_set1_epi32(0xFF);
+    int j;
+
+    for (j = 0; j < 4; j++) {
+        l[j] = _mm_loadu_si128((const __m128i *)(temp + (r0 + j) * 8));
+        h[j] = _mm_loadu_si128((const __m128i *)(temp + (r0 + j) * 8 + 4));
+    }
+    bink_idct_t4(&l[0], &l[1], &l[2], &l[3]);
+    bink_idct_t4(&h[0], &h[1], &h[2], &h[3]);
+    o[0] = l[0]; o[1] = l[1]; o[2] = l[2]; o[3] = l[3];
+    o[4] = h[0]; o[5] = h[1]; o[6] = h[2]; o[7] = h[3];
+    bink_idct_xf(o, o);
+    bink_idct_t4(&o[0], &o[1], &o[2], &o[3]);
+    bink_idct_t4(&o[4], &o[5], &o[6], &o[7]);
+
+    for (j = 0; j < 4; j++) {
+        __m128i va = _mm_and_si128(_mm_srai_epi32(_mm_add_epi32(o[j], c127), 8), cff);
+        __m128i vb = _mm_and_si128(_mm_srai_epi32(_mm_add_epi32(o[j + 4], c127), 8), cff);
+        __m128i ww = _mm_packs_epi32(va, vb);
+        if (do_add) {
+            __m128i dw = _mm_unpacklo_epi8(
+                _mm_loadl_epi64((const __m128i *)(dst + (r0 + j) * stride)),
+                _mm_setzero_si128());
+            ww = _mm_and_si128(_mm_add_epi16(dw, ww), _mm_set1_epi16(0xFF));
+        }
+        {
+            __m128i bb = _mm_packus_epi16(ww, _mm_srli_si128(ww, 8));
+            _mm_storel_epi64((__m128i *)(dst + (r0 + j) * stride), bb);
+        }
+    }
+}
+
+void bink_idct_put_sse2(uint8_t *dst, int stride, int32_t block[64])
+{
+    int temp[64];
+
+    bink_idct_col_sse2(temp, block, 0);
+    bink_idct_col_sse2(temp, block, 4);
+    bink_idct_rows_sse2(dst, stride, temp, 0, 0);
+    bink_idct_rows_sse2(dst, stride, temp, 4, 0);
+}
+
+void bink_idct_add_sse2(uint8_t *dst, int stride, int32_t block[64])
+{
+    int temp[64];
+
+    bink_idct_col_sse2(temp, block, 0);
+    bink_idct_col_sse2(temp, block, 4);
+    bink_idct_rows_sse2(dst, stride, temp, 0, 1);
+    bink_idct_rows_sse2(dst, stride, temp, 4, 1);
+}
+
+#endif
+
+static void bink_idct_put(uint8_t* dst, int stride, int32_t block[64])
+{
+#if defined(_M_IX86) || defined(_M_X64)
+    if (g_idct_sse2 < 0) g_idct_sse2 = bink_idct_detect_sse2();
+    if (g_idct_sse2) {
+        bink_idct_put_sse2(dst, stride, block);
+        return;
+    }
+#endif
+    bink_idct_put_scalar(dst, stride, block);
+}
+
+static BINK_NOINLINE void bink_idct_add(uint8_t* dst, int stride, int32_t block[64])
+{
+#if defined(_M_IX86) || defined(_M_X64)
+    if (g_idct_sse2 < 0) g_idct_sse2 = bink_idct_detect_sse2();
+    if (g_idct_sse2) {
+        bink_idct_add_sse2(dst, stride, block);
+        return;
+    }
+#endif
+    bink_idct_add_scalar(dst, stride, block);
 }
 
 // ============================================================================

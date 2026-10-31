@@ -842,3 +842,77 @@ TEST(VideoDecoder, InitBundleDataAllocationFailureReturnsZero) {
 
     bink_video_decoder_free(&dec);
 }
+
+// ============================================================================
+// IDCT parity: SSE2 idct must be byte-identical to the scalar reference on
+// random blocks (full int32 / realistic / DC-only / sparse) across strides
+// that exercise both the 8-byte store and wide-pitch paths.
+// ============================================================================
+
+extern "C" {
+void bink_idct_put_scalar(uint8_t* dst, int stride, int32_t block[64]);
+void bink_idct_add_scalar(uint8_t* dst, int stride, int32_t block[64]);
+#if defined(_M_IX86) || defined(_M_X64)
+void bink_idct_put_sse2(uint8_t* dst, int stride, int32_t block[64]);
+void bink_idct_add_sse2(uint8_t* dst, int stride, int32_t block[64]);
+#endif
+}
+
+static uint32_t idct_rng = 0x12345678u;
+static uint32_t idct_next() {
+    idct_rng = idct_rng * 1664525u + 1013904223u;
+    return idct_rng;
+}
+
+static void FillIdctBlock(int32_t block[64], int mode) {
+    int i, nz, k;
+    for (i = 0; i < 64; i++) {
+        switch (mode) {
+        case 0: block[i] = (int32_t)idct_next(); break;
+        case 1: block[i] = (int32_t)(idct_next() % 2001) - 1000; break;
+        case 2: block[i] = (i == 0) ? (int32_t)(idct_next() % 200001) - 100000 : 0; break;
+        default: block[i] = (int32_t)(idct_next() % 17) - 8; break;
+        }
+    }
+    if (mode == 3) {
+        nz = (int)(idct_next() % 4);
+        for (k = 0; k < nz; k++)
+            block[idct_next() % 64] = (int32_t)(idct_next() % 5001) - 2500;
+        block[0] = (int32_t)(idct_next() % 40001) - 20000;
+    }
+}
+
+#if defined(_M_IX86) || defined(_M_X64)
+TEST(VideoDecoder, IdctSse2MatchesScalarOnRandomBlocks) {
+    static const int strides[] = { 8, 16, 17, 32, 33, 64, 640, 800, 801 };
+    static uint8_t ref[8192];
+    static uint8_t got[8192];
+    int32_t block[64];
+    int iter, mode, si, i, j;
+
+    for (iter = 0; iter < 4000; iter++) {
+        mode = iter % 4;
+        FillIdctBlock(block, mode);
+        for (si = 0; si < 9; si++) {
+            int stride = strides[si];
+            for (i = 0; i < 8 * stride + 16; i++)
+                ref[i] = got[i] = (uint8_t)idct_next();
+            if (iter % 2) {
+                bink_idct_add_scalar(ref, stride, block);
+                bink_idct_add_sse2(got, stride, block);
+            } else {
+                bink_idct_put_scalar(ref, stride, block);
+                bink_idct_put_sse2(got, stride, block);
+            }
+            for (i = 0; i < 8; i++) {
+                for (j = 0; j < 8; j++) {
+                    int p = i * stride + j;
+                    ASSERT_EQ(ref[p], got[p])
+                        << "iter=" << iter << " mode=" << mode
+                        << " stride=" << stride << " pos=(" << i << "," << j << ")";
+                }
+            }
+        }
+    }
+}
+#endif
