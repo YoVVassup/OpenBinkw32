@@ -232,6 +232,7 @@ void blit_row_565_sse2(const u8* yLine, const u8* u0, const u8* v0,
     const __m128i zero = _mm_setzero_si128();
     const __m128i c16w = _mm_set1_epi16(16);
     const __m128i c229w = _mm_set1_epi16(229);
+    const __m128i c255w = _mm_set1_epi16(255);
     const __m128i pm5386 = _mm_set_epi16(0, 5386, 0, 5386, 0, 5386, 0, 5386);
     const __m128i pmN13237 = _mm_set_epi16(0, -13237, 0, -13237, 0, -13237, 0, -13237);
     const __m128i pm26639 = _mm_set_epi16(0, 26639, 0, 26639, 0, 26639, 0, 26639);
@@ -249,7 +250,7 @@ void blit_row_565_sse2(const u8* yLine, const u8* u0, const u8* v0,
     __m128i y_w, yy_w, d0, d1, yr0, yr1, mw, md0, md1;
     __m128i v_b, u_b, vd, ud, vlo, vhi, ulo, uhi;
     __m128i n, bias, t0, t1;
-    __m128i r0, r1, g0, g1, b0, b1, m;
+    __m128i r0, r1, g0, g1, b0, b1;
     __m128i r50, g60, b50, rw, gw, bw, pw;
     int col = 0;
     /* RBINVERT: orig swaps the live chroma tables (trv<->tbu, tgv<->tgu).
@@ -330,25 +331,15 @@ void blit_row_565_sse2(const u8* yLine, const u8* u0, const u8* v0,
         bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767);
         b1 = _mm_add_epi32(yr1, _mm_srai_epi32(_mm_add_epi32(n, bias), 15));
 
-        /* clamp 0..255 (dwords), pack to words (safe: values <= 255), then
-            assemble the 565 word with word-domain shifts — packs_epi32 would
-            saturate raw 565 pixels >= 0x8000 to 0x7FFF */
-        m = _mm_cmpgt_epi32(zero, r0); r0 = _mm_andnot_si128(m, r0);
-        m = _mm_cmpgt_epi32(r0, c255); r0 = _mm_or_si128(_mm_andnot_si128(m, r0), _mm_and_si128(m, c255));
-        m = _mm_cmpgt_epi32(zero, r1); r1 = _mm_andnot_si128(m, r1);
-        m = _mm_cmpgt_epi32(r1, c255); r1 = _mm_or_si128(_mm_andnot_si128(m, r1), _mm_and_si128(m, c255));
-        m = _mm_cmpgt_epi32(zero, g0); g0 = _mm_andnot_si128(m, g0);
-        m = _mm_cmpgt_epi32(g0, c255); g0 = _mm_or_si128(_mm_andnot_si128(m, g0), _mm_and_si128(m, c255));
-        m = _mm_cmpgt_epi32(zero, g1); g1 = _mm_andnot_si128(m, g1);
-        m = _mm_cmpgt_epi32(g1, c255); g1 = _mm_or_si128(_mm_andnot_si128(m, g1), _mm_and_si128(m, c255));
-        m = _mm_cmpgt_epi32(zero, b0); b0 = _mm_andnot_si128(m, b0);
-        m = _mm_cmpgt_epi32(b0, c255); b0 = _mm_or_si128(_mm_andnot_si128(m, b0), _mm_and_si128(m, c255));
-        m = _mm_cmpgt_epi32(zero, b1); b1 = _mm_andnot_si128(m, b1);
-        m = _mm_cmpgt_epi32(b1, c255); b1 = _mm_or_si128(_mm_andnot_si128(m, b1), _mm_and_si128(m, c255));
-
+        /* channels stay in int16 for all y/u/v 0..255 (r -204..480,
+           g -153..432, b -258..534), so packs_epi32 saturates nothing and
+           the 0..255 clamp runs in the word domain (6 ops vs 36 dwords) */
         rw = _mm_packs_epi32(r0, r1);
         gw = _mm_packs_epi32(g0, g1);
         bw = _mm_packs_epi32(b0, b1);
+        rw = _mm_min_epi16(_mm_max_epi16(rw, zero), c255w);
+        gw = _mm_min_epi16(_mm_max_epi16(gw, zero), c255w);
+        bw = _mm_min_epi16(_mm_max_epi16(bw, zero), c255w);
         if (ri) {          /* swapped tables: bw holds tbu[v] = final R */
             r50 = _mm_slli_epi16(_mm_srli_epi16(bw, 3), 11);
             b50 = _mm_srli_epi16(rw, 3);
