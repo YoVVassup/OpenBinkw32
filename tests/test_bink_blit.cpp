@@ -971,6 +971,8 @@ void blit_row_565_tbl(const u8* yLine, const u8* u0, const u8* v0,
     u16* dstLine, int x0, int outW, int gray, int y0);
 void blit_row_565_sse2(const u8* yLine, const u8* u0, const u8* v0,
     u16* dstLine, int x0, int outW, int gray, int y0);
+void blit_row_565_avx2(const u8* yLine, const u8* u0, const u8* v0,
+    u16* dstLine, int x0, int outW, int gray, int y0);
 void blit_row_16_tbl(const u8* yLine, const u8* u0, const u8* v0,
     u16* dstLine, int x0, int outW, int gray, const BLIT16FMT* f);
 void blit_row_16_sse2(const u8* yLine, const u8* u0, const u8* v0,
@@ -1105,6 +1107,61 @@ TEST(BinkBlit, Sse2RowMatchesScalarOnRandomData) {
                 blit_row_565_sse2(yLine, uLine, vLine, sse, 0, w, grayModes[gi], row & 1);
                 for (i = 0; i < w; ++i) {
                     ASSERT_EQ(ref[i], sse[i])
+                        << "gray=" << grayModes[gi] << " w=" << w
+                        << " row=" << row << " col=" << i;
+                }
+            }
+        }
+    }
+}
+
+TEST(BinkBlit, Avx2RowMatchesScalarOnRandomData) {
+    unsigned int seed = 0xBEEFu;
+    int widths[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129};
+    int grayModes[] = {0, 1};
+    int rows = 64;
+    u8 yLine[160], uLine[80], vLine[80];
+    u16 ref[160], avx[160];
+
+    blit_init_tables();
+
+    for (int gi = 0; gi < 2; ++gi) {
+        for (int wi = 0; wi < (int)(sizeof(widths) / sizeof(widths[0])); ++wi) {
+            int w = widths[wi];
+            for (int row = 0; row < rows; ++row) {
+                int i;
+                for (i = 0; i < w; ++i) {
+                    seed = seed * 1664525u + 1013904223u;
+                    yLine[i] = (u8)(seed >> 24);
+                }
+                for (i = 0; i < (w + 1) / 2; ++i) {
+                    seed = seed * 1664525u + 1013904223u;
+                    uLine[i] = (u8)(seed >> 24);
+                    seed = seed * 1664525u + 1013904223u;
+                    vLine[i] = (u8)(seed >> 24);
+                }
+                if (row == 0 && w > 229) { yLine[229] = 229; uLine[114] = 128; vLine[114] = 128; }
+                if (row == 1 && w > 233) { yLine[233] = 255; }
+                if (row == 2) { memset(yLine, 0, w); memset(uLine, 0, (w + 1) / 2); memset(vLine, 0, (w + 1) / 2); }
+                if (row == 3) { memset(yLine, 255, w); memset(uLine, 255, (w + 1) / 2); memset(vLine, 255, (w + 1) / 2); }
+
+                memset(ref, 0xCD, sizeof(ref));
+                memset(avx, 0xCD, sizeof(avx));
+                blit_row_565_tbl(yLine, uLine, vLine, ref, 0, w, grayModes[gi], row & 1);
+                blit_row_565_avx2(yLine, uLine, vLine, avx, 0, w, grayModes[gi], row & 1);
+                for (i = 0; i < w; ++i) {
+                    if (ref[i] != avx[i]) {
+                        int k;
+                        printf("REF :");
+                        for (k = 0; k < w; ++k) printf(" %04X", ref[k]);
+                        printf("\nAVX :");
+                        for (k = 0; k < w; ++k) printf(" %04X", avx[k]);
+                        printf("\n");
+                        break;
+                    }
+                }
+                for (i = 0; i < w; ++i) {
+                    ASSERT_EQ(ref[i], avx[i])
                         << "gray=" << grayModes[gi] << " w=" << w
                         << " row=" << row << " col=" << i;
                 }

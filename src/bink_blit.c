@@ -216,7 +216,7 @@ void blit_row_565_tbl(const u8* yLine, const u8* u0, const u8* v0,
    high word is zero). Gray Y=229 -> yr 247 (not 248) via a compare mask. */
 #if defined(_M_IX86) || defined(_M_X64)
 #define BINK_BLIT_SSE2 1
-#include <emmintrin.h>
+#include <immintrin.h>
 #include <intrin.h>
 
 static int g_blit_sse2 = -1;   /* -1 = not probed yet */
@@ -226,6 +226,96 @@ static BINK_NOINLINE int blit_detect_sse2(void) {
     __cpuid(info, 1);
     return (info[3] & (1 << 26)) != 0;   /* EDX bit 26 = SSE2 */
 }
+
+/* 8 px of RGB565 row: same verified math as blit_row_565_sse2.
+   Expanded twice per loop iteration (independent register sets)
+   so both halves issue in parallel. */
+#define BLIT565_8PX(YPTR, VPTR, UPTR, DSTPTR) do { \
+    /* luma: 8 bytes -> 8 words -> clamp low -> two dword lanes */ \
+    y_w = _mm_unpacklo_epi8(_mm_loadl_epi64((const __m128i*)(YPTR)), zero); \
+    yy_w = _mm_max_epi16(_mm_sub_epi16(y_w, c16w), zero); \
+    d0 = _mm_unpacklo_epi16(yy_w, zero); \
+    d1 = _mm_unpackhi_epi16(yy_w, zero); \
+    yr0 = _mm_srai_epi32(_mm_add_epi32(_mm_slli_epi32(d0, 15), \
+        _mm_madd_epi16(d0, pm5386)), 15); \
+    yr1 = _mm_srai_epi32(_mm_add_epi32(_mm_slli_epi32(d1, 15), \
+        _mm_madd_epi16(d1, pm5386)), 15); \
+    if (gray) { \
+        mw = _mm_cmpeq_epi16(y_w, c229w); \
+        md0 = _mm_unpacklo_epi16(mw, mw); \
+        md1 = _mm_unpackhi_epi16(mw, mw); \
+        yr0 = _mm_sub_epi32(yr0, _mm_and_si128(md0, grayAdj)); \
+        yr1 = _mm_sub_epi32(yr1, _mm_and_si128(md1, grayAdj)); \
+    } \
+ \
+    /* chroma: 4 shared samples -> 4 dwords -> duplicated dword pairs */ \
+    v_b = _mm_unpacklo_epi8(_mm_cvtsi32_si128(*(const int*)(VPTR)), zero); \
+    u_b = _mm_unpacklo_epi8(_mm_cvtsi32_si128(*(const int*)(UPTR)), zero); \
+    vd = _mm_unpacklo_epi16(v_b, zero); \
+    ud = _mm_unpacklo_epi16(u_b, zero); \
+    vlo = _mm_unpacklo_epi32(vd, vd); \
+    vhi = _mm_unpackhi_epi32(vd, vd); \
+    ulo = _mm_unpacklo_epi32(ud, ud); \
+    uhi = _mm_unpackhi_epi32(ud, ud); \
+ \
+    /* trv = trunc((-6694272 + (v<<16) - 13237*v) / 32768) */ \
+    n = _mm_add_epi32(_mm_slli_epi32(vlo, 16), _mm_madd_epi16(vlo, pmN13237)); \
+    n = _mm_add_epi32(n, kTrv); \
+    bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767); \
+    t0 = _mm_srai_epi32(_mm_add_epi32(n, bias), 15); \
+    n = _mm_add_epi32(_mm_slli_epi32(vhi, 16), _mm_madd_epi16(vhi, pmN13237)); \
+    n = _mm_add_epi32(n, kTrv); \
+    bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767); \
+    t1 = _mm_srai_epi32(_mm_add_epi32(n, bias), 15); \
+    /* g += trunc((3409792 - 26639*v) / 32768) */ \
+    n = _mm_sub_epi32(kTgv, _mm_madd_epi16(vlo, pm26639)); \
+    bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767); \
+    g0 = _mm_add_epi32(yr0, _mm_srai_epi32(_mm_add_epi32(n, bias), 15)); \
+    n = _mm_sub_epi32(kTgv, _mm_madd_epi16(vhi, pm26639)); \
+    bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767); \
+    g1 = _mm_add_epi32(yr1, _mm_srai_epi32(_mm_add_epi32(n, bias), 15)); \
+    r0 = _mm_add_epi32(yr0, t0); \
+    r1 = _mm_add_epi32(yr1, t1); \
+ \
+    /* tgu = trunc((1643136 - 12837*u) / 32768) */ \
+    n = _mm_sub_epi32(kTgu, _mm_madd_epi16(ulo, pm12837)); \
+    bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767); \
+    g0 = _mm_add_epi32(g0, _mm_srai_epi32(_mm_add_epi32(n, bias), 15)); \
+    n = _mm_sub_epi32(kTgu, _mm_madd_epi16(uhi, pm12837)); \
+    bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767); \
+    g1 = _mm_add_epi32(g1, _mm_srai_epi32(_mm_add_epi32(n, bias), 15)); \
+    /* b = yr + trunc((-8460928 + (u<<16) + 565*u) / 32768) */ \
+    n = _mm_add_epi32(_mm_slli_epi32(ulo, 16), _mm_madd_epi16(ulo, pm565)); \
+    n = _mm_add_epi32(n, kTbu); \
+    bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767); \
+    b0 = _mm_add_epi32(yr0, _mm_srai_epi32(_mm_add_epi32(n, bias), 15)); \
+    n = _mm_add_epi32(_mm_slli_epi32(uhi, 16), _mm_madd_epi16(uhi, pm565)); \
+    n = _mm_add_epi32(n, kTbu); \
+    bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767); \
+    b1 = _mm_add_epi32(yr1, _mm_srai_epi32(_mm_add_epi32(n, bias), 15)); \
+ \
+    /* channels stay in int16 for all y/u/v 0..255 (r -204..480, \
+       g -153..432, b -258..534), so packs_epi32 saturates nothing and \
+       the 0..255 clamp runs in the word domain (6 ops vs 36 dwords) */ \
+    rw = _mm_packs_epi32(r0, r1); \
+    gw = _mm_packs_epi32(g0, g1); \
+    bw = _mm_packs_epi32(b0, b1); \
+    rw = _mm_min_epi16(_mm_max_epi16(rw, zero), c255w); \
+    gw = _mm_min_epi16(_mm_max_epi16(gw, zero), c255w); \
+    bw = _mm_min_epi16(_mm_max_epi16(bw, zero), c255w); \
+    if (ri) {          /* swapped tables: bw holds tbu[v] = final R */ \
+        r50 = _mm_slli_epi16(_mm_srli_epi16(bw, 3), 11); \
+        b50 = _mm_srli_epi16(rw, 3); \
+    } else { \
+        r50 = _mm_slli_epi16(_mm_srli_epi16(rw, 3), 11); \
+        b50 = _mm_srli_epi16(bw, 3); \
+    } \
+    g60 = _mm_slli_epi16(_mm_srli_epi16(gw, 2), 5); \
+    if (gray) g60 = _mm_and_si128(g60, grayMaskW); \
+    pw = _mm_or_si128(_mm_or_si128(r50, g60), b50); \
+    _mm_storeu_si128((__m128i*)(DSTPTR), pw); \
+     \
+} while (0)
 
 void blit_row_565_sse2(const u8* yLine, const u8* u0, const u8* v0,
     u16* dstLine, int x0, int outW, int gray, int y0) {
@@ -266,90 +356,177 @@ void blit_row_565_sse2(const u8* yLine, const u8* u0, const u8* v0,
         return;
     }
 
-    for (; col + 8 <= outW; col += 8) {
-        /* luma: 8 bytes -> 8 words -> clamp low -> two dword lanes */
-        y_w = _mm_unpacklo_epi8(_mm_loadl_epi64((const __m128i*)(yLine + col)), zero);
-        yy_w = _mm_max_epi16(_mm_sub_epi16(y_w, c16w), zero);
-        d0 = _mm_unpacklo_epi16(yy_w, zero);
-        d1 = _mm_unpackhi_epi16(yy_w, zero);
-        yr0 = _mm_srai_epi32(_mm_add_epi32(_mm_slli_epi32(d0, 15),
-            _mm_madd_epi16(d0, pm5386)), 15);
-        yr1 = _mm_srai_epi32(_mm_add_epi32(_mm_slli_epi32(d1, 15),
-            _mm_madd_epi16(d1, pm5386)), 15);
+    for (; col + 16 <= outW; col += 16) {
+        BLIT565_8PX(yLine + col, vSrc + (col >> 1), uSrc + (col >> 1),
+            dstLine + col);
+        BLIT565_8PX(yLine + col + 8, vSrc + (col >> 1) + 4,
+            uSrc + (col >> 1) + 4, dstLine + col + 8);
+    }
+    if (col + 8 <= outW) {
+        BLIT565_8PX(yLine + col, vSrc + (col >> 1), uSrc + (col >> 1),
+            dstLine + col);
+        col += 8;
+    }
+
+    if (col < outW)
+        blit_row_565_tbl(yLine + col, u0 + (col >> 1), v0 + (col >> 1),
+            dstLine + col, 0, outW - col, gray, y0);
+}
+
+#undef BLIT565_8PX
+
+/* ---- AVX2 fast path (runtime-dispatched; SSE2 stays the fallback) ----
+   Same verified integer math as blit_row_565_sse2, 16 px per iteration.
+   Caveat: AVX2 unpack/insert/permute work per 128-bit lane. d0/d1 therefore
+   come out lane-shuffled ([y0..y3, y8..y11] / [y4..y7, y12..y15]); chroma
+   dup pairs are built to match, and packs(r0, r1)'s lane-crossing then
+   reassembles pixels in order -- no vpermq fixup. All madd coefficients use
+   set1_epi16: the high word of every dword operand is 0, so
+   lo*coef+hi*coef == lo*coef. */
+static int g_blit_avx2 = -1;   /* -1 = not probed yet */
+
+static BINK_NOINLINE int blit_detect_avx2(void) {
+    int info[4];
+    __cpuid(info, 1);
+    if (!(info[2] & (1 << 27))) return 0;     /* OSXSAVE: xgetbv safe */
+    if (!(info[2] & (1 << 28))) return 0;     /* AVX */
+    if ((_xgetbv(0) & 0x6) != 0x6) return 0;  /* OS saves XMM+YMM state */
+    __cpuidex(info, 7, 0);
+    return (info[1] & (1 << 5)) != 0;         /* AVX2 */
+}
+
+void blit_row_565_avx2(const u8* yLine, const u8* u0, const u8* v0,
+    u16* dstLine, int x0, int outW, int gray, int y0) {
+    const __m256i zero = _mm256_setzero_si256();
+    const __m256i c16w = _mm256_set1_epi16(16);
+    const __m256i c229w = _mm256_set1_epi16(229);
+    const __m256i c255w = _mm256_set1_epi16(255);
+    const __m256i pm5386 = _mm256_set1_epi16(5386);
+    const __m256i pmN13237 = _mm256_set1_epi16(-13237);
+    const __m256i pm26639 = _mm256_set1_epi16(26639);
+    const __m256i pm12837 = _mm256_set1_epi16(12837);
+    const __m256i pm565 = _mm256_set1_epi16(565);
+    const __m256i c32767 = _mm256_set1_epi32(32767);
+    const __m256i kTrv = _mm256_set1_epi32(-6694272);
+    const __m256i kTgv = _mm256_set1_epi32(3409792);
+    const __m256i kTgu = _mm256_set1_epi32(1643136);
+    const __m256i kTbu = _mm256_set1_epi32(-8460928);
+    const __m256i grayMaskW = _mm256_set1_epi16(~0x20);
+    const __m256i grayAdj = _mm256_set1_epi32(gray ? 1 : 0);
+    int col = 0;
+    int ri = g_blit_rbinvert;
+    const u8* vSrc = ri ? u0 : v0;
+    const u8* uSrc = ri ? v0 : u0;
+
+    if (x0 != 0) {
+        blit_row_565_tbl(yLine, u0, v0, dstLine, x0, outW, gray, y0);
+        return;
+    }
+
+    for (; col + 16 <= outW; col += 16) {
+        __m256i y_w = _mm256_cvtepu8_epi16(
+            _mm_loadu_si128((const __m128i*)(yLine + col)));
+        __m256i yy_w = _mm256_max_epi16(_mm256_sub_epi16(y_w, c16w), zero);
+        __m256i d0 = _mm256_unpacklo_epi16(yy_w, zero);
+        __m256i d1 = _mm256_unpackhi_epi16(yy_w, zero);
+        __m256i yr0 = _mm256_srai_epi32(_mm256_add_epi32(
+            _mm256_slli_epi32(d0, 15), _mm256_madd_epi16(d0, pm5386)), 15);
+        __m256i yr1 = _mm256_srai_epi32(_mm256_add_epi32(
+            _mm256_slli_epi32(d1, 15), _mm256_madd_epi16(d1, pm5386)), 15);
         if (gray) {
-            mw = _mm_cmpeq_epi16(y_w, c229w);
-            md0 = _mm_unpacklo_epi16(mw, mw);
-            md1 = _mm_unpackhi_epi16(mw, mw);
-            yr0 = _mm_sub_epi32(yr0, _mm_and_si128(md0, grayAdj));
-            yr1 = _mm_sub_epi32(yr1, _mm_and_si128(md1, grayAdj));
+            __m256i mw = _mm256_cmpeq_epi16(y_w, c229w);
+            yr0 = _mm256_sub_epi32(yr0, _mm256_and_si256(
+                _mm256_unpacklo_epi16(mw, mw), grayAdj));
+            yr1 = _mm256_sub_epi32(yr1, _mm256_and_si256(
+                _mm256_unpackhi_epi16(mw, mw), grayAdj));
         }
 
-        /* chroma: 4 shared samples -> 4 dwords -> duplicated dword pairs */
-        v_b = _mm_unpacklo_epi8(_mm_cvtsi32_si128(*(const int*)(vSrc + (col >> 1))), zero);
-        u_b = _mm_unpacklo_epi8(_mm_cvtsi32_si128(*(const int*)(uSrc + (col >> 1))), zero);
-        vd = _mm_unpacklo_epi16(v_b, zero);
-        ud = _mm_unpacklo_epi16(u_b, zero);
-        vlo = _mm_unpacklo_epi32(vd, vd);
-        vhi = _mm_unpackhi_epi32(vd, vd);
-        ulo = _mm_unpacklo_epi32(ud, ud);
-        uhi = _mm_unpackhi_epi32(ud, ud);
+        /* chroma: 8 shared samples per channel -> 8 dwords -> dup pairs.
+           AVX2 unpack/insert work per 128-bit lane, so d0/d1 above are
+           lane-shuffled: d0 = [y0..y3, y8..y11], d1 = [y4..y7, y12..y15].
+           unpacklo/hi_epi32 on [v0..v7] yields vlo = [v0,v0,v1,v1,v4,v4,
+           v5,v5] / vhi = [v2,v2,v3,v3,v6,v6,v7,v7], which pairs correctly
+           with that shuffled layout (ci = 0,0,1,1,4,4,5,5 / 2,2,3,3,6,6,
+           7,7). packs(r0, r1) then lane-crossing-reassembles pixel order:
+           DEST = [px0-3, px4-7, px8-11, px12-15] -- no permute needed. */
+        __m256i vd = _mm256_cvtepu8_epi32(
+            _mm_loadl_epi64((const __m128i*)(vSrc + (col >> 1))));
+        __m256i ud = _mm256_cvtepu8_epi32(
+            _mm_loadl_epi64((const __m128i*)(uSrc + (col >> 1))));
+        __m256i vlo = _mm256_unpacklo_epi32(vd, vd);
+        __m256i vhi = _mm256_unpackhi_epi32(vd, vd);
+        __m256i ulo = _mm256_unpacklo_epi32(ud, ud);
+        __m256i uhi = _mm256_unpackhi_epi32(ud, ud);
 
         /* trv = trunc((-6694272 + (v<<16) - 13237*v) / 32768) */
-        n = _mm_add_epi32(_mm_slli_epi32(vlo, 16), _mm_madd_epi16(vlo, pmN13237));
-        n = _mm_add_epi32(n, kTrv);
-        bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767);
-        t0 = _mm_srai_epi32(_mm_add_epi32(n, bias), 15);
-        n = _mm_add_epi32(_mm_slli_epi32(vhi, 16), _mm_madd_epi16(vhi, pmN13237));
-        n = _mm_add_epi32(n, kTrv);
-        bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767);
-        t1 = _mm_srai_epi32(_mm_add_epi32(n, bias), 15);
+        __m256i n = _mm256_add_epi32(_mm256_slli_epi32(vlo, 16),
+            _mm256_madd_epi16(vlo, pmN13237));
+        n = _mm256_add_epi32(n, kTrv);
+        __m256i bias = _mm256_and_si256(_mm256_cmpgt_epi32(zero, n), c32767);
+        __m256i t0 = _mm256_srai_epi32(_mm256_add_epi32(n, bias), 15);
+        n = _mm256_add_epi32(_mm256_slli_epi32(vhi, 16),
+            _mm256_madd_epi16(vhi, pmN13237));
+        n = _mm256_add_epi32(n, kTrv);
+        bias = _mm256_and_si256(_mm256_cmpgt_epi32(zero, n), c32767);
+        __m256i t1 = _mm256_srai_epi32(_mm256_add_epi32(n, bias), 15);
         /* g += trunc((3409792 - 26639*v) / 32768) */
-        n = _mm_sub_epi32(kTgv, _mm_madd_epi16(vlo, pm26639));
-        bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767);
-        g0 = _mm_add_epi32(yr0, _mm_srai_epi32(_mm_add_epi32(n, bias), 15));
-        n = _mm_sub_epi32(kTgv, _mm_madd_epi16(vhi, pm26639));
-        bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767);
-        g1 = _mm_add_epi32(yr1, _mm_srai_epi32(_mm_add_epi32(n, bias), 15));
-        r0 = _mm_add_epi32(yr0, t0);
-        r1 = _mm_add_epi32(yr1, t1);
+        n = _mm256_sub_epi32(kTgv, _mm256_madd_epi16(vlo, pm26639));
+        bias = _mm256_and_si256(_mm256_cmpgt_epi32(zero, n), c32767);
+        __m256i g0 = _mm256_add_epi32(yr0,
+            _mm256_srai_epi32(_mm256_add_epi32(n, bias), 15));
+        n = _mm256_sub_epi32(kTgv, _mm256_madd_epi16(vhi, pm26639));
+        bias = _mm256_and_si256(_mm256_cmpgt_epi32(zero, n), c32767);
+        __m256i g1 = _mm256_add_epi32(yr1,
+            _mm256_srai_epi32(_mm256_add_epi32(n, bias), 15));
+        __m256i r0 = _mm256_add_epi32(yr0, t0);
+        __m256i r1 = _mm256_add_epi32(yr1, t1);
 
         /* tgu = trunc((1643136 - 12837*u) / 32768) */
-        n = _mm_sub_epi32(kTgu, _mm_madd_epi16(ulo, pm12837));
-        bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767);
-        g0 = _mm_add_epi32(g0, _mm_srai_epi32(_mm_add_epi32(n, bias), 15));
-        n = _mm_sub_epi32(kTgu, _mm_madd_epi16(uhi, pm12837));
-        bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767);
-        g1 = _mm_add_epi32(g1, _mm_srai_epi32(_mm_add_epi32(n, bias), 15));
+        n = _mm256_sub_epi32(kTgu, _mm256_madd_epi16(ulo, pm12837));
+        bias = _mm256_and_si256(_mm256_cmpgt_epi32(zero, n), c32767);
+        g0 = _mm256_add_epi32(g0,
+            _mm256_srai_epi32(_mm256_add_epi32(n, bias), 15));
+        n = _mm256_sub_epi32(kTgu, _mm256_madd_epi16(uhi, pm12837));
+        bias = _mm256_and_si256(_mm256_cmpgt_epi32(zero, n), c32767);
+        g1 = _mm256_add_epi32(g1,
+            _mm256_srai_epi32(_mm256_add_epi32(n, bias), 15));
         /* b = yr + trunc((-8460928 + (u<<16) + 565*u) / 32768) */
-        n = _mm_add_epi32(_mm_slli_epi32(ulo, 16), _mm_madd_epi16(ulo, pm565));
-        n = _mm_add_epi32(n, kTbu);
-        bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767);
-        b0 = _mm_add_epi32(yr0, _mm_srai_epi32(_mm_add_epi32(n, bias), 15));
-        n = _mm_add_epi32(_mm_slli_epi32(uhi, 16), _mm_madd_epi16(uhi, pm565));
-        n = _mm_add_epi32(n, kTbu);
-        bias = _mm_and_si128(_mm_cmpgt_epi32(zero, n), c32767);
-        b1 = _mm_add_epi32(yr1, _mm_srai_epi32(_mm_add_epi32(n, bias), 15));
+        n = _mm256_add_epi32(_mm256_slli_epi32(ulo, 16),
+            _mm256_madd_epi16(ulo, pm565));
+        n = _mm256_add_epi32(n, kTbu);
+        bias = _mm256_and_si256(_mm256_cmpgt_epi32(zero, n), c32767);
+        __m256i b0 = _mm256_add_epi32(yr0,
+            _mm256_srai_epi32(_mm256_add_epi32(n, bias), 15));
+        n = _mm256_add_epi32(_mm256_slli_epi32(uhi, 16),
+            _mm256_madd_epi16(uhi, pm565));
+        n = _mm256_add_epi32(n, kTbu);
+        bias = _mm256_and_si256(_mm256_cmpgt_epi32(zero, n), c32767);
+        __m256i b1 = _mm256_add_epi32(yr1,
+            _mm256_srai_epi32(_mm256_add_epi32(n, bias), 15));
 
-        /* channels stay in int16 for all y/u/v 0..255 (r -204..480,
-           g -153..432, b -258..534), so packs_epi32 saturates nothing and
-           the 0..255 clamp runs in the word domain (6 ops vs 36 dwords) */
-        rw = _mm_packs_epi32(r0, r1);
-        gw = _mm_packs_epi32(g0, g1);
-        bw = _mm_packs_epi32(b0, b1);
-        rw = _mm_min_epi16(_mm_max_epi16(rw, zero), c255w);
-        gw = _mm_min_epi16(_mm_max_epi16(gw, zero), c255w);
-        bw = _mm_min_epi16(_mm_max_epi16(bw, zero), c255w);
-        if (ri) {          /* swapped tables: bw holds tbu[v] = final R */
-            r50 = _mm_slli_epi16(_mm_srli_epi16(bw, 3), 11);
-            b50 = _mm_srli_epi16(rw, 3);
-        } else {
-            r50 = _mm_slli_epi16(_mm_srli_epi16(rw, 3), 11);
-            b50 = _mm_srli_epi16(bw, 3);
+        /* word-domain clamp; packs(r0, r1) lane-crossing yields
+           [px0-3, px4-7 | px8-11, px12-15] -- already pixel order thanks
+           to the lane-shuffled d0/d1 + chroma pairing, no permute needed */
+        __m256i rw = _mm256_packs_epi32(r0, r1);
+        __m256i gw = _mm256_packs_epi32(g0, g1);
+        __m256i bw = _mm256_packs_epi32(b0, b1);
+        rw = _mm256_min_epi16(_mm256_max_epi16(rw, zero), c255w);
+        gw = _mm256_min_epi16(_mm256_max_epi16(gw, zero), c255w);
+        bw = _mm256_min_epi16(_mm256_max_epi16(bw, zero), c255w);
+        {
+            __m256i r50, g60, b50, pw;
+            if (ri) {
+                r50 = _mm256_slli_epi16(_mm256_srli_epi16(bw, 3), 11);
+                b50 = _mm256_srli_epi16(rw, 3);
+            } else {
+                r50 = _mm256_slli_epi16(_mm256_srli_epi16(rw, 3), 11);
+                b50 = _mm256_srli_epi16(bw, 3);
+            }
+            g60 = _mm256_slli_epi16(_mm256_srli_epi16(gw, 2), 5);
+            if (gray) g60 = _mm256_and_si256(g60, grayMaskW);
+            pw = _mm256_or_si256(_mm256_or_si256(r50, g60), b50);
+            _mm256_storeu_si256((__m256i*)(dstLine + col), pw);
         }
-        g60 = _mm_slli_epi16(_mm_srli_epi16(gw, 2), 5);
-        if (gray) g60 = _mm_and_si128(g60, grayMaskW);
-        pw = _mm_or_si128(_mm_or_si128(r50, g60), b50);
-        _mm_storeu_si128((__m128i*)(dstLine + col), pw);
     }
     if (col < outW)
         blit_row_565_tbl(yLine + col, u0 + (col >> 1), v0 + (col >> 1),
@@ -359,6 +536,8 @@ void blit_row_565_sse2(const u8* yLine, const u8* u0, const u8* v0,
 static BINK_NOINLINE blit565_row_fn blit_get_565_row(void) {
     blit_init_tables();
     if (g_blit27g) return blit_row_565_27g;
+    if (g_blit_avx2 < 0) g_blit_avx2 = blit_detect_avx2();
+    if (g_blit_avx2) return blit_row_565_avx2;
     if (g_blit_sse2 < 0) g_blit_sse2 = blit_detect_sse2();
     return g_blit_sse2 ? blit_row_565_sse2 : blit_row_565_tbl;
 }
