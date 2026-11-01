@@ -977,6 +977,18 @@ void blit_row_16_tbl(const u8* yLine, const u8* u0, const u8* v0,
     u16* dstLine, int x0, int outW, int gray, const BLIT16FMT* f);
 void blit_row_16_sse2(const u8* yLine, const u8* u0, const u8* v0,
     u16* dstLine, int x0, int outW, int gray, const BLIT16FMT* f);
+void blit_row_32_tbl(const u8* yLine, const u8* u0, const u8* v0,
+    u32* dstLine, int x0, int outW, int reversed);
+void blit_row_32_sse2(const u8* yLine, const u8* u0, const u8* v0,
+    u32* dstLine, int x0, int outW, int reversed);
+void blit_row_32_avx2(const u8* yLine, const u8* u0, const u8* v0,
+    u32* dstLine, int x0, int outW, int reversed);
+void blit_row_24_tbl(const u8* yLine, const u8* u0, const u8* v0,
+    u8* dstLine, int x0, int outW, int reversed);
+void blit_row_24_sse2(const u8* yLine, const u8* u0, const u8* v0,
+    u8* dstLine, int x0, int outW, int reversed);
+void blit_row_24_avx2(const u8* yLine, const u8* u0, const u8* v0,
+    u8* dstLine, int x0, int outW, int reversed);
 void bink_blit_to_buffer(BINKSTRUCT* bink, void* buffer, int pitch,
     int height, int x, int y, int flags);
 }
@@ -1239,6 +1251,132 @@ TEST(BinkBlit, Sse2Row16MatchesScalarOnRandomData) {
                                 << " gray=" << grayModes[gi] << " w=" << w
                                 << " row=" << row << " col=" << i;
                         }
+                    }
+                }
+            }
+        }
+    }
+    ForceRbinvert(0);  // restore the default for later tests
+}
+
+// ============================================================================
+// 32bpp / 24bpp: scalar table vs SSE2 vs AVX2 row paths — byte-exact parity
+// sweep over random Y/U/V, widths 1..129, both reversed modes and rbinvert
+// (covers the <16 tails, the SSE2 8-px loop and the AVX2 16-px loop).
+// ============================================================================
+
+TEST(BinkBlit, Rgb32RowSse2Avx2MatchScalarOnRandomData) {
+    unsigned int seed = 0x32BEEFu;
+    int widths[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 31, 32, 33, 47, 48,
+                    63, 64, 65, 95, 96, 127, 128, 129};
+    int rows = 48;
+    u8 yLine[160], uLine[80], vLine[80];
+    u32 ref[160], sse[160], avx[160];
+
+    blit_init_tables();
+
+    for (int ri = 0; ri < 2; ++ri) {
+        ForceRbinvert(ri);
+        for (int rev = 0; rev < 2; ++rev) {
+            for (int wi = 0; wi < (int)(sizeof(widths) / sizeof(widths[0])); ++wi) {
+                int w = widths[wi];
+                for (int row = 0; row < rows; ++row) {
+                    int i;
+                    for (i = 0; i < w; ++i) {
+                        seed = seed * 1664525u + 1013904223u;
+                        yLine[i] = (u8)(seed >> 24);
+                    }
+                    for (i = 0; i < (w + 1) / 2; ++i) {
+                        seed = seed * 1664525u + 1013904223u;
+                        uLine[i] = (u8)(seed >> 24);
+                        seed = seed * 1664525u + 1013904223u;
+                        vLine[i] = (u8)(seed >> 24);
+                    }
+                    /* known corner pixels: y=229 grayAdj quirk, all-0, all-255 */
+                    if (row == 0 && w > 229) { yLine[229] = 229; uLine[114] = 128; vLine[114] = 128; }
+                    if (row == 1 && w > 233) { yLine[233] = 255; }
+                    if (row == 2) { memset(yLine, 0, w); memset(uLine, 0, (w + 1) / 2); memset(vLine, 0, (w + 1) / 2); }
+                    if (row == 3) { memset(yLine, 255, w); memset(uLine, 255, (w + 1) / 2); memset(vLine, 255, (w + 1) / 2); }
+
+                    memset(ref, 0xCD, sizeof(ref));
+                    memset(sse, 0xCD, sizeof(sse));
+                    memset(avx, 0xCD, sizeof(avx));
+                    blit_row_32_tbl(yLine, uLine, vLine, ref, 0, w, rev);
+                    blit_row_32_sse2(yLine, uLine, vLine, sse, 0, w, rev);
+                    blit_row_32_avx2(yLine, uLine, vLine, avx, 0, w, rev);
+                    for (i = 0; i < w; ++i) {
+                        ASSERT_EQ(ref[i], sse[i])
+                            << "sse2 rbinvert=" << ri << " reversed=" << rev
+                            << " w=" << w << " row=" << row << " col=" << i;
+                        ASSERT_EQ(ref[i], avx[i])
+                            << "avx2 rbinvert=" << ri << " reversed=" << rev
+                            << " w=" << w << " row=" << row << " col=" << i;
+                    }
+                }
+            }
+        }
+    }
+    ForceRbinvert(0);  // restore the default for later tests
+}
+
+TEST(BinkBlit, Rgb24RowSse2Avx2MatchScalarOnRandomData) {
+    unsigned int seed = 0x24BEEFu;
+    int widths[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 31, 32, 33, 47, 48,
+                    63, 64, 65, 95, 96, 127, 128, 129};
+    int rows = 48;
+    u8 yLine[160], uLine[80], vLine[80];
+    u8 ref[160 * 3], sse[160 * 3], avx[160 * 3];
+
+    blit_init_tables();
+
+    for (int ri = 0; ri < 2; ++ri) {
+        ForceRbinvert(ri);
+        for (int rev = 0; rev < 2; ++rev) {
+            for (int wi = 0; wi < (int)(sizeof(widths) / sizeof(widths[0])); ++wi) {
+                int w = widths[wi];
+                for (int row = 0; row < rows; ++row) {
+                    int i;
+                    for (i = 0; i < w; ++i) {
+                        seed = seed * 1664525u + 1013904223u;
+                        yLine[i] = (u8)(seed >> 24);
+                    }
+                    for (i = 0; i < (w + 1) / 2; ++i) {
+                        seed = seed * 1664525u + 1013904223u;
+                        uLine[i] = (u8)(seed >> 24);
+                        seed = seed * 1664525u + 1013904223u;
+                        vLine[i] = (u8)(seed >> 24);
+                    }
+                    if (row == 0 && w > 229) { yLine[229] = 229; uLine[114] = 128; vLine[114] = 128; }
+                    if (row == 1 && w > 233) { yLine[233] = 255; }
+                    if (row == 2) { memset(yLine, 0, w); memset(uLine, 0, (w + 1) / 2); memset(vLine, 0, (w + 1) / 2); }
+                    if (row == 3) { memset(yLine, 255, w); memset(uLine, 255, (w + 1) / 2); memset(vLine, 255, (w + 1) / 2); }
+
+                    memset(ref, 0xCD, sizeof(ref));
+                    memset(sse, 0xCD, sizeof(sse));
+                    memset(avx, 0xCD, sizeof(avx));
+                    blit_row_24_tbl(yLine, uLine, vLine, ref, 0, w, rev);
+                    blit_row_24_sse2(yLine, uLine, vLine, sse, 0, w, rev);
+                    blit_row_24_avx2(yLine, uLine, vLine, avx, 0, w, rev);
+                    for (i = 0; i < w * 3; ++i) {
+                        if (ref[i] != avx[i]) {
+                            int k;
+                            printf("W=%d row=%d rev=%d ri=%d\nY  :", w, row, rev, ri);
+                            for (k = 0; k < w; ++k) printf(" %02X", yLine[k]);
+                            printf("\nREF:");
+                            for (k = 0; k < w * 3; ++k) printf(" %02X", ref[k]);
+                            printf("\nAVX:");
+                            for (k = 0; k < w * 3; ++k) printf(" %02X", avx[k]);
+                            printf("\n");
+                            break;
+                        }
+                    }
+                    for (i = 0; i < w * 3; ++i) {
+                        ASSERT_EQ(ref[i], sse[i])
+                            << "sse2 rbinvert=" << ri << " reversed=" << rev
+                            << " w=" << w << " row=" << row << " byte=" << i;
+                        ASSERT_EQ(ref[i], avx[i])
+                            << "avx2 rbinvert=" << ri << " reversed=" << rev
+                            << " w=" << w << " row=" << row << " byte=" << i;
                     }
                 }
             }

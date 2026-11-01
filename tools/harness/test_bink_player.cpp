@@ -55,6 +55,8 @@ static pfn_BinkDDSurfaceType    g_BinkDDSurfaceType;
 #define BINKFILEHANDLE 0x00800000
 
 // Bink surface types
+#define BINKSURFACE24 1
+#define BINKSURFACE32 3
 #define BINKSURFACE565 10
 
 static BOOL LoadBinkDll(const char* dllPath) {
@@ -148,8 +150,15 @@ int main(int argc, char* argv[]) {
 
     printf("Video: %ux%u, %u/%u fps, %u frames\n", w, h, frameRate, frameRateDiv, totalFrames);
 
-    // Allocate frame buffer (RGB565 = 2 bytes per pixel)
-    int pitch = (w * 2 + 15) & ~15; // 16-byte aligned
+    // Allocate frame buffer. BINK_BENCH_SURFACE selects the blit format for
+    // A/B benches: 565 (default, 2 Bpp), 32 (4 Bpp), 24 (3 Bpp).
+    int surface = BINKSURFACE565;
+    int bpp = 2;
+    const char* surfEnv = getenv("BINK_BENCH_SURFACE");
+    if (surfEnv && strcmp(surfEnv, "32") == 0) { surface = BINKSURFACE32; bpp = 4; }
+    else if (surfEnv && strcmp(surfEnv, "24") == 0) { surface = BINKSURFACE24; bpp = 3; }
+    printf("Surface: BINK_BENCH_SURFACE=%s (bpp=%d)\n", surfEnv ? surfEnv : "565", bpp);
+    int pitch = (w * bpp + 15) & ~15; // 16-byte aligned
     void* buffer = VirtualAlloc(NULL, pitch * h, MEM_COMMIT, PAGE_READWRITE);
     if (!buffer) {
         printf("ERROR: VirtualAlloc failed\n");
@@ -178,7 +187,7 @@ int main(int argc, char* argv[]) {
         for (int frame = 0; frame < maxFrames; frame++) {
             g_BinkDoFrame(bink);
 
-            int result = g_BinkCopyToBuffer(bink, buffer, pitch, h, 0, 0, BINKSURFACE565);
+            int result = g_BinkCopyToBuffer(bink, buffer, pitch, h, 0, 0, surface);
             if (result) {
                 printf("Frame %d: BinkCopyToBuffer returned %d\n", frame, result);
             }
@@ -218,7 +227,7 @@ int main(int argc, char* argv[]) {
     printf("\nTesting BinkGoto to frame 0...\n");
     g_BinkGoto(bink, 0, 0);
     g_BinkDoFrame(bink);
-    g_BinkCopyToBuffer(bink, buffer, pitch, h, 0, 0, BINKSURFACE565);
+    g_BinkCopyToBuffer(bink, buffer, pitch, h, 0, 0, surface);
     printf("BinkGoto test passed\n");
 
     // Test BinkPause
