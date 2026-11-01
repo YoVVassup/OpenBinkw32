@@ -977,6 +977,8 @@ void blit_row_16_tbl(const u8* yLine, const u8* u0, const u8* v0,
     u16* dstLine, int x0, int outW, int gray, const BLIT16FMT* f);
 void blit_row_16_sse2(const u8* yLine, const u8* u0, const u8* v0,
     u16* dstLine, int x0, int outW, int gray, const BLIT16FMT* f);
+void blit_row_16_avx2(const u8* yLine, const u8* u0, const u8* v0,
+    u16* dstLine, int x0, int outW, int gray, const BLIT16FMT* f);
 void blit_row_32_tbl(const u8* yLine, const u8* u0, const u8* v0,
     u32* dstLine, int x0, int outW, int reversed);
 void blit_row_32_sse2(const u8* yLine, const u8* u0, const u8* v0,
@@ -1377,6 +1379,65 @@ TEST(BinkBlit, Rgb24RowSse2Avx2MatchScalarOnRandomData) {
                         ASSERT_EQ(ref[i], avx[i])
                             << "avx2 rbinvert=" << ri << " reversed=" << rev
                             << " w=" << w << " row=" << row << " byte=" << i;
+                    }
+                }
+            }
+        }
+    }
+    ForceRbinvert(0);  // restore the default for later tests
+}
+
+TEST(BinkBlit, Avx2Row16MatchesScalarOnRandomData) {
+    unsigned int seed = 0xBEEFA16u;
+    int widths[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 31, 32, 33, 47, 48,
+                    63, 64, 65, 95, 96, 127, 128, 129};
+    int grayModes[] = {0, 1};
+    const BLIT16FMT fmts[] = {
+        { 10, 5, 5, 5,  0, 5,  0, 0 },   // BINKSURFACE555
+        { 11, 5, 6, 5,  0, 6,  0, 0 },   // BINKSURFACE655
+        { 12, 4, 6, 6,  0, 6,  0, 0 },   // BINKSURFACE664
+    };
+    int rows = 64;
+    u8 yLine[160], uLine[80], vLine[80];
+    u16 ref[160], avx[160];
+
+    blit_init_tables();
+
+    for (int ri = 0; ri < 2; ++ri) {
+        ForceRbinvert(ri);
+        for (int fi = 0; fi < 3; ++fi) {
+            for (int gi = 0; gi < 2; ++gi) {
+                for (int wi = 0; wi < (int)(sizeof(widths) / sizeof(widths[0])); ++wi) {
+                    int w = widths[wi];
+                    for (int row = 0; row < rows; ++row) {
+                        int i;
+                        for (i = 0; i < w; ++i) {
+                            seed = seed * 1664525u + 1013904223u;
+                            yLine[i] = (u8)(seed >> 24);
+                        }
+                        for (i = 0; i < (w + 1) / 2; ++i) {
+                            seed = seed * 1664525u + 1013904223u;
+                            uLine[i] = (u8)(seed >> 24);
+                            seed = seed * 1664525u + 1013904223u;
+                            vLine[i] = (u8)(seed >> 24);
+                        }
+                        /* same forced quirk pixels as the other 16 tests:
+                           y=229 hits the grayAdj 229->247 special case */
+                        if (row == 0 && w > 229) { yLine[229] = 229; uLine[114] = 128; vLine[114] = 128; }
+                        if (row == 1 && w > 233) { yLine[233] = 255; }
+                        if (row == 2) { memset(yLine, 0, w); memset(uLine, 0, (w + 1) / 2); memset(vLine, 0, (w + 1) / 2); }
+                        if (row == 3) { memset(yLine, 255, w); memset(uLine, 255, (w + 1) / 2); memset(vLine, 255, (w + 1) / 2); }
+
+                        memset(ref, 0xCD, sizeof(ref));
+                        memset(avx, 0xCD, sizeof(avx));
+                        blit_row_16_tbl(yLine, uLine, vLine, ref, 0, w, grayModes[gi], &fmts[fi]);
+                        blit_row_16_avx2(yLine, uLine, vLine, avx, 0, w, grayModes[gi], &fmts[fi]);
+                        for (i = 0; i < w; ++i) {
+                            ASSERT_EQ(ref[i], avx[i])
+                                << "rbinvert=" << ri << " fmt=" << fi
+                                << " gray=" << grayModes[gi] << " w=" << w
+                                << " row=" << row << " col=" << i;
+                        }
                     }
                 }
             }

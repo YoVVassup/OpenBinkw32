@@ -57,6 +57,7 @@ static pfn_BinkDDSurfaceType    g_BinkDDSurfaceType;
 // Bink surface types
 #define BINKSURFACE24 1
 #define BINKSURFACE32 3
+#define BINKSURFACE555 9
 #define BINKSURFACE565 10
 
 static BOOL LoadBinkDll(const char* dllPath) {
@@ -151,12 +152,13 @@ int main(int argc, char* argv[]) {
     printf("Video: %ux%u, %u/%u fps, %u frames\n", w, h, frameRate, frameRateDiv, totalFrames);
 
     // Allocate frame buffer. BINK_BENCH_SURFACE selects the blit format for
-    // A/B benches: 565 (default, 2 Bpp), 32 (4 Bpp), 24 (3 Bpp).
+    // A/B benches: 565 (default, 2 Bpp), 32 (4 Bpp), 24 (3 Bpp), 16 (555).
     int surface = BINKSURFACE565;
     int bpp = 2;
     const char* surfEnv = getenv("BINK_BENCH_SURFACE");
     if (surfEnv && strcmp(surfEnv, "32") == 0) { surface = BINKSURFACE32; bpp = 4; }
     else if (surfEnv && strcmp(surfEnv, "24") == 0) { surface = BINKSURFACE24; bpp = 3; }
+    else if (surfEnv && strcmp(surfEnv, "16") == 0) { surface = BINKSURFACE555; bpp = 2; }
     printf("Surface: BINK_BENCH_SURFACE=%s (bpp=%d)\n", surfEnv ? surfEnv : "565", bpp);
     int pitch = (w * bpp + 15) & ~15; // 16-byte aligned
     void* buffer = VirtualAlloc(NULL, pitch * h, MEM_COMMIT, PAGE_READWRITE);
