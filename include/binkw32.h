@@ -335,6 +335,15 @@ typedef struct BINK {
 // padding without growing the total.
 static_assert(sizeof(BINKSTRUCT) == 0x3A0, "BINKSTRUCT must stay 928 bytes to match orig_x.dll");
 
+/* 16bpp blit surface field layout (555/655/664/5551/4444); shared with the
+   unit tests that verify the blit_row_16_* kernels. */
+typedef struct {
+    int rShift, rBits;
+    int gShift, gBits;
+    int bShift, bBits;
+    int aShift, aBits;
+} BLIT16FMT;
+
 static inline u32 bink_scale_open_mode(u32 openFlags) {
     u32 m = (openFlags >> 28) & 7u;
     return (m == 7u) ? 0u : m;

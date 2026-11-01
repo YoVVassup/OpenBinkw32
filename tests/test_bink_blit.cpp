@@ -971,6 +971,10 @@ void blit_row_565_tbl(const u8* yLine, const u8* u0, const u8* v0,
     u16* dstLine, int x0, int outW, int gray, int y0);
 void blit_row_565_sse2(const u8* yLine, const u8* u0, const u8* v0,
     u16* dstLine, int x0, int outW, int gray, int y0);
+void blit_row_16_tbl(const u8* yLine, const u8* u0, const u8* v0,
+    u16* dstLine, int x0, int outW, int gray, const BLIT16FMT* f);
+void blit_row_16_sse2(const u8* yLine, const u8* u0, const u8* v0,
+    u16* dstLine, int x0, int outW, int gray, const BLIT16FMT* f);
 void bink_blit_to_buffer(BINKSTRUCT* bink, void* buffer, int pitch,
     int height, int x, int y, int flags);
 }
@@ -1107,4 +1111,81 @@ TEST(BinkBlit, Sse2RowMatchesScalarOnRandomData) {
             }
         }
     }
+}
+
+// g_blit_rbinvert is internal to bink_blit.c; a minimal real blit call is
+// the supported way to set it (same trick as EverySurfaceTypeRunsIn27g...).
+static void ForceRbinvert(int on) {
+    BINKSTRUCT b;
+    u8 ypl[4 * 2], upl[2], vpl[2];
+    static u8 buf[64];
+
+    memset(&b, 0, sizeof(b));
+    memset(ypl, 88, sizeof(ypl));
+    memset(upl, 213, sizeof(upl));
+    memset(vpl, 179, sizeof(vpl));
+    b.Width = 4; b.Height = 2;
+    b.yStride = 4; b.uvStride = 2;
+    b.YPlane = ypl; b.UPlane = upl; b.VPlane = vpl;
+    b.BinkType = on ? BINKRBINVERT : 0;
+    memset(buf, 0, sizeof(buf));
+    bink_blit_to_buffer(&b, buf, 64, 2, 0, 0, BINKSURFACE565);
+}
+
+TEST(BinkBlit, Sse2Row16MatchesScalarOnRandomData) {
+    unsigned int seed = 0xBEEF16u;
+    int widths[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129};
+    int grayModes[] = {0, 1};
+    const BLIT16FMT fmts[] = {
+        { 10, 5, 5, 5,  0, 5,  0, 0 },   // BINKSURFACE555
+        { 11, 5, 6, 5,  0, 6,  0, 0 },   // BINKSURFACE655
+        { 12, 4, 6, 6,  0, 6,  0, 0 },   // BINKSURFACE664
+    };
+    int rows = 64;
+    u8 yLine[160], uLine[80], vLine[80];
+    u16 ref[160], sse[160];
+
+    blit_init_tables();
+
+    for (int ri = 0; ri < 2; ++ri) {
+        ForceRbinvert(ri);
+        for (int fi = 0; fi < 3; ++fi) {
+            for (int gi = 0; gi < 2; ++gi) {
+                for (int wi = 0; wi < (int)(sizeof(widths) / sizeof(widths[0])); ++wi) {
+                    int w = widths[wi];
+                    for (int row = 0; row < rows; ++row) {
+                        int i;
+                        for (i = 0; i < w; ++i) {
+                            seed = seed * 1664525u + 1013904223u;
+                            yLine[i] = (u8)(seed >> 24);
+                        }
+                        for (i = 0; i < (w + 1) / 2; ++i) {
+                            seed = seed * 1664525u + 1013904223u;
+                            uLine[i] = (u8)(seed >> 24);
+                            seed = seed * 1664525u + 1013904223u;
+                            vLine[i] = (u8)(seed >> 24);
+                        }
+                        /* same forced quirk pixels as the 565 test: y=229 hits
+                           the grayAdj 229->247 special case */
+                        if (row == 0 && w > 229) { yLine[229] = 229; uLine[114] = 128; vLine[114] = 128; }
+                        if (row == 1 && w > 233) { yLine[233] = 255; }
+                        if (row == 2) { memset(yLine, 0, w); memset(uLine, 0, (w + 1) / 2); memset(vLine, 0, (w + 1) / 2); }
+                        if (row == 3) { memset(yLine, 255, w); memset(uLine, 255, (w + 1) / 2); memset(vLine, 255, (w + 1) / 2); }
+
+                        memset(ref, 0xCD, sizeof(ref));
+                        memset(sse, 0xCD, sizeof(sse));
+                        blit_row_16_tbl(yLine, uLine, vLine, ref, 0, w, grayModes[gi], &fmts[fi]);
+                        blit_row_16_sse2(yLine, uLine, vLine, sse, 0, w, grayModes[gi], &fmts[fi]);
+                        for (i = 0; i < w; ++i) {
+                            ASSERT_EQ(ref[i], sse[i])
+                                << "rbinvert=" << ri << " fmt=" << fi
+                                << " gray=" << grayModes[gi] << " w=" << w
+                                << " row=" << row << " col=" << i;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ForceRbinvert(0);  // restore the default for later tests
 }
