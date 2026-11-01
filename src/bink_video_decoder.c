@@ -1246,20 +1246,32 @@ BINK_NOINLINE void bink_idct_add_scalar(uint8_t* dst, int stride, int32_t block[
 #if defined(_M_IX86) || defined(_M_X64)
 
 #include <emmintrin.h>
+#include <smmintrin.h>
 #include <intrin.h>
 
 static int g_idct_sse2 = -1;
+static int g_idct_sse41 = -1;
 
 static BINK_NOINLINE int bink_idct_detect_sse2(void)
 {
     int info[4];
     __cpuid(info, 1);
-    return (info[3] & (1 << 26)) != 0;
+    if ((info[3] & (1 << 26)) == 0) {
+        g_idct_sse41 = 0;
+        return 0;
+    }
+    g_idct_sse41 = (info[2] & (1 << 19)) != 0;
+    return 1;
 }
 
+/* SSE4.1 pmulld path: low32(x*k) is identical for signed/unsigned
+   multiply, so the result (low32 >>s 11) is byte-equivalent to the
+   SSE2 mul_epu32 dance below. */
 static __m128i bink_mm_mul(__m128i x, int k)
 {
     __m128i kk = _mm_set1_epi32(k);
+    if (g_idct_sse41 > 0)
+        return _mm_srai_epi32(_mm_mullo_epi32(x, kk), 11);
     __m128i lo = _mm_mul_epu32(x, kk);
     __m128i hi = _mm_mul_epu32(_mm_srli_si128(x, 4), _mm_srli_si128(kk, 4));
     return _mm_srai_epi32(
