@@ -964,13 +964,11 @@ static BINK_NOINLINE int read_patterns(BINKBITSTREAM* bs, BinkBundle* b) {
         BINK_LOG( "  [pat-reason] A dec_end>data_end t=%d pos=%d (orig: continue)\n", t, bink_bs_bits_read(bs));
         BINK_FFLUSH();
     }
-    int _loggedB = 0;
+    if (bink_bs_bits_left(bs) < 2) {
+        BINK_LOG( "  [pat-reason] B bits_left<2 t=%d pos=%d (continue)\n", t, bink_bs_bits_read(bs));
+        BINK_FFLUSH();
+    }
     while (b->cur_dec < dec_end) {
-        if (!_loggedB && bink_bs_bits_left(bs) < 2) {
-            _loggedB = 1;
-            BINK_LOG( "  [pat-reason] B bits_left<2 t=%d pos=%d (continue)\n", t, bink_bs_bits_read(bs));
-            BINK_FFLUSH();
-        }
         v  = GET_HUFF(bs, b->tree);
         v |= GET_HUFF(bs, b->tree) << 4;
         *b->cur_dec++ = (uint8_t)v;
