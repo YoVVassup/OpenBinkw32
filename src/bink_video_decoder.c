@@ -1676,6 +1676,33 @@ static BINK_NOINLINE void scale_block(const uint8_t* ublock, uint8_t* dst, int s
 }
 
 // ============================================================================
+// copy_block8 — copy an 8x8 block across `stride` rows.
+// SSE2 movq pairs cut the instruction count vs the4x-movd memcpy(8) sequence
+// on x86-32 (profile: skip=2.5M calls, motion=840k, residue/inter more).
+// Byte-identical output; scalar fallback when SSE2 is unavailable (shares
+// the idct detector — same ISA tier). The flag check is a perfectly
+// predictable branch in the hot loop.
+// ============================================================================
+
+static int g_copy_sse2 = -1;
+
+static inline void copy_block8(uint8_t* dst, const uint8_t* src, int stride) {
+    int i;
+    if (g_copy_sse2 < 0)
+        g_copy_sse2 = (getenv("BINK_NO_COPY_SSE2") != NULL) ? 0
+                     : (g_idct_sse2 < 0 ? bink_idct_detect_sse2() : g_idct_sse2);
+    if (g_copy_sse2) {
+        for (i = 0; i < 8; i++) {
+            __m128i v = _mm_loadl_epi64((const __m128i*)(src + i * stride));
+            _mm_storel_epi64((__m128i*)(dst + i * stride), v);
+        }
+    } else {
+        for (i = 0; i < 8; i++)
+            memcpy(dst + i * stride, src + i * stride, 8);
+    }
+}
+
+// ============================================================================
 // bink_decode_plane — decode one YUV plane
 // (matches FFmpeg's bink_decode_plane() for version > 'b')
 // ============================================================================
@@ -1768,16 +1795,8 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
             if (!row_dst) { BINK_LOG( "  CRASH PREVENTED: null row_dst!\n"); BINK_FFLUSH(); return -1; }
             switch (blk) {
             case BINK_SKIP:
-                if (prev) {
-                    memcpy(row_dst, row_prev, 8);
-                    memcpy(row_dst + stride, row_prev + stride, 8);
-                    memcpy(row_dst + 2 * stride, row_prev + 2 * stride, 8);
-                    memcpy(row_dst + 3 * stride, row_prev + 3 * stride, 8);
-                    memcpy(row_dst + 4 * stride, row_prev + 4 * stride, 8);
-                    memcpy(row_dst + 5 * stride, row_prev + 5 * stride, 8);
-                    memcpy(row_dst + 6 * stride, row_prev + 6 * stride, 8);
-                    memcpy(row_dst + 7 * stride, row_prev + 7 * stride, 8);
-                }
+                if (prev)
+                    copy_block8(row_dst, row_prev, stride);
                 break;
             case BINK_SCALED:
                 blk = get_value(dec, BINK_SRC_SUB_BLOCK_TYPES);
@@ -1853,16 +1872,8 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                     _yo = get_value(dec, BINK_SRC_Y_OFF);
                     uint8_t* ref = row_prev + _xo + _yo * stride;
                     _bnd = (ref >= ref_start && ref + 7 * stride + 7 <= ref_end) ? 1 : 0;
-                    if (_bnd) {
-                        memcpy(row_dst, ref, 8);
-                        memcpy(row_dst + stride, ref + stride, 8);
-                        memcpy(row_dst + 2 * stride, ref + 2 * stride, 8);
-                        memcpy(row_dst + 3 * stride, ref + 3 * stride, 8);
-                        memcpy(row_dst + 4 * stride, ref + 4 * stride, 8);
-                        memcpy(row_dst + 5 * stride, ref + 5 * stride, 8);
-                        memcpy(row_dst + 6 * stride, ref + 6 * stride, 8);
-                        memcpy(row_dst + 7 * stride, ref + 7 * stride, 8);
-                    }
+                    if (_bnd)
+                        copy_block8(row_dst, ref, stride);
                 }
                 break;
             }
@@ -1893,16 +1904,8 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                     _yo = get_value(dec, BINK_SRC_Y_OFF);
                     uint8_t* ref = row_prev + _xo + _yo * stride;
                     _bnd = (ref >= ref_start && ref + 7 * stride + 7 <= ref_end) ? 1 : 0;
-                    if (_bnd) {
-                        memcpy(row_dst, ref, 8);
-                        memcpy(row_dst + stride, ref + stride, 8);
-                        memcpy(row_dst + 2 * stride, ref + 2 * stride, 8);
-                        memcpy(row_dst + 3 * stride, ref + 3 * stride, 8);
-                        memcpy(row_dst + 4 * stride, ref + 4 * stride, 8);
-                        memcpy(row_dst + 5 * stride, ref + 5 * stride, 8);
-                        memcpy(row_dst + 6 * stride, ref + 6 * stride, 8);
-                        memcpy(row_dst + 7 * stride, ref + 7 * stride, 8);
-                    }
+                    if (_bnd)
+                        copy_block8(row_dst, ref, stride);
                 }
                 memset(block, 0, sizeof(block));
                 v = bs_getbits(bs, 7);
@@ -1933,16 +1936,8 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                     _yo = get_value(dec, BINK_SRC_Y_OFF);
                     uint8_t* ref = row_prev + _xo + _yo * stride;
                     _bnd = (ref >= ref_start && ref + 7 * stride + 7 <= ref_end) ? 1 : 0;
-                    if (_bnd) {
-                        memcpy(row_dst, ref, 8);
-                        memcpy(row_dst + stride, ref + stride, 8);
-                        memcpy(row_dst + 2 * stride, ref + 2 * stride, 8);
-                        memcpy(row_dst + 3 * stride, ref + 3 * stride, 8);
-                        memcpy(row_dst + 4 * stride, ref + 4 * stride, 8);
-                        memcpy(row_dst + 5 * stride, ref + 5 * stride, 8);
-                        memcpy(row_dst + 6 * stride, ref + 6 * stride, 8);
-                        memcpy(row_dst + 7 * stride, ref + 7 * stride, 8);
-                    }
+                    if (_bnd)
+                        copy_block8(row_dst, ref, stride);
                 }
                 memset(dctblock, 0, sizeof(dctblock));
                 dctblock[0] = get_value(dec, BINK_SRC_INTER_DC);
