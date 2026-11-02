@@ -648,9 +648,7 @@ static int read_tree(BINKBITSTREAM* bs, BinkTree* tree) {
     if (!tree->vlc_num) {
         for (i = 0; i < 16; i++)
             tree->syms[i] = (uint8_t)i;
-        return 0;
-    }
-    if (bs_getbit(bs)) {
+    } else if (bs_getbit(bs)) {
         len = bs_getbits(bs, 3);
         for (i = 0; i <= len; i++) {
             tree->syms[i] = (uint8_t)bs_getbits(bs, 4);
@@ -672,6 +670,13 @@ static int read_tree(BINKBITSTREAM* bs, BinkTree* tree) {
             out = tmp;
         }
         memcpy(tree->syms, in, 16);
+    }
+    /* combined LUT: one load per GET_HUFF (decode bits + syms mapping),
+       byte-identical to syms[bink_vlc_decode(bs, vlc_num)] */
+    tree->maxbits = bink_tree_lens_table[tree->vlc_num][15];
+    for (i = 0; i < 128; i++) {
+        tree->lut[i].val  = tree->syms[bink_vlc_tables[tree->vlc_num][i].symbol];
+        tree->lut[i].bits = bink_vlc_tables[tree->vlc_num][i].bits;
     }
     return 0;
 }
@@ -696,11 +701,30 @@ void init_lengths(int width, int bw, BinkBundle* bundle) {
 }
 
 // ============================================================================
-// GET_HUFF macro — decode one symbol using bundle's tree
+// GET_HUFF — decode one symbol using bundle's tree.
+// Single combined LUT (tree->lut: value + bit length per 7-bit peek) built
+// in read_tree; byte-identical to syms[bink_vlc_decode(bs, vlc_num)].
 // ============================================================================
 
-#define GET_HUFF(bs, tree) \
-    ((tree).syms[bink_vlc_decode(bs, (tree).vlc_num)])
+static inline int bink_huff_value(BINKBITSTREAM* bs, const BinkTree* tree) {
+    int maxbits = tree->maxbits;
+
+    if (!bs->error && bs->bitCount >= maxbits) {
+        uint32_t idx = bs->bits & ((1u << maxbits) - 1);
+        int bits = tree->lut[idx & 127].bits;
+        bs->bits >>= bits;
+        bs->bitCount -= bits;
+        bs->totalBitsRead += bits;
+        return tree->lut[idx & 127].val;
+    } else {
+        uint32_t peek = bink_bs_peek_bits(bs, maxbits);
+        int bits = tree->lut[peek & 127].bits;
+        bink_bs_skip(bs, bits);
+        return tree->lut[peek & 127].val;
+    }
+}
+
+#define GET_HUFF(bs, tree) bink_huff_value((bs), &(tree))
 
 // ============================================================================
 // CHECK_READ_VAL macro — check if bundle has data, read count

@@ -74,7 +74,11 @@ enum BinkBundleType {
 
 typedef struct {
     int     vlc_num;    // tree number (0-15), 0 = identity mapping
+    uint8_t maxbits;    // max code length (= bink_tree_lens_table[vlc_num][15])
     uint8_t syms[16];   // leaf value to symbol mapping
+    // combined decode LUT: val = syms[vlc symbol], bits = code length,
+    // indexed by maxbits-bit peek (built by read_tree)
+    struct { uint8_t val; uint8_t bits; } lut[128];
 } BinkTree;
 
 // ============================================================================
