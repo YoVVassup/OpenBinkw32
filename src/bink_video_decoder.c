@@ -716,11 +716,73 @@ static inline int bink_huff_value(BINKBITSTREAM* bs, const BinkTree* tree) {
         bs->bitCount -= bits;
         bs->totalBitsRead += bits;
         return tree->lut[idx & 127].val;
-    } else {
-        uint32_t peek = bink_bs_peek_bits(bs, maxbits);
-        int bits = tree->lut[peek & 127].bits;
-        bink_bs_skip(bs, bits);
-        return tree->lut[peek & 127].val;
+    }
+    if (bs->error)
+        return tree->lut[0].val;
+    /* Slow: bitCount < maxbits. Assemble the maxbits-bit window read-only
+     * (accumulator + buffer bytes + zeros past the end, exactly like the
+     * reference peek), then consume only the decoded length with the
+     * reference read_bits() refill semantics — one pass instead of the
+     * reference peek(save/read/restore) + skip(read) double pass. */
+    {
+        int have = bs->bitCount;
+        int need = maxbits - have;
+        uint32_t fresh = 0;
+        uint8_t* p = bs->buffer;
+        int rem = bs->bufferRemaining;
+        int j = 0;
+        uint32_t window;
+        int bits;
+
+        while (j * 8 < need && rem > 0 && p != NULL) {
+            fresh |= (uint32_t)*p++ << (8 * j);
+            j++;
+            rem--;
+        }
+        window = (bs->bits & ((1u << have) - 1)) | (fresh << have);
+        bits = tree->lut[window & 127].bits;
+
+        if (have >= bits) {
+            bs->bits >>= bits;
+            bs->bitCount -= bits;
+            bs->totalBitsRead += bits;
+        } else {
+            int count = bits;
+            int take = have;
+            bs->totalBitsRead += take;
+            count -= take;
+            bs->bits = 0;
+            bs->bitCount = 0;
+            while (count > 0) {
+                if (bs->bufferRemaining <= 0 || bs->buffer == NULL) {
+                    bs->error = 1;
+                    break;
+                }
+                if (bs->bufferRemaining >= 4) {
+                    uint32_t val;
+                    memcpy(&val, bs->buffer, 4);
+                    bs->bits = val;
+                    bs->bitCount = 32;
+                    bs->buffer += 4;
+                    bs->bufferRemaining -= 4;
+                } else {
+                    int i;
+                    bs->bits = 0;
+                    for (i = 0; i < 4 && bs->bufferRemaining > 0; i++) {
+                        bs->bits |= (uint32_t)(*bs->buffer) << (i * 8);
+                        bs->buffer++;
+                        bs->bufferRemaining--;
+                        bs->bitCount += 8;
+                    }
+                }
+                take = count < bs->bitCount ? count : bs->bitCount;
+                bs->bits >>= take;
+                bs->bitCount -= take;
+                bs->totalBitsRead += take;
+                count -= take;
+            }
+        }
+        return tree->lut[window & 127].val;
     }
 }
 
