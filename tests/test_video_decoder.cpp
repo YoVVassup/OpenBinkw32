@@ -855,6 +855,9 @@ void bink_idct_add_scalar(uint8_t* dst, int stride, int32_t block[64]);
 #if defined(_M_IX86) || defined(_M_X64)
 void bink_idct_put_sse2(uint8_t* dst, int stride, int32_t block[64]);
 void bink_idct_add_sse2(uint8_t* dst, int stride, int32_t block[64]);
+void bink_idct_put_avx2(uint8_t* dst, int stride, int32_t block[64]);
+void bink_idct_add_avx2(uint8_t* dst, int stride, int32_t block[64]);
+int bink_idct_have_avx2(void);
 #endif
 }
 
@@ -903,6 +906,42 @@ TEST(VideoDecoder, IdctSse2MatchesScalarOnRandomBlocks) {
             } else {
                 bink_idct_put_scalar(ref, stride, block);
                 bink_idct_put_sse2(got, stride, block);
+            }
+            for (i = 0; i < 8; i++) {
+                for (j = 0; j < 8; j++) {
+                    int p = i * stride + j;
+                    ASSERT_EQ(ref[p], got[p])
+                        << "iter=" << iter << " mode=" << mode
+                        << " stride=" << stride << " pos=(" << i << "," << j << ")";
+                }
+            }
+        }
+    }
+}
+
+TEST(VideoDecoder, IdctAvx2MatchesScalarOnRandomBlocks) {
+    static const int strides[] = { 8, 16, 17, 32, 33, 64, 640, 800, 801 };
+    static uint8_t ref[8192];
+    static uint8_t got[8192];
+    int32_t block[64];
+    int iter, mode, si, i, j;
+
+    if (!bink_idct_have_avx2())
+        return; /* no AVX2 on this machine */
+
+    for (iter = 0; iter < 4000; iter++) {
+        mode = iter % 4;
+        FillIdctBlock(block, mode);
+        for (si = 0; si < 9; si++) {
+            int stride = strides[si];
+            for (i = 0; i < 8 * stride + 16; i++)
+                ref[i] = got[i] = (uint8_t)idct_next();
+            if (iter % 2) {
+                bink_idct_add_scalar(ref, stride, block);
+                bink_idct_add_avx2(got, stride, block);
+            } else {
+                bink_idct_put_scalar(ref, stride, block);
+                bink_idct_put_avx2(got, stride, block);
             }
             for (i = 0; i < 8; i++) {
                 for (j = 0; j < 8; j++) {
