@@ -402,11 +402,11 @@ void blit_row_565_avx2(const u8* yLine, const u8* u0, const u8* v0,
     const __m256i c16w = _mm256_set1_epi16(16);
     const __m256i c229w = _mm256_set1_epi16(229);
     const __m256i c255w = _mm256_set1_epi16(255);
-    const __m256i pm5386 = _mm256_set1_epi16(5386);
-    const __m256i pmN13237 = _mm256_set1_epi16(-13237);
+    const __m256i c38154 = _mm256_set1_epi32(38154);
+    const __m256i c52299 = _mm256_set1_epi32(52299);
+    const __m256i c66101 = _mm256_set1_epi32(66101);
     const __m256i pm26639 = _mm256_set1_epi16(26639);
     const __m256i pm12837 = _mm256_set1_epi16(12837);
-    const __m256i pm565 = _mm256_set1_epi16(565);
     const __m256i c32767 = _mm256_set1_epi32(32767);
     const __m256i kTrv = _mm256_set1_epi32(-6694272);
     const __m256i kTgv = _mm256_set1_epi32(3409792);
@@ -430,10 +430,8 @@ void blit_row_565_avx2(const u8* yLine, const u8* u0, const u8* v0,
         __m256i yy_w = _mm256_max_epi16(_mm256_sub_epi16(y_w, c16w), zero);
         __m256i d0 = _mm256_unpacklo_epi16(yy_w, zero);
         __m256i d1 = _mm256_unpackhi_epi16(yy_w, zero);
-        __m256i yr0 = _mm256_srai_epi32(_mm256_add_epi32(
-            _mm256_slli_epi32(d0, 15), _mm256_madd_epi16(d0, pm5386)), 15);
-        __m256i yr1 = _mm256_srai_epi32(_mm256_add_epi32(
-            _mm256_slli_epi32(d1, 15), _mm256_madd_epi16(d1, pm5386)), 15);
+        __m256i yr0 = _mm256_srai_epi32(_mm256_mullo_epi32(d0, c38154), 15);
+        __m256i yr1 = _mm256_srai_epi32(_mm256_mullo_epi32(d1, c38154), 15);
         if (gray) {
             __m256i mw = _mm256_cmpeq_epi16(y_w, c229w);
             yr0 = _mm256_sub_epi32(yr0, _mm256_and_si256(
@@ -459,17 +457,17 @@ void blit_row_565_avx2(const u8* yLine, const u8* u0, const u8* v0,
         __m256i ulo = _mm256_unpacklo_epi32(ud, ud);
         __m256i uhi = _mm256_unpackhi_epi32(ud, ud);
 
-        /* trv = trunc((-6694272 + (v<<16) - 13237*v) / 32768) */
-        __m256i n = _mm256_add_epi32(_mm256_slli_epi32(vlo, 16),
-            _mm256_madd_epi16(vlo, pmN13237));
-        n = _mm256_add_epi32(n, kTrv);
+        /* trv = trunc((52299*v - 6694272) / 32768) -- same value as
+           (v<<16) + madd(v, -13237) + kTrv, one mullo instead of three;
+           folded directly into r = yr + trv */
+        __m256i n = _mm256_add_epi32(_mm256_mullo_epi32(vlo, c52299), kTrv);
         __m256i bias = _mm256_and_si256(_mm256_cmpgt_epi32(zero, n), c32767);
-        __m256i t0 = _mm256_srai_epi32(_mm256_add_epi32(n, bias), 15);
-        n = _mm256_add_epi32(_mm256_slli_epi32(vhi, 16),
-            _mm256_madd_epi16(vhi, pmN13237));
-        n = _mm256_add_epi32(n, kTrv);
+        __m256i r0 = _mm256_add_epi32(yr0,
+            _mm256_srai_epi32(_mm256_add_epi32(n, bias), 15));
+        n = _mm256_add_epi32(_mm256_mullo_epi32(vhi, c52299), kTrv);
         bias = _mm256_and_si256(_mm256_cmpgt_epi32(zero, n), c32767);
-        __m256i t1 = _mm256_srai_epi32(_mm256_add_epi32(n, bias), 15);
+        __m256i r1 = _mm256_add_epi32(yr1,
+            _mm256_srai_epi32(_mm256_add_epi32(n, bias), 15));
         /* g += trunc((3409792 - 26639*v) / 32768) */
         n = _mm256_sub_epi32(kTgv, _mm256_madd_epi16(vlo, pm26639));
         bias = _mm256_and_si256(_mm256_cmpgt_epi32(zero, n), c32767);
@@ -479,8 +477,6 @@ void blit_row_565_avx2(const u8* yLine, const u8* u0, const u8* v0,
         bias = _mm256_and_si256(_mm256_cmpgt_epi32(zero, n), c32767);
         __m256i g1 = _mm256_add_epi32(yr1,
             _mm256_srai_epi32(_mm256_add_epi32(n, bias), 15));
-        __m256i r0 = _mm256_add_epi32(yr0, t0);
-        __m256i r1 = _mm256_add_epi32(yr1, t1);
 
         /* tgu = trunc((1643136 - 12837*u) / 32768) */
         n = _mm256_sub_epi32(kTgu, _mm256_madd_epi16(ulo, pm12837));
@@ -491,16 +487,13 @@ void blit_row_565_avx2(const u8* yLine, const u8* u0, const u8* v0,
         bias = _mm256_and_si256(_mm256_cmpgt_epi32(zero, n), c32767);
         g1 = _mm256_add_epi32(g1,
             _mm256_srai_epi32(_mm256_add_epi32(n, bias), 15));
-        /* b = yr + trunc((-8460928 + (u<<16) + 565*u) / 32768) */
-        n = _mm256_add_epi32(_mm256_slli_epi32(ulo, 16),
-            _mm256_madd_epi16(ulo, pm565));
-        n = _mm256_add_epi32(n, kTbu);
+        /* b = yr + trunc((66101*u - 8460928) / 32768) -- same value as
+           (u<<16) + madd(u, 565) + kTbu, one mullo instead of three */
+        n = _mm256_add_epi32(_mm256_mullo_epi32(ulo, c66101), kTbu);
         bias = _mm256_and_si256(_mm256_cmpgt_epi32(zero, n), c32767);
         __m256i b0 = _mm256_add_epi32(yr0,
             _mm256_srai_epi32(_mm256_add_epi32(n, bias), 15));
-        n = _mm256_add_epi32(_mm256_slli_epi32(uhi, 16),
-            _mm256_madd_epi16(uhi, pm565));
-        n = _mm256_add_epi32(n, kTbu);
+        n = _mm256_add_epi32(_mm256_mullo_epi32(uhi, c66101), kTbu);
         bias = _mm256_and_si256(_mm256_cmpgt_epi32(zero, n), c32767);
         __m256i b1 = _mm256_add_epi32(yr1,
             _mm256_srai_epi32(_mm256_add_epi32(n, bias), 15));
@@ -508,12 +501,12 @@ void blit_row_565_avx2(const u8* yLine, const u8* u0, const u8* v0,
         /* word-domain clamp; packs(r0, r1) lane-crossing yields
            [px0-3, px4-7 | px8-11, px12-15] -- already pixel order thanks
            to the lane-shuffled d0/d1 + chroma pairing, no permute needed */
-        __m256i rw = _mm256_packs_epi32(r0, r1);
-        __m256i gw = _mm256_packs_epi32(g0, g1);
-        __m256i bw = _mm256_packs_epi32(b0, b1);
-        rw = _mm256_min_epi16(_mm256_max_epi16(rw, zero), c255w);
-        gw = _mm256_min_epi16(_mm256_max_epi16(gw, zero), c255w);
-        bw = _mm256_min_epi16(_mm256_max_epi16(bw, zero), c255w);
+        __m256i rw = _mm256_packus_epi32(r0, r1);
+        __m256i gw = _mm256_packus_epi32(g0, g1);
+        __m256i bw = _mm256_packus_epi32(b0, b1);
+        rw = _mm256_min_epi16(rw, c255w);
+        gw = _mm256_min_epi16(gw, c255w);
+        bw = _mm256_min_epi16(bw, c255w);
         {
             __m256i r50, g60, b50, pw;
             if (ri) {
