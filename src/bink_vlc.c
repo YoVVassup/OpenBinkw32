@@ -71,81 +71,26 @@ static const uint8_t bink_tree_lens[16][16] = {
 
 // ============================================================================
 // Lookup table entry: symbol + code length
+// (tables now live in bink_vlc.h as compile-time const — bink_vlc_decode is
+// a header inline; this TU keeps the spec data for bink_vlc_dump_table)
 // ============================================================================
 
-#define VLC_MAX_BITS 7
-#define VLC_TABLE_SIZE (1 << VLC_MAX_BITS)
-
-typedef struct {
-    uint8_t symbol;
-    uint8_t bits;
-} VlcEntry;
-
-static VlcEntry vlc_tables[16][VLC_TABLE_SIZE];
-static int vlc_initialized = 0;
-
-// ============================================================================
-// Initialize VLC tables
-// ============================================================================
-
+// No-op: the decode tables are compile-time const in bink_vlc.h.
+// Kept for API compatibility (call sites + tests).
 void bink_vlc_init(void) {
-    if (vlc_initialized) return;
-
-    for (int t = 0; t < 16; t++) {
-        // Fill lookup table
-        for (int entry = 0; entry < VLC_TABLE_SIZE; entry++) {
-            vlc_tables[t][entry].symbol = 0;
-            vlc_tables[t][entry].bits = 0;
-        }
-
-        // For each symbol, fill all matching entries
-        for (int s = 0; s < 16; s++) {
-            int len = bink_tree_lens[t][s];
-            int code = bink_tree_bits[t][s] & ((1 << len) - 1);
-
-            // Fill all entries that match this code pattern
-            int stride = 1 << len;
-            for (int i = code; i < VLC_TABLE_SIZE; i += stride) {
-                vlc_tables[t][i].symbol = (uint8_t)s;
-                vlc_tables[t][i].bits = (uint8_t)len;
-            }
-        }
-    }
-
-    vlc_initialized = 1;
 }
 
 void bink_vlc_dump_table(int tree_num) {
-    fprintf(stderr, "  VLC table %d: maxbits=%d\n", tree_num, bink_tree_lens[tree_num][15]);
+    fprintf(stderr, "  VLC table %d: maxbits=%d\n", tree_num, bink_tree_lens_table[tree_num][15]);
     fprintf(stderr, "  bink_tree_bits[%d]: ", tree_num);
     for (int i = 0; i < 16; i++) fprintf(stderr, "%02X ", bink_tree_bits[tree_num][i]);
     fprintf(stderr, "\n  bink_tree_lens[%d]: ", tree_num);
     for (int i = 0; i < 16; i++) fprintf(stderr, "%d ", bink_tree_lens[tree_num][i]);
     fprintf(stderr, "\n  Lookup[0..31]: ");
     for (int i = 0; i < 32; i++)
-        fprintf(stderr, "%d(%d) ", vlc_tables[tree_num][i].symbol, vlc_tables[tree_num][i].bits);
+        fprintf(stderr, "%d(%d) ", bink_vlc_tables[tree_num][i].symbol, bink_vlc_tables[tree_num][i].bits);
     fprintf(stderr, "\n");
 }
 
-// ============================================================================
-// Decode one symbol from the bitstream using tree t
-// ============================================================================
-
-int bink_vlc_decode(BINKBITSTREAM* bs, int tree_num) {
-    int maxbits = bink_tree_lens[tree_num][15];
-
-    if (!bs->error && bs->bitCount >= maxbits) {
-        uint32_t idx = bs->bits & ((1u << maxbits) - 1);
-        VlcEntry e = vlc_tables[tree_num][idx & (VLC_TABLE_SIZE - 1)];
-        bs->bits >>= e.bits;
-        bs->bitCount -= e.bits;
-        bs->totalBitsRead += e.bits;
-        return e.symbol;
-    }
-
-    uint32_t peek = bink_bs_peek_bits(bs, maxbits);
-
-    VlcEntry e = vlc_tables[tree_num][peek & (VLC_TABLE_SIZE - 1)];
-    bink_bs_skip(bs, e.bits);
-    return e.symbol;
-}
+// bink_vlc_decode now lives as a static inline in bink_vlc.h (over the
+// compile-time const bink_vlc_tables LUT) — see include/bink_vlc.h.
