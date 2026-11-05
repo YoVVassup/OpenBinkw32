@@ -67,6 +67,7 @@ static const int g_27g_br = -1790;
 static const int g_27g_bg = 1090;
 static const int g_27g_bb = -2224;
 static int g_blit27g = 0;
+static int g_blit_uvpair = 0;
 
 void blit_init_tables(void) {
     int i;
@@ -1217,6 +1218,10 @@ static BINK_NOINLINE blit24_row_fn blit_get_24_row(void) {
 }
 #endif
 
+static BINK_NOINLINE int blit_uv_row(int row) {
+    return g_blit_uvpair ? ((row & ~3) >> 1) : (row >> 1);
+}
+
 // ============================================================================
 // RGB565
 // ============================================================================
@@ -1235,7 +1240,7 @@ static void blit_yuv_to_rgb565(BINKSTRUCT* bink, u8* dst, int pitch,
                       negative pitch (binkread.c:2833-2837, 2866-2869). */
     for (row = 0; row < srcH; row++) {
         int dstRow = y + row;
-        int uvRow = row / 2;
+        int uvRow = blit_uv_row(row);
         const u8* yLine = bink->YPlane + row * yS;
         u16* dstLine;
         if (dstRow < 0 || !yLine) continue;
@@ -1268,7 +1273,7 @@ static BINK_NOINLINE void blit_yuv_to_rgb888(BINKSTRUCT* bink, u8* dst, int pitc
     if (rowfn && x == 0) {
         for (row = 0; row < srcH; row++) {
             int dstRow = y + row;
-            int uvRow = row / 2;
+            int uvRow = blit_uv_row(row);
             const u8* yLine = bink->YPlane + row * yS;
             u8* dstLine;
             if (dstRow < 0 || !yLine) continue;
@@ -1280,7 +1285,7 @@ static BINK_NOINLINE void blit_yuv_to_rgb888(BINKSTRUCT* bink, u8* dst, int pitc
     }
     for (row = 0; row < srcH; row++) {
         int dstRow = y + row;
-        int uvRow = row / 2;
+        int uvRow = blit_uv_row(row);
         const u8* yLine = bink->YPlane + row * yS;
         const u8* u0, *v0;
         u8* dstLine;
@@ -1331,7 +1336,7 @@ static BINK_NOINLINE void blit_yuv_to_rgb8888(BINKSTRUCT* bink, u8* dst, int pit
     if (rowfn && x == 0) {
         for (row = 0; row < srcH; row++) {
             int dstRow = y + row;
-            int uvRow = row / 2;
+            int uvRow = blit_uv_row(row);
             const u8* yLine = bink->YPlane + row * yS;
             u32* dstLine;
             if (dstRow < 0 || !yLine) continue;
@@ -1343,7 +1348,7 @@ static BINK_NOINLINE void blit_yuv_to_rgb8888(BINKSTRUCT* bink, u8* dst, int pit
     }
     for (row = 0; row < srcH; row++) {
         int dstRow = y + row;
-        int uvRow = row / 2;
+        int uvRow = blit_uv_row(row);
         const u8* yLine = bink->YPlane + row * yS;
         const u8* u0, *v0;
         u32* dstLine;
@@ -1732,7 +1737,7 @@ static BINK_NOINLINE void blit_yuv_to_rgb16(BINKSTRUCT* bink, u8* dst, int pitch
     if (rowfn && x == 0) {
         for (row = 0; row < srcH; row++) {
             int dstRow = y + row;
-            int uvRow = row / 2;
+            int uvRow = blit_uv_row(row);
             const u8* yLine = bink->YPlane + row * yS;
             u16* dstLine;
             if (dstRow < 0 || !yLine) continue;
@@ -1744,7 +1749,7 @@ static BINK_NOINLINE void blit_yuv_to_rgb16(BINKSTRUCT* bink, u8* dst, int pitch
     }
     for (row = 0; row < srcH; row++) {
         int dstRow = y + row;
-        int uvRow = row / 2;
+        int uvRow = blit_uv_row(row);
         const u8* yLine = bink->YPlane + row * yS;
         const u8* u0, *v0;
         u16* dstLine;
@@ -1804,7 +1809,7 @@ static BINK_NOINLINE void blit_yuv_to_packed(BINKSTRUCT* bink, u8* dst, int pitc
     (void)height;  /* 1:1, see blit_yuv_to_rgb565 */
     for (row = 0; row < srcH; row++) {
         int dstRow = y + row;
-        int uvRow = row / 2;
+        int uvRow = blit_uv_row(row);
         const u8* yLine = bink->YPlane + row * yS;
         const u8* u0, *v0;
         u8* dstLine;
@@ -1874,7 +1879,7 @@ static void blit_scatter(u8* dst, int pitch, int x, int y, const u8* src,
 #if defined(BINK_BLIT_SSE2)
     if (g_blit_sse2 < 0) g_blit_sse2 = blit_detect_sse2();
 #endif
-    for (sr = 0; sr < nH; sr++) {
+    for (sr = 0; sr < ((mode == 6) ? (nH & ~1) : nH); sr++) {
         int rows[2];
         int nrows = 0;
         const u8* s;
@@ -1971,6 +1976,7 @@ void bink_blit_to_buffer(BINKSTRUCT* bink, void* buffer, int pitch,
     blit_init_tables();
 
     mode = bink_scale_blit_mode(bink, flags);
+    g_blit_uvpair = (mode == 6);
     surf = flags & BINKSURFACEMASK;
 
     if (mode == 0 || mode == 7 || surf == BINKSURFACEP8 || surf == BINKSURFACEYV12) {

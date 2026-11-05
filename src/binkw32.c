@@ -2145,8 +2145,8 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
                         bink->FrameOffsets = (u32*)bink_malloc(bink->NumFrames * sizeof(u32));
                         if (bink->FrameOffsets) memset(bink->FrameOffsets, 0, bink->NumFrames * sizeof(u32));
                         int yS = ((w + 15) & ~15);
-                        int uvS = (((w / 2) + 15) & ~15);
-                        int uvH = h / 2;
+                        int uvS = yS >> 1;
+                        int uvH = (h + 1) / 2;
                         bink->yStride = yS;
                         bink->uvStride = uvS;
                         bink->YPlane = (u8*)bink_malloc(yS * h + 4096);
@@ -2869,8 +2869,8 @@ static s32 bink_do_frame_impl(HBINK bink) {
         // FFmpeg mode — decode frame via FFmpeg (runs even if dec is NULL)
         if (!bink->YPlane && bink->Width > 0 && bink->Height > 0) {
             int yS = ((bink->Width + 15) & ~15);
-            int uvS = (((bink->Width / 2) + 15) & ~15);
-            int uvH = bink->Height / 2;
+            int uvS = yS >> 1;
+            int uvH = (bink->Height + 1) / 2;
             bink->yStride = yS;
             bink->uvStride = uvS;
             bink->YPlane = (u8*)bink_malloc(yS * bink->Height + 4096);
@@ -2901,8 +2901,8 @@ static s32 bink_do_frame_impl(HBINK bink) {
                 u32 nW = bink_native_w(bink);
                 u32 nH = bink_native_h(bink);
                 int yS = ((nW + 15) & ~15);
-                int uvS = (((nW / 2) + 15) & ~15);
-                int uvH = (int)(nH / 2);
+                int uvS = yS >> 1;
+                int uvH = (int)((nH + 1) / 2);
                 bink->yStride = yS;
                 bink->uvStride = uvS;
                 bink->YPlane = (u8*)bink_malloc(yS * nH + 4096);
@@ -3071,7 +3071,7 @@ static s32 bink_do_frame_impl(HBINK bink) {
                         int H = (int)bink_native_h(bink);
                         int yS = dec->yStride;
                         int uvS = dec->uvStride;
-                        int uvW = W / 2, uvH = H / 2;
+                        int uvW = (W + 1) / 2, uvH = (H + 1) / 2;
 
                         for (int y = 0; y < H; y++)
                             memcpy(bink->YPlane + y * yS, dec->yPlane + y * yS, W);

@@ -2224,7 +2224,7 @@ int bink_video_decoder_init(BINKVIDEODECODER* dec, int width, int height, int fp
     dec->width = width;
     dec->height = height;
     dec->yStride = ((width + 15) & ~15);
-    dec->uvStride = (((width / 2) + 15) & ~15);
+    dec->uvStride = dec->yStride >> 1;
 
     int uvBH = ((height + 15) >> 4) * 8;
     // Luma rows must cover whole 8-px block rows: decode writes unclipped to
