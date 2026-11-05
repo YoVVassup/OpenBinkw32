@@ -1390,16 +1390,20 @@ static BINK_NOINLINE void blit_yuv_to_yv12(BINKSTRUCT* bink, u8* dst, int pitch,
     int uvS = bink->uvStride;
     int uvW = srcW / 2;
     int uvH = srcH / 2;
+    int yCopyW = srcW & ~1;
+    int yCopyH = srcH & ~1;
     int row;
+    int vOff;
+    int uOff;
 
-    for (row = 0; row < height && row < srcH; row++)
-        memcpy(dst + row * pitch, bink->YPlane + row * yS, srcW);
+    for (row = 0; row < yCopyH; row++)
+        memcpy(dst + row * pitch, bink->YPlane + row * yS, yCopyW);
 
-    int vOff = pitch * height;
+    vOff = pitch * height;
     for (row = 0; row < uvH; row++)
         memcpy(dst + vOff + row * (pitch / 2), bink->VPlane + row * uvS, uvW);
 
-    int uOff = vOff + (pitch / 2) * uvH;
+    uOff = vOff + ((((pitch >> 1) - 2 * (pitch & 1)) * height) >> 1);
     for (row = 0; row < uvH; row++)
         memcpy(dst + uOff + row * (pitch / 2), bink->UPlane + row * uvS, uvW);
 }
