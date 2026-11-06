@@ -2606,6 +2606,14 @@ void __stdcall BinkClose(HBINK bink) { LOG_ORD(16);
         ((u32*)bink)[152] = 0;
     }
 
+    // Pointer publication: the fields may alias decoder-owned planes (or the
+    // transferred pub* buffers) — those are released by decoder_free below.
+    if (!bink->useFFmpeg && bink->VideoDecoder) {
+        BINKVIDEODECODER* d = (BINKVIDEODECODER*)bink->VideoDecoder;
+        if (bink->YPlane && (bink->YPlane == d->yPlane || bink->YPlane == d->refY || bink->YPlane == d->pubY)) bink->YPlane = NULL;
+        if (bink->UPlane && (bink->UPlane == d->uPlane || bink->UPlane == d->refU || bink->UPlane == d->pubU)) bink->UPlane = NULL;
+        if (bink->VPlane && (bink->VPlane == d->vPlane || bink->VPlane == d->refV || bink->VPlane == d->pubV)) bink->VPlane = NULL;
+    }
     if (bink->YPlane) { bink_free(bink->YPlane); bink->YPlane = NULL; }
     if (bink->UPlane) { bink_free(bink->UPlane); bink->UPlane = NULL; }
     if (bink->VPlane) { bink_free(bink->VPlane); bink->VPlane = NULL; }
@@ -3073,17 +3081,31 @@ static s32 bink_do_frame_impl(HBINK bink) {
                         int uvS = dec->uvStride;
                         int uvW = (W + 1) / 2, uvH = (H + 1) / 2;
 
-                        for (int y = 0; y < H; y++)
-                            memcpy(bink->YPlane + y * yS, dec->yPlane + y * yS, W);
-                        for (int y = 0; y < uvH; y++) {
-                            memcpy(bink->UPlane + y * uvS, dec->uPlane + y * uvS, uvW);
-                            memcpy(bink->VPlane + y * uvS, dec->vPlane + y * uvS, uvW);
-                        }
-
                         if (g_binkConfig.deblocking) {
+                            // Deblock rewrites pixels in place while the decoder's
+                            // prev-frame refs must stay pristine, so keep the private
+                            // stable buffers and publish by copy.
+                            for (int y = 0; y < H; y++)
+                                memcpy(bink->YPlane + y * yS, dec->yPlane + y * yS, W);
+                            for (int y = 0; y < uvH; y++) {
+                                memcpy(bink->UPlane + y * uvS, dec->uPlane + y * uvS, uvW);
+                                memcpy(bink->VPlane + y * uvS, dec->vPlane + y * uvS, uvW);
+                            }
                             deblock_plane(bink->YPlane, yS, W, H);
                             deblock_plane(bink->UPlane, uvS, uvW, uvH);
                             deblock_plane(bink->VPlane, uvS, uvW, uvH);
+                        } else {
+                            // orig BinkCopyToBuffer resolves the current plane set
+                            // by index (param_1[param_1[0x2e]+0x2f]) instead of a
+                            // per-frame full-frame copy; publish the pointers.
+                            if (!dec->pubY) {
+                                dec->pubY = bink->YPlane;
+                                dec->pubU = bink->UPlane;
+                                dec->pubV = bink->VPlane;
+                            }
+                            bink->YPlane = dec->yPlane;
+                            bink->UPlane = dec->uPlane;
+                            bink->VPlane = dec->vPlane;
                         }
 
                         bink->LastDecoded = (s32)bink->FrameNum;
@@ -3094,6 +3116,16 @@ static s32 bink_do_frame_impl(HBINK bink) {
 
         }
     } else {
+        // The stub gray-fills bink->YPlane; when publication is live the
+        // fields alias the decoder's current planes, so repoint them at the
+        // transferred pub* buffers first (keeps prev-frame history intact
+        // for a later Goto-back decode — matches pre-publication behavior).
+        if (!bink->useFFmpeg && bink->VideoDecoder) {
+            BINKVIDEODECODER* d = (BINKVIDEODECODER*)bink->VideoDecoder;
+            if (d->pubY && (bink->YPlane == d->yPlane || bink->YPlane == d->refY)) bink->YPlane = d->pubY;
+            if (d->pubU && (bink->UPlane == d->uPlane || bink->UPlane == d->refU)) bink->UPlane = d->pubU;
+            if (d->pubV && (bink->VPlane == d->vPlane || bink->VPlane == d->refV)) bink->VPlane = d->pubV;
+        }
         bink_video_decode_frame(bink);
         bink->LastDecoded = (s32)bink->FrameNum;
         ((u32*)bink)[143] += (u32)RADTimerRead() - t0;

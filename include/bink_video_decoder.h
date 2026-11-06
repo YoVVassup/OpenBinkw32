@@ -128,6 +128,12 @@ typedef struct {
     // Reference alpha plane (previous frame)
     uint8_t* refA;
 
+    // Stable public planes transferred from BINKSTRUCT at first publication
+    // (replaces the per-frame full-plane copy; freed by decoder_free).
+    uint8_t* pubY;
+    uint8_t* pubU;
+    uint8_t* pubV;
+
     // Alpha support
     int hasAlpha;
 

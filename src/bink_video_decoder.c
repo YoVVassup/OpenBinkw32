@@ -2544,6 +2544,9 @@ void bink_video_decoder_free(BINKVIDEODECODER* dec) {
     bink_free(dec->refU);
     bink_free(dec->refV);
     bink_free(dec->refA);
+    bink_free(dec->pubY);
+    bink_free(dec->pubU);
+    bink_free(dec->pubV);
     bink_free(dec->bundleData);
     memset(dec, 0, sizeof(BINKVIDEODECODER));
 }
