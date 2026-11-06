@@ -66,13 +66,13 @@ cd build\Release
 
 `tools/compare/` содержит утилиты для байт-в-байт сверки с orig 1.0q
 (`E:\Git\Proxy_Bink32w\Real\binkw32_1.0q.dll`). Ключевой прогон —
-64 комбинации флагов/форматов на `ra2mdre00.bik`:
+320 комбинаций (8 open × [4 surface × 8 copy + YV12 × 8]):
 
 ```
-checked 64 combos, 0 failed
+checked 320 combos, 0 failed
 ```
 
-Регрессия: **cmp8 всегда должен давать 64/64, 0 failed.**
+Регрессия: **cmp8 всегда должен давать 320/320, 0 failed.**
 
 ## Логирование
 

@@ -113,6 +113,38 @@ int main(int argc, char** argv) {
                 }
             }
         }
+        /* YV12 (sf=15): planar Y(pitch*height) + V + U; pitch=dw (even).
+           Full-buffer compare (dw*dh*4) so stray writes past the 1.5x
+           YV12 contract size are caught too. */
+        {
+            size_t nbytes = (size_t)dw * dh * 4;
+            int diff;
+            size_t i;
+            for (cm = 0; cm < 8; cm++) {
+                unsigned fl = 15u | ((unsigned)cm << 28);
+                size_t bad = (size_t)-1;
+                unsigned char *bo8, *bm8;
+                memset(bo, 0xAB, nbytes);
+                memset(bm, 0xAB, nbytes);
+                o_copy(ho_b, bo, dw, dh, 0, 0, (int)fl);
+                m_copy(hm_b, bm, dw, dh, 0, 0, (int)fl);
+                bo8 = (unsigned char*)bo; bm8 = (unsigned char*)bm;
+                diff = 0;
+                for (i = 0; i < nbytes; i++) if (bo8[i] != bm8[i]) { diff++; if (bad == (size_t)-1) bad = i; }
+                checked++;
+                if (diff) {
+                    fails++;
+                    if (firstBad) {
+                        firstBad = 0;
+                        printf("FIRST BAD om=%d(%s) sf=YV12 cm=%d(%s): %d/%u bytes differ, at off %u (row %u col %u)\n",
+                               om, modename(om), cm, modename(cm), diff, (unsigned)nbytes, (unsigned)bad,
+                               (unsigned)(bad / dw), (unsigned)(bad % dw));
+                        printf("  orig=%02X ours=%02X\n", bo8[bad], bm8[bad]);
+                    }
+                    printf("  om=%d sf=YV12 cm=%d -> %d bytes differ\n", om, cm, diff);
+                }
+            }
+        }
         o_close(ho_b); m_close(hm_b);
     }
     printf("\nchecked %d combos, %d failed\n", checked, fails);
