@@ -514,7 +514,7 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
             //         out*scale, _mm_cvtps_epi32 (RNE), packs_epi32 saturate.
             for (int x = 0; x < frameLen; x++) {
                 double prod = (double)outp[x] * (double)audio->root;
-                long r = lrint(prod);
+                long r = BINK_RNE_D(prod);
                 if (qdbg) {
                     union { float f; unsigned u; } bits;
                     bits.f = outp[x];
@@ -580,7 +580,7 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
                 // (mod 2^16) — plain signed C division does not reproduce it.
                 unsigned int N = (unsigned int)overlap;
                 for (int i = 0; i < overlap; i++) {
-                    long r = lrintf(audio->output[i] * 32768.0f);
+                    long r = BINK_RNE_F(audio->output[i] * 32768.0f);
                     if (r > 32767) r = 32767;
                     if (r < -32768) r = -32768;
                     unsigned int cur = (unsigned int)(int)r;
@@ -591,7 +591,7 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
                 }
             }
             for (int i = 0; i < overlap; i++) {
-                long r = lrintf(audio->output[frameLen - overlap + i] * 32768.0f);
+                long r = BINK_RNE_F(audio->output[frameLen - overlap + i] * 32768.0f);
                 if (r > 32767) r = 32767;
                 if (r < -32768) r = -32768;
                 prev[i] = (int16_t)r;
@@ -610,7 +610,7 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
                     float* p = audio->output + ch * BINK_AUDIO_MAX_FRAME_LEN;
                     int j = ch;
                     for (int i = 0; i < overlap; i++, j += chans) {
-                        long r = lrintf(p[i] * 32768.0f);
+                        long r = BINK_RNE_F(p[i] * 32768.0f);
                         if (r > 32767) r = 32767;
                         if (r < -32768) r = -32768;
                         int cur = (int)r;
@@ -629,7 +629,7 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
             for (int ch = 0; ch < chans; ch++) {
                 float* p = audio->output + ch * BINK_AUDIO_MAX_FRAME_LEN;
                 for (int i = 0; i < overlap; i++) {
-                    long r = lrintf(p[frameLen - overlap + i] * 32768.0f);
+                    long r = BINK_RNE_F(p[frameLen - overlap + i] * 32768.0f);
                     if (r > 32767) r = 32767;
                     if (r < -32768) r = -32768;
                     prev[ch * overlap + i] = (int16_t)r;

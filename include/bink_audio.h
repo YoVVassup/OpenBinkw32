@@ -21,6 +21,25 @@
 
 #include <stdint.h>
 
+// Round-to-nearest-even float/double -> long. CVTSS2SI/CVTSD2SI honor the
+// MXCSR rounding mode (default = nearest-even), so values are identical to
+// lrintf/lrint — just without the CRT call, its FP-exception bookkeeping
+// (nothing observes the flags) and its ~5-10 cycles of overhead. The hot
+// audio path converts every output/crossfade sample through these.
+// SSE2 is baseline on every MSVC x86/x64 and MinGW __SSE2__ target;
+// other compilers fall back to the C library (correct, just slower).
+#if defined(_MSC_VER) || defined(__SSE2__)
+#include <emmintrin.h>
+// _mm_set_ss/_mm_set_sd on an already-computed XMM value folds to a register
+// rename (0 cycles), so this is mulss/mulsd + cvtss2si/cvtsd2si.
+#define BINK_RNE_F(x) ((long)_mm_cvtss_si32(_mm_set_ss(x)))
+#define BINK_RNE_D(x) ((long)_mm_cvtsd_si32(_mm_set_sd(x)))
+#else
+#include <math.h>
+#define BINK_RNE_F(x) lrintf(x)
+#define BINK_RNE_D(x) lrint(x)
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif

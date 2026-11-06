@@ -3031,10 +3031,12 @@ static s32 bink_do_frame_impl(HBINK bink) {
                                             for (int ch = 0; ch < channels; ch++) {
                                                 float* plane = bink_audio_get_output(audio, ch);
                                                 float sample = plane[s] * 32768.0f;
-                                                // round-to-nearest-even (lrintf uses
-                                                // the default FP rounding mode; orig
-                                                // matches this, not C truncation)
-                                                long r = lrintf(sample);
+                                                // round-to-nearest-even —
+                                                // BINK_RNE_F = CVTSS2SI on
+                                                // the default FP rounding
+                                                // mode; orig matches this,
+                                                // not C truncation
+                                                long r = BINK_RNE_F(sample);
                                                 if (r > 32767) r = 32767;
                                                 if (r < -32768) r = -32768;
                                                 trackPcm[s * channels + ch] = (s16)r;
