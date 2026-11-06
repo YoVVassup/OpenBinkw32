@@ -1808,12 +1808,14 @@ void bink_log_init(void) {
     if (g_binkLog) return;
     /* Logging is OFF by default. Orig DLL has no log file; our ~124 fprintf
      * sites (many per-block/per-row) produced ~752K lines and dominated
-     * decode time (decompT 4-14x orig). Enable with BINK_LOG=1 env var.
+     * decode time (decompT 4-14x orig). Enable with the binkw32.ini `log=1`
+     * key or the BINK_LOG=1 env var (either one enables logging).
      * When off, g_binkLog stays NULL — BINK_LOG/BINK_FFLUSH macros
      * compile to a single NULL check, zero formatting cost. */
     char envBuf[8];
     DWORD n = GetEnvironmentVariableA("BINK_LOG", envBuf, sizeof(envBuf));
-    if (n == 0 || envBuf[0] == '0') {
+    int envOn = (n != 0 && envBuf[0] != '0');
+    if (!envOn && !g_binkConfig.log) {
         g_binkLog = NULL;
         return;
     }
@@ -1867,14 +1869,16 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
         g_hModule = hModule;
     g_waveOut = NULL;
     g_radEpoch = RADTimerRead();   // pin timer epoch + TotalTime anchor at load
+    {
+        // Load the ini FIRST: bink_log_init and the SIMD dispatch both read
+        // g_binkConfig, and DllMain is the only place the ini path is known.
+        char iniPath[MAX_PATH];
+        GetModuleFileNameA(hModule, iniPath, MAX_PATH);
+        char* slash = strrchr(iniPath, '\\');
+        if (slash) { strcpy(slash + 1, "binkw32.ini"); bink_config_load(&g_binkConfig, iniPath); }
+    }
     bink_log_init();
-        {
-            char iniPath[MAX_PATH];
-            GetModuleFileNameA(hModule, iniPath, MAX_PATH);
-            char* slash = strrchr(iniPath, '\\');
-            if (slash) { strcpy(slash + 1, "binkw32.ini"); bink_config_load(&g_binkConfig, iniPath); }
-        }
-        if (g_binkLog) { BINK_LOG( "=== DLL_PROCESS_ATTACH === deblocking=%d passes=%d thresh=%d use_ffmpeg=%d format=%s\n", g_binkConfig.deblocking, g_binkConfig.deblock_passes, g_binkConfig.deblock_thresh, g_binkConfig.use_ffmpeg, g_binkConfig.format); BINK_FFLUSH(); }
+        if (g_binkLog) { BINK_LOG( "=== DLL_PROCESS_ATTACH === deblocking=%d passes=%d thresh=%d use_ffmpeg=%d format=%s log=%d simd=%s\n", g_binkConfig.deblocking, g_binkConfig.deblock_passes, g_binkConfig.deblock_thresh, g_binkConfig.use_ffmpeg, g_binkConfig.format, g_binkConfig.log, g_binkConfig.simd); BINK_FFLUSH(); }
         break;
     case DLL_PROCESS_DETACH:
         break;

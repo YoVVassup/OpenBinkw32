@@ -29,6 +29,7 @@
 #include "bink_video_decoder.h"
 #include "bink_vlc.h"
 #include "bink_log.h"
+#include "bink_config.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -1341,6 +1342,10 @@ static int g_idct_avx2 = -1;
 static BINK_NOINLINE int bink_idct_detect_sse2(void)
 {
     int info[4];
+    if (!bink_simd_allows(1)) {              /* ini simd= cap */
+        g_idct_sse41 = 0;
+        return 0;
+    }
     if (getenv("BINK_NO_SSE41") != NULL) {
         g_idct_sse41 = 0;
         __cpuid(info, 1);
@@ -1351,13 +1356,14 @@ static BINK_NOINLINE int bink_idct_detect_sse2(void)
         g_idct_sse41 = 0;
         return 0;
     }
-    g_idct_sse41 = (info[2] & (1 << 19)) != 0;
+    g_idct_sse41 = bink_simd_allows(2) && (info[2] & (1 << 19)) != 0;
     return 1;
 }
 
 static BINK_NOINLINE int bink_idct_detect_avx2(void) {
     int info[4];
     if (getenv("BINK_NO_AVX2") != NULL) return 0;
+    if (!bink_simd_allows(3)) return 0;      /* ini simd= cap */
     __cpuid(info, 1);
     if (!(info[2] & (1 << 27))) return 0;     /* OSXSAVE: xgetbv safe */
     if (!(info[2] & (1 << 28))) return 0;     /* AVX */
@@ -1930,7 +1936,7 @@ static int g_copy_sse2 = -1;
 static inline void copy_block8(uint8_t* dst, const uint8_t* src, int stride) {
     int i;
     if (g_copy_sse2 < 0)
-        g_copy_sse2 = (getenv("BINK_NO_COPY_SSE2") != NULL) ? 0
+        g_copy_sse2 = (getenv("BINK_NO_COPY_SSE2") != NULL || !bink_simd_allows(1)) ? 0
                      : (g_idct_sse2 < 0 ? bink_idct_detect_sse2() : g_idct_sse2);
     if (g_copy_sse2) {
         for (i = 0; i < 8; i++) {

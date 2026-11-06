@@ -181,6 +181,8 @@ TEST(Config, DefaultsAreSane) {
     EXPECT_EQ(g_binkConfig.use_ffmpeg, 0);
     EXPECT_STREQ(g_binkConfig.format, "auto");
     EXPECT_STREQ(g_binkConfig.blit_mode, "10q");
+    EXPECT_EQ(g_binkConfig.log, 0);
+    EXPECT_STREQ(g_binkConfig.simd, "auto");
 }
 
 TEST(Config, LoadBlitMode) {
@@ -189,4 +191,73 @@ TEST(Config, LoadBlitMode) {
     strncpy(c.blit_mode, "10q", sizeof(c.blit_mode) - 1);
     bink_config_load(&c, ini.get());
     EXPECT_STREQ(c.blit_mode, "27g");
+}
+
+TEST(Config, LoadLog) {
+    TempIni ini("cfg_log.ini", "log=1\n");
+    BinkConfig c = freshConfig();
+    c.log = 0;
+    bink_config_load(&c, ini.get());
+    EXPECT_EQ(c.log, 1);
+
+    TempIni ini0("cfg_log0.ini", "log=0\n");
+    c.log = 1;
+    bink_config_load(&c, ini0.get());
+    EXPECT_EQ(c.log, 0);
+}
+
+TEST(Config, LoadSimd) {
+    TempIni ini("cfg_simd.ini", "simd=sse41\n");
+    BinkConfig c = freshConfig();
+    strncpy(c.simd, "auto", sizeof(c.simd) - 1);
+    bink_config_load(&c, ini.get());
+    EXPECT_STREQ(c.simd, "sse41");
+
+    // Unset keys keep the parsed value from the previous load (last-wins
+    // per-file semantics already covered above).
+    TempIni unknown("cfg_simd_unknown.ini", "simd=bogus\n");
+    bink_config_load(&c, unknown.get());
+    EXPECT_STREQ(c.simd, "bogus");  // stored verbatim; helper treats as auto
+}
+
+TEST(Config, SimdAllowsTiers) {
+    // bink_simd_allows reads the global config — save/restore the string.
+    char saved[sizeof(g_binkConfig.simd)];
+    strncpy(saved, g_binkConfig.simd, sizeof(saved));
+    saved[sizeof(saved) - 1] = 0;
+
+    auto setSimd = [](const char* s) { strncpy(g_binkConfig.simd, s, sizeof(g_binkConfig.simd) - 1); };
+
+    setSimd("auto");
+    EXPECT_TRUE(bink_simd_allows(1));
+    EXPECT_TRUE(bink_simd_allows(2));
+    EXPECT_TRUE(bink_simd_allows(3));
+
+    setSimd("off");
+    EXPECT_FALSE(bink_simd_allows(1));
+    EXPECT_FALSE(bink_simd_allows(2));
+    EXPECT_FALSE(bink_simd_allows(3));
+
+    setSimd("sse2");
+    EXPECT_TRUE(bink_simd_allows(1));
+    EXPECT_FALSE(bink_simd_allows(2));
+    EXPECT_FALSE(bink_simd_allows(3));
+
+    setSimd("sse41");
+    EXPECT_TRUE(bink_simd_allows(1));
+    EXPECT_TRUE(bink_simd_allows(2));
+    EXPECT_FALSE(bink_simd_allows(3));
+
+    setSimd("avx2");
+    EXPECT_TRUE(bink_simd_allows(1));
+    EXPECT_TRUE(bink_simd_allows(2));
+    EXPECT_TRUE(bink_simd_allows(3));
+
+    setSimd("");        // empty = auto
+    EXPECT_TRUE(bink_simd_allows(3));
+    setSimd("bogus");   // unknown = auto
+    EXPECT_TRUE(bink_simd_allows(3));
+
+    strncpy(g_binkConfig.simd, saved, sizeof(g_binkConfig.simd) - 1);
+    g_binkConfig.simd[sizeof(g_binkConfig.simd) - 1] = 0;
 }

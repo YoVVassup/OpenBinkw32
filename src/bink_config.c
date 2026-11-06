@@ -10,7 +10,9 @@ BinkConfig g_binkConfig = {
     .use_ffmpeg = 0,
     .ffmpeg_codec = "",
     .format = "auto",
-    .blit_mode = "10q"
+    .blit_mode = "10q",
+    .log = 0,
+    .simd = "auto"
 };
 
 static char* trim(char* s) {
@@ -40,6 +42,25 @@ void bink_config_load(BinkConfig* cfg, const char* path) {
         else if (strcmp(key, "ffmpeg_codec") == 0) strncpy(cfg->ffmpeg_codec, val, sizeof(cfg->ffmpeg_codec) - 1);
         else if (strcmp(key, "format") == 0) strncpy(cfg->format, val, sizeof(cfg->format) - 1);
         else if (strcmp(key, "blit_mode") == 0) strncpy(cfg->blit_mode, val, sizeof(cfg->blit_mode) - 1);
+        else if (strcmp(key, "log") == 0) cfg->log = atoi(val);
+        else if (strcmp(key, "simd") == 0) strncpy(cfg->simd, val, sizeof(cfg->simd) - 1);
     }
     fclose(f);
+}
+
+/* Map the ini simd string to a tier cap: -1 = auto (CPU detect), 0 = off,
+ * 1 = sse2, 2 = sse41, 3 = avx2. Unknown/empty values fall back to auto. */
+static int simd_cap(void) {
+    const char* s = g_binkConfig.simd;
+    if (!s || !*s || strcmp(s, "auto") == 0) return -1;
+    if (strcmp(s, "off") == 0) return 0;
+    if (strcmp(s, "sse2") == 0) return 1;
+    if (strcmp(s, "sse41") == 0) return 2;
+    if (strcmp(s, "avx2") == 0) return 3;
+    return -1;
+}
+
+int bink_simd_allows(int tier) {
+    int cap = simd_cap();
+    return cap < 0 || cap >= tier;
 }

@@ -54,6 +54,12 @@ static int ffmpeg_open(FfmpegDecoder* d, const char* filename) {
     // Open video decoder
     AVCodecParameters* vpar = d->fmt_ctx->streams[d->video_stream_idx]->codecpar;
     const AVCodec* vcodec = avcodec_find_decoder(vpar->codec_id);
+    if (g_binkConfig.ffmpeg_codec[0]) {
+        // binkw32.ini ffmpeg_codec= forces a decoder by name; unknown names
+        // fall back to the container's codec_id above.
+        const AVCodec* forced = avcodec_find_decoder_by_name(g_binkConfig.ffmpeg_codec);
+        if (forced) vcodec = forced;
+    }
     if (!vcodec) { avformat_close_input(&d->fmt_ctx); return -1; }
     d->dec_ctx = avcodec_alloc_context3(vcodec);
     avcodec_parameters_to_context(d->dec_ctx, vpar);

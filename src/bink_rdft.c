@@ -18,6 +18,7 @@
 // ============================================================================
 
 #include "bink_rdft.h"
+#include "bink_config.h"
 #include <math.h>
 
 #ifndef BINK_NOINLINE
@@ -43,6 +44,7 @@ static int g_rdft_sse2 = -1;
 static BINK_NOINLINE int rdft_detect_sse2(void)
     {
         int info[4];
+        if (!bink_simd_allows(1)) return 0;   /* ini simd= cap */
         __cpuid(info, 1);
         return (info[3] & (1 << 26)) != 0;
     }

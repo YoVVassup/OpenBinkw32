@@ -224,6 +224,7 @@ static int g_blit_sse2 = -1;   /* -1 = not probed yet */
 
 static BINK_NOINLINE int blit_detect_sse2(void) {
     int info[4];
+    if (!bink_simd_allows(1)) return 0;     /* ini simd= cap */
     __cpuid(info, 1);
     return (info[3] & (1 << 26)) != 0;   /* EDX bit 26 = SSE2 */
 }
@@ -389,6 +390,7 @@ static int g_blit_avx2 = -1;   /* -1 = not probed yet */
 static BINK_NOINLINE int blit_detect_avx2(void) {
     int info[4];
     if (getenv("BINK_NO_AVX2")) return 0;     /* A/B bench escape hatch */
+    if (!bink_simd_allows(3)) return 0;       /* ini simd= cap */
     __cpuid(info, 1);
     if (!(info[2] & (1 << 27))) return 0;     /* OSXSAVE: xgetbv safe */
     if (!(info[2] & (1 << 28))) return 0;     /* AVX */
