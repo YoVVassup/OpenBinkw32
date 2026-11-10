@@ -707,6 +707,73 @@ void init_lengths(int width, int bw, BinkBundle* bundle) {
 // in read_tree; byte-identical to syms[bink_vlc_decode(bs, vlc_num)].
 // ============================================================================
 
+static BINK_NOINLINE int bink_huff_slow(BINKBITSTREAM* bs, const BinkTree* tree) {
+    /* Slow: bitCount < maxbits. Assemble the maxbits-bit window read-only
+     * (accumulator + buffer bytes + zeros past the end, exactly like the
+     * reference peek), then consume only the decoded length with the
+     * reference read_bits() refill semantics — one pass instead of the
+     * reference peek(save/read/restore) + skip(read) double pass. */
+    int maxbits = tree->maxbits;
+    int have = bs->bitCount;
+    int need = maxbits - have;
+    uint32_t fresh = 0;
+    uint8_t* p = bs->buffer;
+    int rem = bs->bufferRemaining;
+    int j = 0;
+    uint32_t window;
+    int bits;
+
+    while (j * 8 < need && rem > 0 && p != NULL) {
+        fresh |= (uint32_t)*p++ << (8 * j);
+        j++;
+        rem--;
+    }
+    window = (bs->bits & ((1u << have) - 1)) | (fresh << have);
+    bits = tree->lut[window & 127].bits;
+
+    if (have >= bits) {
+        bs->bits >>= bits;
+        bs->bitCount -= bits;
+        bs->totalBitsRead += bits;
+    } else {
+        int count = bits;
+        int take = have;
+        bs->totalBitsRead += take;
+        count -= take;
+        bs->bits = 0;
+        bs->bitCount = 0;
+        while (count > 0) {
+            if (bs->bufferRemaining <= 0 || bs->buffer == NULL) {
+                bs->error = 1;
+                break;
+            }
+            if (bs->bufferRemaining >= 4) {
+                uint32_t val;
+                memcpy(&val, bs->buffer, 4);
+                bs->bits = val;
+                bs->bitCount = 32;
+                bs->buffer += 4;
+                bs->bufferRemaining -= 4;
+            } else {
+                int i;
+                bs->bits = 0;
+                for (i = 0; i < 4 && bs->bufferRemaining > 0; i++) {
+                    bs->bits |= (uint32_t)(*bs->buffer) << (i * 8);
+                    bs->buffer++;
+                    bs->bufferRemaining--;
+                    bs->bitCount += 8;
+                }
+            }
+            take = count < bs->bitCount ? count : bs->bitCount;
+            bs->bits >>= take;
+            bs->bitCount -= take;
+            bs->totalBitsRead += take;
+            count -= take;
+        }
+    }
+    return tree->lut[window & 127].val;
+}
+
 static inline int bink_huff_value(BINKBITSTREAM* bs, const BinkTree* tree) {
     int maxbits = tree->maxbits;
 
@@ -720,71 +787,7 @@ static inline int bink_huff_value(BINKBITSTREAM* bs, const BinkTree* tree) {
     }
     if (bs->error)
         return tree->lut[0].val;
-    /* Slow: bitCount < maxbits. Assemble the maxbits-bit window read-only
-     * (accumulator + buffer bytes + zeros past the end, exactly like the
-     * reference peek), then consume only the decoded length with the
-     * reference read_bits() refill semantics — one pass instead of the
-     * reference peek(save/read/restore) + skip(read) double pass. */
-    {
-        int have = bs->bitCount;
-        int need = maxbits - have;
-        uint32_t fresh = 0;
-        uint8_t* p = bs->buffer;
-        int rem = bs->bufferRemaining;
-        int j = 0;
-        uint32_t window;
-        int bits;
-
-        while (j * 8 < need && rem > 0 && p != NULL) {
-            fresh |= (uint32_t)*p++ << (8 * j);
-            j++;
-            rem--;
-        }
-        window = (bs->bits & ((1u << have) - 1)) | (fresh << have);
-        bits = tree->lut[window & 127].bits;
-
-        if (have >= bits) {
-            bs->bits >>= bits;
-            bs->bitCount -= bits;
-            bs->totalBitsRead += bits;
-        } else {
-            int count = bits;
-            int take = have;
-            bs->totalBitsRead += take;
-            count -= take;
-            bs->bits = 0;
-            bs->bitCount = 0;
-            while (count > 0) {
-                if (bs->bufferRemaining <= 0 || bs->buffer == NULL) {
-                    bs->error = 1;
-                    break;
-                }
-                if (bs->bufferRemaining >= 4) {
-                    uint32_t val;
-                    memcpy(&val, bs->buffer, 4);
-                    bs->bits = val;
-                    bs->bitCount = 32;
-                    bs->buffer += 4;
-                    bs->bufferRemaining -= 4;
-                } else {
-                    int i;
-                    bs->bits = 0;
-                    for (i = 0; i < 4 && bs->bufferRemaining > 0; i++) {
-                        bs->bits |= (uint32_t)(*bs->buffer) << (i * 8);
-                        bs->buffer++;
-                        bs->bufferRemaining--;
-                        bs->bitCount += 8;
-                    }
-                }
-                take = count < bs->bitCount ? count : bs->bitCount;
-                bs->bits >>= take;
-                bs->bitCount -= take;
-                bs->totalBitsRead += take;
-                count -= take;
-            }
-        }
-        return tree->lut[window & 127].val;
-    }
+    return bink_huff_slow(bs, tree);
 }
 
 #define GET_HUFF(bs, tree) bink_huff_value((bs), &(tree))
@@ -1130,9 +1133,8 @@ static inline int get_huff(BINKBITSTREAM* bs, BinkBundle* b) {
 static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t block[64],
                             const uint8_t* scan, int* coef_count_,
                             int coef_idx[64], int q) {
-    int coef_list[128];
-    int mode_list[128];
-    int i, t, bits, ccoef, mode, sign;
+    uint8_t list[128];
+    int i, t, bits, ccoef, mode, sign, v;
     int list_start = 64, list_end = 64, list_pos;
     int coef_count = 0;
     int quant_idx;
@@ -1148,36 +1150,34 @@ static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t blo
         BINK_FFLUSH();
     }
 
-    coef_list[list_end] = 4;  mode_list[list_end] = 0; list_end++;
-    coef_list[list_end] = 24; mode_list[list_end] = 0; list_end++;
-    coef_list[list_end] = 44; mode_list[list_end] = 0; list_end++;
-    coef_list[list_end] = 1;  mode_list[list_end] = 3; list_end++;
-    coef_list[list_end] = 2;  mode_list[list_end] = 3; list_end++;
-    coef_list[list_end] = 3;  mode_list[list_end] = 3; list_end++;
+    list[list_end++] = (uint8_t)((4  << 2) | 0);
+    list[list_end++] = (uint8_t)((24 << 2) | 0);
+    list[list_end++] = (uint8_t)((44 << 2) | 0);
+    list[list_end++] = (uint8_t)((1  << 2) | 3);
+    list[list_end++] = (uint8_t)((2  << 2) | 3);
+    list[list_end++] = (uint8_t)((3  << 2) | 3);
 
     for (bits = DCT_BITS(4) - 1; bits >= 0; bits--) {
         list_pos = list_start;
         while (list_pos < list_end) {
-            if (!(mode_list[list_pos] | coef_list[list_pos]) || !DCT_BIT()) {
+            v = list[list_pos];
+            if (!v || !DCT_BIT()) {
                 list_pos++;
                 continue;
             }
-            ccoef = coef_list[list_pos];
-            mode  = mode_list[list_pos];
+            ccoef = v >> 2;
+            mode  = v & 3;
             switch (mode) {
             case 0:
-                coef_list[list_pos] = ccoef + 4;
-                mode_list[list_pos] = 1;
+                list[list_pos] = (uint8_t)(((ccoef + 4) << 2) | 1);
                 /* fall through */
             case 2:
                 if (mode == 2) {
-                    coef_list[list_pos]   = 0;
-                    mode_list[list_pos++] = 0;
+                    list[list_pos++] = 0;
                 }
                 for (i = 0; i < 4; i++, ccoef++) {
                     if (DCT_BIT()) {
-                        coef_list[--list_start] = ccoef;
-                        mode_list[  list_start] = 3;
+                        list[--list_start] = (uint8_t)((ccoef << 2) | 3);
                     } else {
                         if (!bits) {
                             t = 1 - (DCT_BIT() << 1);
@@ -1192,11 +1192,10 @@ static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t blo
                 }
                 break;
             case 1:
-                mode_list[list_pos] = 2;
+                list[list_pos] = (uint8_t)((ccoef << 2) | 2);
                 for (i = 0; i < 3; i++) {
                     ccoef += 4;
-                    coef_list[list_end]   = ccoef;
-                    mode_list[list_end++] = 2;
+                    list[list_end++] = (uint8_t)((ccoef << 2) | 2);
                 }
                 break;
             case 3:
@@ -1209,8 +1208,7 @@ static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t blo
                 }
                 block[scan[ccoef]] = t;
                 coef_idx[coef_count++] = ccoef;
-                coef_list[list_pos]   = 0;
-                mode_list[list_pos++] = 0;
+                list[list_pos++] = 0;
                 break;
             }
         }
@@ -1567,10 +1565,10 @@ static void bink_idct_t4_avx2(__m256i *x0, __m256i *x1, __m256i *x2, __m256i *x3
     *x3 = _mm256_unpackhi_epi64(t2, t3);
 }
 
-static void bink_idct_col_avx2(int *temp, const int32_t *block)
+static __forceinline void bink_idct_col_avx2(int *temp, const int32_t *block)
 {
     __m256i s[8], d[8];
-    __m256i acc, zero;
+    __m256i acc;
     int k;
 
     for (k = 0; k < 8; k++)
@@ -1583,10 +1581,10 @@ static void bink_idct_col_avx2(int *temp, const int32_t *block)
     acc = _mm256_or_si256(acc, s[5]);
     acc = _mm256_or_si256(acc, s[6]);
     acc = _mm256_or_si256(acc, s[7]);
-    zero = _mm256_setzero_si256();
     /* xf of a zero-AC column equals the broadcast, so one all-lanes check
-       is byte-equivalent to the SSE2 per-half checks. */
-    if (_mm256_movemask_epi8(_mm256_cmpeq_epi32(acc, zero)) == -1) {
+       is byte-equivalent to the SSE2 per-half checks.  testz(acc,acc) is
+       the same predicate as cmpeq-with-zero == all-ones. */
+    if (_mm256_testz_si256(acc, acc)) {
         for (k = 0; k < 8; k++)
             d[k] = s[0];
     } else {
@@ -1597,8 +1595,8 @@ static void bink_idct_col_avx2(int *temp, const int32_t *block)
         _mm256_storeu_si256((__m256i *)(temp + k * 8), d[k]);
 }
 
-static void bink_idct_rows_avx2(uint8_t *dst, int stride, const int temp[64],
-                                int do_add)
+static __forceinline void bink_idct_rows_avx2(uint8_t *dst, int stride, const int temp[64],
+                                      int do_add)
 {
     __m256i R[8], x[4], y[4], o[8];
     __m256i c127 = _mm256_set1_epi32(0x7F);
@@ -1649,7 +1647,7 @@ static void bink_idct_rows_avx2(uint8_t *dst, int stride, const int temp[64],
     }
 }
 
-void bink_idct_put_avx2(uint8_t *dst, int stride, int32_t block[64])
+__forceinline void bink_idct_put_avx2(uint8_t *dst, int stride, int32_t block[64])
 {
     int temp[64];
 
@@ -1657,7 +1655,7 @@ void bink_idct_put_avx2(uint8_t *dst, int stride, int32_t block[64])
     bink_idct_rows_avx2(dst, stride, temp, 0);
 }
 
-void bink_idct_add_avx2(uint8_t *dst, int stride, int32_t block[64])
+__forceinline void bink_idct_add_avx2(uint8_t *dst, int stride, int32_t block[64])
 {
     int temp[64];
 
@@ -1707,7 +1705,25 @@ static BINK_NOINLINE void bink_idct_add(uint8_t* dst, int stride, int32_t block[
 //  so for initial bits==7 the shifts are arithmetic: 0x80,0xC0,0xE0,...)
 // ============================================================================
 
+#define RES_SYNC() (bs->bits = _rBits, bs->bitCount = _rCount, \
+                    bs->totalBitsRead = _rTotal, bs->error = _rErr)
+#define RES_LOAD() (_rBits = bs->bits, _rCount = bs->bitCount, \
+                    _rTotal = bs->totalBitsRead, _rErr = bs->error)
+#define RES_BIT() (_rErr ? 0 : (_rCount > 0 ? \
+    (_rOld = (int)(_rBits & 1), _rBits >>= 1, _rCount--, _rTotal++, _rOld) : \
+    (RES_SYNC(), _rOld = bink_bs_read_bit(bs), RES_LOAD(), _rOld)))
+#define RES_BITS(n) (_rErr || (n) <= 0 ? 0 : \
+    (_rCount >= (n) ? \
+     (_rW = _rBits & ((1u << (n)) - 1), _rBits >>= (n), _rCount -= (n), \
+      _rTotal += (n), _rW) : \
+     (RES_SYNC(), _rW = bink_bs_read_bits(bs, (n)), RES_LOAD(), _rW)))
+
 static int read_residue(BINKBITSTREAM* bs, int16_t block[64], int masks_count) {
+    uint32_t _rBits = bs->bits;
+    int _rCount = bs->bitCount, _rTotal = bs->totalBitsRead, _rErr = bs->error;
+    uint32_t _rW;
+    int _rOld;
+
     int coef_list[512];
     int mode_list[512];
     int i, sign, ccoef, mode;
@@ -1722,11 +1738,11 @@ static int read_residue(BINKBITSTREAM* bs, int16_t block[64], int masks_count) {
     coef_list[list_end] = 44; mode_list[list_end] = 0; list_end++;
     coef_list[list_end] =  0; mode_list[list_end] = 2; list_end++;
 
-    bits = bs_getbits(bs, 3);
+    bits = RES_BITS(3);
     v63 = (int8_t)(1 << bits);
     for (round = 0; round <= bits; round++, v63 = (int8_t)((v63 >> 1) | (v63 & 0x80 ? 0x80 : 0))) {
         for (i = 0; i < nz_coeff_count; i++) {
-            if (!bs_getbit(bs)) {
+            if (!RES_BIT()) {
                 continue;
             }
             if ((int8_t)block[nz_coeff[i]] < 0)
@@ -1735,12 +1751,13 @@ static int read_residue(BINKBITSTREAM* bs, int16_t block[64], int masks_count) {
                 block[nz_coeff[i]] = (int8_t)(block[nz_coeff[i]] + v63);
             masks_count--;
             if (masks_count < 0) {
+                RES_SYNC();
                 return 0;
             }
         }
         list_pos = list_start;
         while (list_pos < list_end) {
-            if (!(coef_list[list_pos] | mode_list[list_pos]) || !bs_getbit(bs)) {
+            if (!(coef_list[list_pos] | mode_list[list_pos]) || !RES_BIT()) {
                 list_pos++;
                 continue;
             }
@@ -1757,7 +1774,7 @@ static int read_residue(BINKBITSTREAM* bs, int16_t block[64], int masks_count) {
                     mode_list[list_pos++] = 0;
                 }
                 for (i = 0; i < 4; i++, ccoef++) {
-                    if (bs_getbit(bs)) {
+                    if (RES_BIT()) {
                         if (list_start > 0) {
                             coef_list[--list_start] = ccoef;
                             mode_list[  list_start] = 3;
@@ -1767,10 +1784,11 @@ static int read_residue(BINKBITSTREAM* bs, int16_t block[64], int masks_count) {
                         nz_coeff[nz_coeff_count] = bink_scan[ccoef];
                         nz_coeff_count++;
                         }
-                        sign = -bs_getbit(bs);
+                        sign = -RES_BIT();
                         block[bink_scan[ccoef]] = (int8_t)((v63 ^ sign) - sign);
                         masks_count--;
                         if (masks_count < 0) {
+                            RES_SYNC();
                             return 0;
                         }
                     }
@@ -1791,20 +1809,27 @@ static int read_residue(BINKBITSTREAM* bs, int16_t block[64], int masks_count) {
                 nz_coeff[nz_coeff_count] = bink_scan[ccoef];
                 nz_coeff_count++;
                 }
-                sign = -bs_getbit(bs);
+                sign = -RES_BIT();
                 block[bink_scan[ccoef]] = (int8_t)((v63 ^ sign) - sign);
                 coef_list[list_pos]   = 0;
                 mode_list[list_pos++] = 0;
                 masks_count--;
                 if (masks_count < 0) {
+                    RES_SYNC();
                     return 0;
                 }
                 break;
             }
         }
     }
+    RES_SYNC();
     return 0;
 }
+
+#undef RES_BIT
+#undef RES_BITS
+#undef RES_SYNC
+#undef RES_LOAD
 
 // ============================================================================
 // decode_sub_block — decode sub-block for SCALED block type
@@ -1933,16 +1958,24 @@ static BINK_NOINLINE void scale_block(const uint8_t* ublock, uint8_t* dst, int s
 
 static int g_copy_sse2 = -1;
 
-static inline void copy_block8(uint8_t* dst, const uint8_t* src, int stride) {
+static void copy_block8_init(void) {
+    g_copy_sse2 = (getenv("BINK_NO_COPY_SSE2") != NULL || !bink_simd_allows(1)) ? 0
+                 : (g_idct_sse2 < 0 ? bink_idct_detect_sse2() : g_idct_sse2);
+}
+
+static __forceinline void copy_block8(uint8_t* dst, const uint8_t* src, int stride) {
     int i;
     if (g_copy_sse2 < 0)
-        g_copy_sse2 = (getenv("BINK_NO_COPY_SSE2") != NULL || !bink_simd_allows(1)) ? 0
-                     : (g_idct_sse2 < 0 ? bink_idct_detect_sse2() : g_idct_sse2);
+        copy_block8_init();
     if (g_copy_sse2) {
-        for (i = 0; i < 8; i++) {
-            __m128i v = _mm_loadl_epi64((const __m128i*)(src + i * stride));
-            _mm_storel_epi64((__m128i*)(dst + i * stride), v);
-        }
+        _mm_storel_epi64((__m128i*)dst,                _mm_loadl_epi64((const __m128i*)src));
+        _mm_storel_epi64((__m128i*)(dst + stride),     _mm_loadl_epi64((const __m128i*)(src + stride)));
+        _mm_storel_epi64((__m128i*)(dst + stride * 2), _mm_loadl_epi64((const __m128i*)(src + stride * 2)));
+        _mm_storel_epi64((__m128i*)(dst + stride * 3), _mm_loadl_epi64((const __m128i*)(src + stride * 3)));
+        _mm_storel_epi64((__m128i*)(dst + stride * 4), _mm_loadl_epi64((const __m128i*)(src + stride * 4)));
+        _mm_storel_epi64((__m128i*)(dst + stride * 5), _mm_loadl_epi64((const __m128i*)(src + stride * 5)));
+        _mm_storel_epi64((__m128i*)(dst + stride * 6), _mm_loadl_epi64((const __m128i*)(src + stride * 6)));
+        _mm_storel_epi64((__m128i*)(dst + stride * 7), _mm_loadl_epi64((const __m128i*)(src + stride * 7)));
     } else {
         for (i = 0; i < 8; i++)
             memcpy(dst + i * stride, src + i * stride, 8);

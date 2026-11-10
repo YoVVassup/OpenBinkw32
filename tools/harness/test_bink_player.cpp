@@ -186,10 +186,26 @@ int main(int argc, char* argv[]) {
         QueryPerformanceFrequency(&qpcHz);
         QueryPerformanceCounter(&qpc0);
 
-        for (int frame = 0; frame < maxFrames; frame++) {
-            g_BinkDoFrame(bink);
+        /* Per-frame QPC: precise (sub-ms) decode/blit accumulators plus a
+           sorted copy for the median frame time — the library's u[143] uses
+           RADTimerRead whole-ms ticks (per-frame 0/1 quantization, ~±24ms
+           pair noise) and is unaffected by a one-off system stall; the
+           median over 3579 frames rejects stall frames outright. */
+        long long doTicks = 0, cpTicks = 0;
+        long long* frameTicks = (long long*)malloc(sizeof(long long) * (maxFrames ? maxFrames : 1));
+        LARGE_INTEGER ft0, ft1;
 
+        for (int frame = 0; frame < maxFrames; frame++) {
+            QueryPerformanceCounter(&ft0);
+            g_BinkDoFrame(bink);
+            QueryPerformanceCounter(&ft1);
+            doTicks += ft1.QuadPart - ft0.QuadPart;
+            if (frameTicks) frameTicks[frame] = ft1.QuadPart - ft0.QuadPart;
+
+            QueryPerformanceCounter(&ft0);
             int result = g_BinkCopyToBuffer(bink, buffer, pitch, h, 0, 0, surface);
+            QueryPerformanceCounter(&ft1);
+            cpTicks += ft1.QuadPart - ft0.QuadPart;
             if (result) {
                 printf("Frame %d: BinkCopyToBuffer returned %d\n", frame, result);
             }
@@ -206,6 +222,30 @@ int main(int argc, char* argv[]) {
         printf("Wall: %.1fms for %d frames\n",
             1000.0 * (double)(qpcF.QuadPart - qpc0.QuadPart) / (double)qpcHz.QuadPart,
             maxFrames);
+
+        if (frameTicks && maxFrames > 0) {
+            qsort(frameTicks, maxFrames, sizeof(long long),
+                  [](const void* a, const void* b) {
+                      long long x = *(const long long*)a, y = *(const long long*)b;
+                      return (x > y) - (x < y);
+                  });
+            /* trim = mean of all frames minus the top 1% (system stalls live
+               there); unlike the median it still responds to keyframe-only
+               changes, unlike the sum it rejects +250ms stall frames. */
+            int drop = maxFrames / 100; if (drop < 1) drop = 1;
+            int keepN = maxFrames - drop;
+            long long trimSum = 0;
+            for (int i = 0; i < keepN; i++) trimSum += frameTicks[i];
+            double med = 1000.0 * (double)frameTicks[maxFrames / 2] / (double)qpcHz.QuadPart;
+            double mn  = 1000.0 * (double)frameTicks[0] / (double)qpcHz.QuadPart;
+            double trm = 1000.0 * (double)trimSum / (double)keepN / (double)qpcHz.QuadPart;
+            printf("Precise: doframe=%.2fms trim=%.3fms median=%.3fms min=%.3fms copy=%.2fms\n",
+                1000.0 * (double)doTicks / (double)qpcHz.QuadPart, trm, med, mn,
+                1000.0 * (double)cpTicks / (double)qpcHz.QuadPart);
+            free(frameTicks);
+        } else {
+            free(frameTicks);
+        }
     }
 
     // BINKSUMMARY field offsets (s32 fields): +52 TotalBlitTime,

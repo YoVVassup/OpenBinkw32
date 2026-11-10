@@ -512,18 +512,41 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
             //         double multiply, x87 fistp RNE, then clamp.
             //   DCT : radfft scalar_dct_merge_s16 / sse_dct_merge_s16 do
             //         out*scale, _mm_cvtps_epi32 (RNE), packs_epi32 saturate.
-            for (int x = 0; x < frameLen; x++) {
-                double prod = (double)outp[x] * (double)audio->root;
-                long r = BINK_RNE_D(prod);
-                if (qdbg) {
+            // SSE2 fast path is bit-exact with the scalar RNE+clamp chain:
+            //   _mm_cvtpd_epi32 == _mm_cvtsd_si32 (RNE, overflow -> INT_MIN),
+            //   _mm_packs_epi32 == the two clamp compares (sat to int16),
+            //   int16->float * 2^-15 == (float)r / 32768.0f (exact power of 2).
+            if (!qdbg) {
+                const __m128d root2 = _mm_set1_pd((double)audio->root);
+                const __m128 scale = _mm_set1_ps(1.0f / 32768.0f);
+                int x = 0;
+                for (; x + 1 < frameLen; x += 2) {
+                    __m128d prod = _mm_mul_pd(_mm_loadu_pd((const double*)(const void*)(outp + x)), root2);
+                    __m128i i32 = _mm_cvtpd_epi32(prod);
+                    __m128i i16 = _mm_packs_epi32(i32, i32);
+                    __m128i se = _mm_srai_epi32(_mm_unpacklo_epi16(i16, i16), 16);
+                    __m128 f = _mm_mul_ps(_mm_cvtepi32_ps(se), scale);
+                    _mm_storel_epi64((__m128i*)(void*)(outp + x), _mm_castps_si128(f));
+                }
+                for (; x < frameLen; x++) {
+                    double prod = (double)outp[x] * (double)audio->root;
+                    long r = BINK_RNE_D(prod);
+                    if (r > 32767) r = 32767;
+                    if (r < -32768) r = -32768;
+                    outp[x] = (float)r / 32768.0f;
+                }
+            } else {
+                for (int x = 0; x < frameLen; x++) {
+                    double prod = (double)outp[x] * (double)audio->root;
+                    long r = BINK_RNE_D(prod);
                     union { float f; unsigned u; } bits;
                     bits.f = outp[x];
                     BINK_LOG("QDBG p%u b%d x%d in=%08X prod=%.17g r=%ld\n",
                         qPkt, block, x, bits.u, prod, r);
+                    if (r > 32767) r = 32767;
+                    if (r < -32768) r = -32768;
+                    outp[x] = (float)r / 32768.0f;
                 }
-                if (r > 32767) r = 32767;
-                if (r < -32768) r = -32768;
-                outp[x] = (float)r / 32768.0f;
             }
 
             if (g_binkLog && audio->first && block == 0) {
