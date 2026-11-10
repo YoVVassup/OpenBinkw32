@@ -508,40 +508,93 @@ TEST(BinkContainer, BinkFrameRateOverrideRescalesFreq) {
 }
 
 // ============================================================================
-// BINKFROMMEMORY (0x04000000): bink_compute_mem sizes for a caller-supplied
-// buffer, so the !memOpen arm that pushes the IO block set is skipped and
-// HighestMemAmount (+568/u[142]) comes back strictly smaller. The open itself
-// still runs on the by-path container, so only the accounting differs.
+// BINKFROMMEMORY (0x04000000): the filename argument IS the caller's file
+// image — orig hexrays :14326-14328 memcpy's the 44-byte header straight out
+// of it and never initializes the I/O state. bink_compute_mem sizes for the
+// caller-supplied buffer, so the !memOpen arm that pushes the IO block set is
+// skipped and HighestMemAmount (+568/u[142]) comes back strictly smaller;
+// +332/+336 (TotalIO/HighestIO) stay 0 and +480 stays the raw +244 seed with
+// no 4096 alignment (probe_frommem ground truth).
 // ============================================================================
 
-TEST(BinkContainer, FromMemoryFlagSkipsTheIoBlockPushes) {
+// Self-contained 'BIKi' image: marker + BINKHDR + (numFrames+1) zero offsets.
+static u32 BuildMinimalBikImage(u8* out, u32 width, u32 height, u32 numFrames) {
+    u8* p = out;
+    u32 v;
+    v = 0x694B4942u; memcpy(p, &v, 4); p += 4;               // 'BIKi'
+    v = 40 + (numFrames + 1) * 4; memcpy(p, &v, 4); p += 4;  // Size
+    memcpy(p, &numFrames, 4); p += 4;                        // NumFrames
+    v = 1024; memcpy(p, &v, 4); p += 4;                      // LargestFrame
+    memcpy(p, &numFrames, 4); p += 4;                        // NumFrames2
+    memcpy(p, &width, 4); p += 4;
+    memcpy(p, &height, 4); p += 4;
+    v = 30; memcpy(p, &v, 4); p += 4;                        // FrameRate
+    v = 1; memcpy(p, &v, 4); p += 4;                         // FrameRateDiv
+    v = 0; memcpy(p, &v, 4); p += 4;                         // Flags
+    v = 0; memcpy(p, &v, 4); p += 4;                         // NumTracks
+    for (u32 i = 0; i <= numFrames; i++) { v = 0; memcpy(p, &v, 4); p += 4; }
+    return (u32)(p - out);
+}
+
+TEST(BinkContainer, FromMemoryOpensCallerBuffer) {
     BinkSetSoundSystem((void*)dummy_sound_system, 0);
 
+    u8 image[4 + 40 + 64 * 4];
+    u8 probe[4 + 40 + 64 * 4];
+    u32 imageSize = BuildMinimalBikImage(image, 64, 64, 8);
+    memcpy(probe, image, imageSize);
+
+    // File-mode open of the same image for the +568 comparison.
     char path[MAX_PATH];
     GetTempPathA(MAX_PATH, path);
     strcat_s(path, "test_from_memory.bik");
-
-    const u32 maxDecoded[1] = {69120};
-    const u32 rates[1] = {22050};
-    const u16 flags[1] = {0x8000};
-    const u32 ids[1] = {0};
-    CreateBikWithTracks(path, 64, 64, 1, 1, maxDecoded, rates, flags, ids);
+    FILE* f = fopen(path, "wb");
+    ASSERT_NE(f, (FILE*)NULL);
+    fwrite(image, 1, imageSize, f);
+    fclose(f);
 
     HBINK b = BinkOpen(path, 0);
     ASSERT_NE(b, (HBINK)NULL);
     u32 plainMem = ((u32*)b)[568 / 4];
     BinkClose(b);
 
-    b = BinkOpen(path, 0x04000000);
+    b = BinkOpen((const char*)image, 0x04000000);
     ASSERT_NE(b, (HBINK)NULL);
-    u32 memModeMem = ((u32*)b)[568 / 4];
+    u32* u = (u32*)b;
+    EXPECT_GT(plainMem, 0u);
+    EXPECT_LT(u[568 / 4], plainMem)
+        << "BINKFROMMEMORY must drop the IO block pushes (compute_mem !memOpen)";
+    EXPECT_EQ(u[332 / 4], 0u) << "TotalIO stays 0 without an io layer";
+    EXPECT_EQ(u[336 / 4], 0u) << "HighestIOUsed stays 0 without an io layer";
+    EXPECT_EQ(u[480 / 4], u[244 / 4]) << "+480 = raw +244 seed, no 4096 align";
+    EXPECT_EQ(u[600 / 4], 30u) << "rounded fps";
+    EXPECT_EQ(u[8], 0x04000000u) << "OpenFlags carry the raw open flag";
     BinkClose(b);
 
-    EXPECT_GT(plainMem, 0u);
-    EXPECT_LT(memModeMem, plainMem)
-        << "BINKFROMMEMORY must drop the IO block pushes (binkw32.c:1981-1984)";
+    // The caller's buffer must survive close untouched (orig :16023 skips
+    // radfree(+264) when +32 carries BINKFROMMEMORY).
+    EXPECT_EQ(memcmp(image, probe, imageSize), 0);
 
     DeleteFileA(path);
+}
+
+TEST(BinkContainer, FromMemoryRejectsBadMarker) {
+    u8 image[64];
+    memset(image, 0x41, sizeof(image));
+    HBINK b = BinkOpen((const char*)image, 0x04000000);
+    EXPECT_EQ(b, (HBINK)NULL);
+    if (b) BinkClose(b);
+    EXPECT_STREQ(BinkGetErrorString(), "Not a Bink file.");
+}
+
+TEST(BinkContainer, FromMemoryRejectsZeroFrames) {
+    u8 image[4 + 40 + 4];
+    BuildMinimalBikImage(image, 64, 64, 0);
+    HBINK b = BinkOpen((const char*)image, 0x04000000);
+    EXPECT_EQ(b, (HBINK)NULL);
+    if (b) BinkClose(b);
+    EXPECT_STREQ(BinkGetErrorString(),
+                 "The file doesn't contain any compressed frames yet.");
 }
 
 // ============================================================================
@@ -672,16 +725,19 @@ TEST(BinkContainer, OpenTrackInfoReadFails) {
 }
 
 TEST(BinkContainer, OpenZeroFrames) {
+    // Orig BinkOpen (hexrays :14338-14341, common to both open modes)
+    // rejects NumFrames==0 with its dedicated error string before any
+    // header field is consumed.
     char path[MAX_PATH];
     GetTempPathA(MAX_PATH, path);
     strcat_s(path, "test_zeroframes.bik");
     CreateMinimalBik(path, 64, 64, 0);
 
     HBINK b = BinkOpen(path, 0);
-    ASSERT_NE(b, (HBINK)NULL);
-    EXPECT_EQ(b->NumFrames, 0u);
-    EXPECT_EQ(b->FrameNum, 0u);
-    BinkClose(b);
+    EXPECT_EQ(b, (HBINK)NULL);
+    if (b) BinkClose(b);
+    EXPECT_STREQ(BinkGetErrorString(),
+                 "The file doesn't contain any compressed frames yet.");
     DeleteFileA(path);
 }
 

@@ -9,11 +9,13 @@ typedef void* (__stdcall *PFN_Open)(const char*, unsigned);
 typedef int   (__stdcall *PFN_Close)(void*);
 typedef int   (__stdcall *PFN_DoFrame)(void*);
 typedef int   (__stdcall *PFN_Copy)(void*, void*, int, int, int, int, int);
+typedef int   (__stdcall *PFN_Goto)(void*, int, int);
 
 static PFN_Open  o_open,  m_open;
 static PFN_Close o_close, m_close;
 static PFN_DoFrame o_do, m_do;
 static PFN_Copy  o_copy,  m_copy;
+static PFN_Goto  o_goto,  m_goto;
 
 static const char* modename(int v) {
     static const char* n[8] = { "0", "VD", "IL", "VD|IL", "WD", "VD|WD", "IL|WD", "ALL" };
@@ -39,11 +41,13 @@ int main(int argc, char** argv) {
     o_close = (PFN_Close)GetProcAddress(ho, "_BinkClose@4");
     o_do = (PFN_DoFrame)GetProcAddress(ho, "_BinkDoFrame@4");
     o_copy = (PFN_Copy)GetProcAddress(ho, "_BinkCopyToBuffer@28");
+    o_goto = (PFN_Goto)GetProcAddress(ho, "_BinkGoto@12");
     m_open = (PFN_Open)GetProcAddress(hm, "_BinkOpen@8");
     m_close = (PFN_Close)GetProcAddress(hm, "_BinkClose@4");
     m_do = (PFN_DoFrame)GetProcAddress(hm, "_BinkDoFrame@4");
     m_copy = (PFN_Copy)GetProcAddress(hm, "_BinkCopyToBuffer@28");
-    if (!o_open || !m_open || !o_copy || !m_copy || !o_do || !m_do) {
+    m_goto = (PFN_Goto)GetProcAddress(hm, "_BinkGoto@12");
+    if (!o_open || !m_open || !o_copy || !m_copy || !o_do || !m_do || !o_goto || !m_goto) {
         printf("missing export\n"); return 1;
     }
 
@@ -146,6 +150,125 @@ int main(int argc, char** argv) {
             }
         }
         o_close(ho_b); m_close(hm_b);
+    }
+    /* Multi-frame pass: BinkDoFrame alone never advances the frame (the
+       LastDecoded gate at binkw32.c:2862 returns immediately once the
+       current frame is decoded), so walk frames 1..300 through BinkGoto —
+       that is what actually exercises RESIDUE / MOTION / INTER decode and
+       the copy path on inter frames. Buffers are memset ONCE: orig's blit
+       only writes the frame's dirty rects, so a per-frame memset fabricates
+       differences against our full-frame blit; on a persistent buffer the
+       byte streams match (unchanged regions carry the previous frame's
+       pixels either way — persdiff ground truth). */
+    {
+        void* ho_b = o_open(argv[2], 0);
+        void* hm_b = m_open(argv[2], 0);
+        int f, mfails = 0;
+        size_t n2 = (size_t)dw * dh;
+        if (!ho_b || !hm_b) {
+            printf("multiframe open failed orig=%p ours=%p\n", (void*)ho_b, (void*)hm_b);
+            fails++;
+            if (ho_b) o_close(ho_b);
+            if (hm_b) m_close(hm_b);
+        } else {
+            memset(bo, 0xAB, n2 * 2);
+            memset(bm, 0xAB, n2 * 2);
+            for (f = 1; f <= 300; f++) {
+                int diff;
+                size_t i;
+                o_goto(ho_b, f, 0); m_goto(hm_b, f, 0);
+                o_do(ho_b); m_do(hm_b);
+                o_copy(ho_b, bo, dw * 2, dh, 0, 0, 10);
+                m_copy(hm_b, bm, dw * 2, dh, 0, 0, 10);
+                diff = 0;
+                for (i = 0; i < n2 * 2; i++)
+                    if (((unsigned char*)bo)[i] != ((unsigned char*)bm)[i]) diff++;
+                checked++;
+                if (diff) {
+                    fails++; mfails++;
+                    if (mfails <= 3)
+                        printf("  MULTIFRAME frame %d: %d/%u bytes differ\n", f, diff, (unsigned)(n2 * 2));
+                }
+            }
+            o_close(ho_b); m_close(hm_b);
+            printf("multiframe: 300 goto frames checked, %d bad\n", mfails);
+        }
+    }
+    /* BINKFROMMEMORY pass: both DLLs open the same in-memory image and
+       walk 300 frames on persistent buffers; compare pixels, the raw
+       accounting slots (+32/+244/+248/+264/+332/+336/+480/+568/+600), and
+       that the caller buffer survived open/decode/close untouched (orig
+       :16023 skips radfree(+264) when +32 carries BINKFROMMEMORY). */
+    {
+        FILE* fp = fopen(argv[2], "rb");
+        unsigned char* img = NULL, *img0 = NULL;
+        long imgSz = 0;
+        void* ho_b = NULL, *hm_b = NULL;
+        int f, ffails = 0;
+        size_t n2 = (size_t)dw * dh;
+        if (!fp) {
+            printf("frommem: cannot re-read %s\n", argv[2]);
+            fails++;
+        } else {
+            fseek(fp, 0, SEEK_END); imgSz = ftell(fp); fseek(fp, 0, SEEK_SET);
+            img = (unsigned char*)malloc((size_t)imgSz);
+            img0 = (unsigned char*)malloc((size_t)imgSz);
+            if (!img || !img0 || fread(img, 1, (size_t)imgSz, fp) != (size_t)imgSz) {
+                printf("frommem: image alloc/read failed\n");
+                fails++;
+            } else {
+                memcpy(img0, img, (size_t)imgSz);
+                fclose(fp); fp = NULL;
+                ho_b = o_open((const char*)img, 0x04000000u);
+                hm_b = m_open((const char*)img, 0x04000000u);
+                if (!ho_b || !hm_b) {
+                    printf("frommem open failed orig=%p ours=%p\n", (void*)ho_b, (void*)hm_b);
+                    fails++;
+                } else {
+                    memset(bo, 0xAB, n2 * 2);
+                    memset(bm, 0xAB, n2 * 2);
+                    for (f = 1; f <= 300; f++) {
+                        int diff;
+                        size_t i;
+                        o_goto(ho_b, f, 0); m_goto(hm_b, f, 0);
+                        o_do(ho_b); m_do(hm_b);
+                        o_copy(ho_b, bo, dw * 2, dh, 0, 0, 10);
+                        m_copy(hm_b, bm, dw * 2, dh, 0, 0, 10);
+                        diff = 0;
+                        for (i = 0; i < n2 * 2; i++)
+                            if (((unsigned char*)bo)[i] != ((unsigned char*)bm)[i]) diff++;
+                        checked++;
+                        if (diff) {
+                            fails++; ffails++;
+                            if (ffails <= 3)
+                                printf("  FROMMEM frame %d: %d/%u bytes differ\n", f, diff, (unsigned)(n2 * 2));
+                        }
+                    }
+                    {
+                        static const int slots[] = { 32, 244, 248, 264, 332, 336, 480, 568, 600 };
+                        unsigned* uo = (unsigned*)ho_b;
+                        unsigned* um = (unsigned*)hm_b;
+                        int s;
+                        for (s = 0; s < (int)(sizeof(slots) / sizeof(slots[0])); s++) {
+                            checked++;
+                            if (uo[slots[s] / 4] != um[slots[s] / 4]) {
+                                printf("frommem STAT +%d: orig %u ours %u\n",
+                                       slots[s], uo[slots[s] / 4], um[slots[s] / 4]);
+                                fails++; ffails++;
+                            }
+                        }
+                    }
+                    o_close(ho_b); m_close(hm_b);
+                    if (memcmp(img, img0, (size_t)imgSz) != 0) {
+                        printf("frommem: caller buffer MUTATED by open/decode/close\n");
+                        fails++; ffails++;
+                    }
+                    printf("frommem: 300 goto frames + 9 stat slots checked, %d bad\n", ffails);
+                }
+            }
+            if (fp) fclose(fp);
+            free(img); free(img0);
+        }
     }
     printf("\nchecked %d combos, %d failed\n", checked, fails);
     free(bo); free(bm);

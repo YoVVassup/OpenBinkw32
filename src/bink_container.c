@@ -91,50 +91,72 @@ u32 BinkCRC32(const char* name) {
 // ============================================================================
 
 int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
-    HANDLE hFile;
+    HANDLE hFile = NULL;
     BINKHDR hdr;
     u32 headerSize;
     int useHandle = (flags & BINKFILEHANDLE) != 0;
+    // Orig BinkOpen (hexrays :14325-14328): BINKFROMMEMORY treats the
+    // filename argument as the caller's file image — no I/O state is ever
+    // initialized, no handle exists, and every header byte is memcpy'd out
+    // of the buffer. FileHandle stays NULL (orig +116 stays 0).
+    int fromMem = (flags & BINKFROMMEMORY) != 0;
+    const u8* mem = (const u8*)(const void*)filename;
 
     bink_log_init();
 
-    // Orig BinkOpen tail (hexrays :14766-14773): the I/O state init runs
-    // BEFORE the first byte is read — sub_100011B0 opens the file (or
-    // borrows the BINKFILEHANDLE and records its current position as the
-    // base offset at +120), then the header comes back through io->read.
-    if (!bink_io_init(&bink->io, filename, flags)) {
-        BinkSetError("Error opening file.");
-        return 0;
+    if (fromMem) {
+        bink->FileHandle = NULL;
+        bink->UseHandle = 0;
+        bink->HandleBaseOffset = 0;
+    } else {
+        // Orig BinkOpen tail (hexrays :14766-14773): the I/O state init runs
+        // BEFORE the first byte is read — sub_100011B0 opens the file (or
+        // borrows the BINKFILEHANDLE and records its current position as the
+        // base offset at +120), then the header comes back through io->read.
+        if (!bink_io_init(&bink->io, filename, flags)) {
+            BinkSetError("Error opening file.");
+            return 0;
+        }
+
+        hFile = bink->io.hFile;
+
+        DWORD fileSize = GetFileSize(hFile, NULL);
+        (void)fileSize;
+
+        bink->FileHandle = hFile;
+        bink->UseHandle = useHandle;
+        // Borrowed handles: base = the position the game left us at (io init
+        // recorded it); name opens start at 0.
+        bink->HandleBaseOffset = bink->io.baseOffset;
     }
-
-    hFile = bink->io.hFile;
-
-    DWORD fileSize = GetFileSize(hFile, NULL);
-    
-
-    bink->FileHandle = hFile;
-    bink->UseHandle = useHandle;
-    // Borrowed handles: base = the position the game left us at (io init
-    // recorded it); name opens start at 0.
-    bink->HandleBaseOffset = bink->io.baseOffset;
 
     // Read BIK marker from current position (game already positioned the handle)
     u32 marker = 0;
-    read_bytes(bink, &marker, 4);
-    
+    if (fromMem) memcpy(&marker, mem, 4);
+    else read_bytes(bink, &marker, 4);
 
     if (marker != 0x664B4942 && marker != 0x674B4942 &&
         marker != 0x684B4942 && marker != 0x694B4942) {
-        
+
         BinkSetError("Not a Bink file.");
         container_io_close(bink);
         return 0;
     }
 
     // Read 40-byte BINKHDR (after the 4-byte marker)
-    if (!read_bytes(bink, &hdr, sizeof(BINKHDR))) {
-        
+    if (fromMem) {
+        memcpy(&hdr, mem + 4, sizeof(BINKHDR));
+    } else if (!read_bytes(bink, &hdr, sizeof(BINKHDR))) {
+
         BinkSetError("Error reading Bink header.");
+        container_io_close(bink);
+        return 0;
+    }
+
+    // Orig (:14338-14341) — common to both open modes, checked before any
+    // header field is consumed.
+    if (hdr.NumFrames == 0) {
+        BinkSetError("The file doesn't contain any compressed frames yet.");
         container_io_close(bink);
         return 0;
     }
@@ -237,7 +259,12 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
             container_io_close(bink);
             return 0;
         }
-        if (!read_bytes(bink, trackInfo, nt * 12)) {
+        if (fromMem) {
+            // orig (:14460-14465): the memory open points +496/+500/+504 at
+            // the three track columns inside the caller's buffer (column
+            // layout identical to the on-disk block).
+            memcpy(trackInfo, mem + 44, nt * 12);
+        } else if (!read_bytes(bink, trackInfo, nt * 12)) {
             BinkSetError("Error reading audio track info.");
             bink_free(trackInfo);
             container_io_close(bink);
@@ -268,8 +295,13 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
 
     // Orig reads the frame index through io->read too (hexrays :14560-14597,
     // seekPos=-1) — no +308/+316 tally there, so drop the manual accounting.
-    if (bink->io.read(&bink->io, (int8_t*)-1, bink->FrameOffsets, indexSize) != indexSize) {
-        
+    // The memory open copies it instead: orig points +268 straight at
+    // buffer+44+12*NumTracks (:14465); we keep our owned copy because the
+    // rest of the codebase reads the named FrameOffsets field.
+    if (fromMem) {
+        memcpy(bink->FrameOffsets, mem + 44 + bink->NumTracks * 12, indexSize);
+    } else if (bink->io.read(&bink->io, (int8_t*)-1, bink->FrameOffsets, indexSize) != indexSize) {
+
         bink_free(bink->FrameOffsets);
         container_io_close(bink);
         return 0;
@@ -305,7 +337,12 @@ void bink_container_close(BINKSTRUCT* bink) {
     {
         u32* u = (u32*)bink;
         if (u[66]) {
-            bink_free((void*)(uintptr_t)u[66]);   // orig radfree(+264)
+            // orig BinkClose (:16014-16024): a held +264 is radfree'd only
+            // when handle+32 does NOT carry BINKFROMMEMORY — for the memory
+            // open +264 points INTO the caller's buffer (orig :14536), so
+            // freeing it would corrupt the caller's heap.
+            if (!(bink->OpenFlags & BINKFROMMEMORY))
+                bink_free((void*)(uintptr_t)u[66]);   // orig radfree(+264)
             u[66] = 0;
         } else {
             container_io_close(bink);

@@ -2060,7 +2060,10 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
     LOG_ORD(34);
     BINKSTRUCT* bink;
 
-    if (!(flags & 0x800000)) {
+    // BINKFROMMEMORY carries a buffer pointer, not a name — orig has no
+    // filename check on that path either (hexrays :14326 goes straight to
+    // the marker memcpy).
+    if (!(flags & (0x800000u | 0x4000000u))) {
         if (!filename || filename[0] == '\0') {
             BinkSetError("No filename specified");
             return NULL;
@@ -2086,8 +2089,10 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
     u32 openT0 = (u32)RADTimerRead();
 
 #ifdef USE_FFMPEG
-    // Try FFmpeg — detect real format by reading magic bytes
-    if (g_binkConfig.use_ffmpeg) {
+    // Try FFmpeg — detect real format by reading magic bytes.
+    // BINKFROMMEMORY never reaches the filesystem: the argument is a
+    // caller-owned image, so skip the probe entirely (orig has no FFmpeg).
+    if (g_binkConfig.use_ffmpeg && !(flags & 0x4000000u)) {
         int use_ff = 0;
         if (strcmp(g_binkConfig.format, "auto") == 0) {
             use_ff = 1;
@@ -2490,47 +2495,59 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
     {
         u32* u = (u32*)bink;
         u32 speed = 0;
+        // orig (:14514-14533): both one-shot overrides sit BEFORE the
+        // memory/file split, so a BINKFROMMEMORY open consumes them too.
         if ((flags & 0x1000000u) && g_ioSize != -1) {
             u[120] = (u32)g_ioSize;        // BinkSetIOSize one-shot override
             g_ioSize = -1;
         }
-        u[120] = bink->io.align(&bink->io, (int)u[120]);
         if ((flags & 0x400000u) && g_simulateSpeed != -1) {
             speed = (u32)g_simulateSpeed;  // BinkSetSimulate one-shot
             g_simulateSpeed = -1;
         }
-        if (((flags & 0x2000u) != 0) ||
-            u[120] >= 9u * (bink->FileSize - 8u) / 10u) {
-            // Orig preload (hexrays :14690-14709): stage the payload tail
-            // into +264 through setup(0,0)/read_block/close, then
-            // sub_10008AF0 (:14793) serves every frame from that buffer.
-            u32 off0 = (bink->FrameOffsets && bink->NumFrames)
+        if (flags & 0x4000000u) {
+            // orig (:14534-14536): memory open points +264 at frame0 inside
+            // the caller's buffer and jumps straight to LABEL_84 — the
+            // align/ring/preload I/O section never runs (probe: +480 stays
+            // the raw +244 seed, +332/+336 stay 0, +14C/+150 stay 0).
+            u32 fo0 = (bink->FrameOffsets && bink->NumFrames)
                     ? (bink->FrameOffsets[0] & ~1u) : 0u;
-            u32 tail = bink->FileSize - off0;      // orig +40 - off0 + 8
-            u8* preload = bink_malloc(tail);
-            flags |= 0x2000u;
-            bink->BinkType |= 0x2000u;             // orig *(+32) |= 0x2000
-            if (preload) {
-                u[66] = (u32)(uintptr_t)preload;   // orig +264 staging buffer
-                bink->io.setup(&bink->io, NULL, 0, bink->FileSize, (int)speed);
-                bink->io.read_block(&bink->io, 0, (int8_t*)(intptr_t)off0,
-                                    preload, tail);
-                bink->io.close(&bink->io);         // orig (:14707)
-                u[80] = 0;                         // orig +320 readBlockTime
-            } else if (g_binkLog) {
-                // orig fails the open here (hexrays :14711-14717, OOM);
-                // degrade instead: io stays unarmed and read_block falls
-                // back to direct ReadFile exactly like the pre-B1 path.
-                BINK_LOG( "BinkOpen: preload buffer alloc failed (%u bytes)\n",
-                          tail );
-                BINK_FFLUSH();
-            }
+            u[66] = (u32)(uintptr_t)(filename + fo0);
         } else {
-            void* ring = bink_malloc(u[120]);
-            u[119] = (u32)(uintptr_t)ring; // orig +476 ring pointer
-            if (!ring) u[120] = 0;
-            // readAhead: orig passes +40+8 = hdr.Size+8 = our FileSize.
-            bink->io.setup(&bink->io, ring, u[120], bink->FileSize, (int)speed);
+            u[120] = bink->io.align(&bink->io, (int)u[120]);
+            if (((flags & 0x2000u) != 0) ||
+                u[120] >= 9u * (bink->FileSize - 8u) / 10u) {
+                // Orig preload (hexrays :14690-14709): stage the payload tail
+                // into +264 through setup(0,0)/read_block/close, then
+                // sub_10008AF0 (:14793) serves every frame from that buffer.
+                u32 off0 = (bink->FrameOffsets && bink->NumFrames)
+                        ? (bink->FrameOffsets[0] & ~1u) : 0u;
+                u32 tail = bink->FileSize - off0;      // orig +40 - off0 + 8
+                u8* preload = bink_malloc(tail);
+                flags |= 0x2000u;
+                bink->BinkType |= 0x2000u;             // orig *(+32) |= 0x2000
+                if (preload) {
+                    u[66] = (u32)(uintptr_t)preload;   // orig +264 staging buffer
+                    bink->io.setup(&bink->io, NULL, 0, bink->FileSize, (int)speed);
+                    bink->io.read_block(&bink->io, 0, (int8_t*)(intptr_t)off0,
+                                        preload, tail);
+                    bink->io.close(&bink->io);         // orig (:14707)
+                    u[80] = 0;                         // orig +320 readBlockTime
+                } else if (g_binkLog) {
+                    // orig fails the open here (hexrays :14711-14717, OOM);
+                    // degrade instead: io stays unarmed and read_block falls
+                    // back to direct ReadFile exactly like the pre-B1 path.
+                    BINK_LOG( "BinkOpen: preload buffer alloc failed (%u bytes)\n",
+                              tail );
+                    BINK_FFLUSH();
+                }
+            } else {
+                void* ring = bink_malloc(u[120]);
+                u[119] = (u32)(uintptr_t)ring; // orig +476 ring pointer
+                if (!ring) u[120] = 0;
+                // readAhead: orig passes +40+8 = hdr.Size+8 = our FileSize.
+                bink->io.setup(&bink->io, ring, u[120], bink->FileSize, (int)speed);
+            }
         }
     }
     ((u32*)bink)[141] = 1;   // orig LABEL_84 (:14551) +564 set alongside twoframes
@@ -2904,7 +2921,11 @@ static s32 bink_do_frame_impl(HBINK bink) {
     }
 #endif
     if (dec) {
-        if (bink->FileHandle && bink->FrameOffsets && bink->FrameNum < (s32)bink->NumFrames) {
+        // from-memory handles have no FileHandle (orig +116 stays 0) but
+        // still serve frames — their +264 preload pointer feeds the same
+        // staging-buffer branch below.
+        if ((bink->FileHandle || (bink->OpenFlags & BINKFROMMEMORY)) &&
+            bink->FrameOffsets && bink->FrameNum < (s32)bink->NumFrames) {
             u32 frameOffset = bink->FrameOffsets[bink->FrameNum] & 0xFFFFFFFE;
             u32 absOffset = frameOffset + bink->HandleBaseOffset;
 
