@@ -5,6 +5,7 @@
 #include "binkw32.h"
 #include "bink_config.h"
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 
 static BINK_NOINLINE int clamp(int v) {
@@ -1319,7 +1320,7 @@ static BINK_NOINLINE int blit_uv_row(int row) {
 // ============================================================================
 
 static void blit_yuv_to_rgb565(BINKSTRUCT* bink, u8* dst, int pitch,
-    int height, int x, int y) {
+    int height, int x, int y, int rx, int ry, int rw, int rh) {
     int srcW = (int)bink_native_w(bink);
     int srcH = (int)bink_native_h(bink);
     int yS = bink->yStride;
@@ -1327,18 +1328,24 @@ static void blit_yuv_to_rgb565(BINKSTRUCT* bink, u8* dst, int pitch,
     int row;
     int gray = !!(bink->BinkType & BINKGRAYSCALE);
     blit565_row_fn rowfn = blit_get_565_row();
+    int x1 = rx + rw, y1 = ry + rh;
 
     (void)height;  /* orig blits srcW x srcH 1:1; destheight only flips a
                       negative pitch (binkread.c:2833-2837, 2866-2869). */
-    for (row = 0; row < srcH; row++) {
+    if (x1 > srcW) x1 = srcW;
+    if (y1 > srcH) y1 = srcH;
+    if (rx < 0) rx = 0;
+    if (ry < 0) ry = 0;
+    for (row = ry; row < y1; row++) {
         int dstRow = y + row;
         int uvRow = blit_uv_row(row);
         const u8* yLine = bink->YPlane + row * yS;
         u16* dstLine;
         if (dstRow < 0 || !yLine) continue;
         dstLine = (u16*)(dst + dstRow * pitch);
-        rowfn(yLine, bink->UPlane + uvRow * uvS, bink->VPlane + uvRow * uvS,
-            dstLine, x, srcW, gray, row);
+        rowfn(yLine + rx, bink->UPlane + uvRow * uvS + (rx >> 1),
+            bink->VPlane + uvRow * uvS + (rx >> 1),
+            dstLine, x + rx, x1 - rx, gray, row);
     }
 }
 
@@ -1352,30 +1359,36 @@ static BINK_NOINLINE int blit_alpha(BINKSTRUCT* bink, int row, int col) {
 }
 
 static BINK_NOINLINE void blit_yuv_to_rgb888(BINKSTRUCT* bink, u8* dst, int pitch,
-    int height, int x, int y, int reversed) {
+    int height, int x, int y, int reversed, int rx, int ry, int rw, int rh) {
     int srcW = (int)bink_native_w(bink);
     int srcH = (int)bink_native_h(bink);
     int yS = bink->yStride;
     int uvS = bink->uvStride;
     int row, col;
     blit24_row_fn rowfn;
+    int x1 = rx + rw, y1 = ry + rh;
 
     (void)height;  /* 1:1, see blit_yuv_to_rgb565 */
+    if (x1 > srcW) x1 = srcW;
+    if (y1 > srcH) y1 = srcH;
+    if (rx < 0) rx = 0;
+    if (ry < 0) ry = 0;
     rowfn = blit_get_24_row();
     if (rowfn && x == 0) {
-        for (row = 0; row < srcH; row++) {
+        for (row = ry; row < y1; row++) {
             int dstRow = y + row;
             int uvRow = blit_uv_row(row);
             const u8* yLine = bink->YPlane + row * yS;
             u8* dstLine;
             if (dstRow < 0 || !yLine) continue;
             dstLine = dst + dstRow * pitch;
-            rowfn(yLine, bink->UPlane + uvRow * uvS, bink->VPlane + uvRow * uvS,
-                dstLine, x, srcW, reversed);
+            rowfn(yLine + rx, bink->UPlane + uvRow * uvS + (rx >> 1),
+                bink->VPlane + uvRow * uvS + (rx >> 1),
+                dstLine, x + rx, x1 - rx, reversed);
         }
         return;
     }
-    for (row = 0; row < srcH; row++) {
+    for (row = ry; row < y1; row++) {
         int dstRow = y + row;
         int uvRow = blit_uv_row(row);
         const u8* yLine = bink->YPlane + row * yS;
@@ -1385,7 +1398,7 @@ static BINK_NOINLINE void blit_yuv_to_rgb888(BINKSTRUCT* bink, u8* dst, int pitc
         dstLine = dst + dstRow * pitch;
         u0 = bink->UPlane + uvRow * uvS;
         v0 = bink->VPlane + uvRow * uvS;
-        for (col = 0; col < srcW; col++) {
+        for (col = rx; col < x1; col++) {
             int dstCol = x + col;
             int r, g, b, off;
             if (dstCol < 0) continue;
@@ -1413,32 +1426,39 @@ static BINK_NOINLINE void blit_yuv_to_rgb888(BINKSTRUCT* bink, u8* dst, int pitc
 // ============================================================================
 
 static BINK_NOINLINE void blit_yuv_to_rgb8888(BINKSTRUCT* bink, u8* dst, int pitch,
-    int height, int x, int y, int reversed, int alpha) {
+    int height, int x, int y, int reversed, int alpha,
+    int rx, int ry, int rw, int rh) {
     int srcW = (int)bink_native_w(bink);
     int srcH = (int)bink_native_h(bink);
     int yS = bink->yStride;
     int uvS = bink->uvStride;
     int row, col;
     blit32_row_fn rowfn;
+    int x1 = rx + rw, y1 = ry + rh;
 
     (void)height;  /* 1:1, see blit_yuv_to_rgb565 */
+    if (x1 > srcW) x1 = srcW;
+    if (y1 > srcH) y1 = srcH;
+    if (rx < 0) rx = 0;
+    if (ry < 0) ry = 0;
     /* SSE2/table row path: only when no per-pixel alpha and no 2.7g dither,
        both of which need the scalar loop below. */
     rowfn = (!alpha) ? blit_get_32_row() : NULL;
     if (rowfn && x == 0) {
-        for (row = 0; row < srcH; row++) {
+        for (row = ry; row < y1; row++) {
             int dstRow = y + row;
             int uvRow = blit_uv_row(row);
             const u8* yLine = bink->YPlane + row * yS;
             u32* dstLine;
             if (dstRow < 0 || !yLine) continue;
             dstLine = (u32*)(dst + dstRow * pitch);
-            rowfn(yLine, bink->UPlane + uvRow * uvS, bink->VPlane + uvRow * uvS,
-                dstLine, x, srcW, reversed);
+            rowfn(yLine + rx, bink->UPlane + uvRow * uvS + (rx >> 1),
+                bink->VPlane + uvRow * uvS + (rx >> 1),
+                dstLine, x + rx, x1 - rx, reversed);
         }
         return;
     }
-    for (row = 0; row < srcH; row++) {
+    for (row = ry; row < y1; row++) {
         int dstRow = y + row;
         int uvRow = blit_uv_row(row);
         const u8* yLine = bink->YPlane + row * yS;
@@ -1448,7 +1468,7 @@ static BINK_NOINLINE void blit_yuv_to_rgb8888(BINKSTRUCT* bink, u8* dst, int pit
         dstLine = (u32*)(dst + dstRow * pitch);
         u0 = bink->UPlane + uvRow * uvS;
         v0 = bink->VPlane + uvRow * uvS;
-        for (col = 0; col < srcW; col++) {
+        for (col = rx; col < x1; col++) {
             int dstCol = x + col;
             int r, g, b;
             u32 px;
@@ -1815,7 +1835,8 @@ static BINK_NOINLINE blit16_row_fn blit_get_16_row(const BLIT16FMT* f) {
 }
 
 static BINK_NOINLINE void blit_yuv_to_rgb16(BINKSTRUCT* bink, u8* dst, int pitch,
-    int height, int x, int y, const BLIT16FMT* f) {
+    int height, int x, int y, const BLIT16FMT* f,
+    int rx, int ry, int rw, int rh) {
     int srcW = (int)bink_native_w(bink);
     int srcH = (int)bink_native_h(bink);
     int yS = bink->yStride;
@@ -1824,26 +1845,32 @@ static BINK_NOINLINE void blit_yuv_to_rgb16(BINKSTRUCT* bink, u8* dst, int pitch
     const int* yrTab = gray ? g_blit_yr_gray : g_blit_yr;
     int row, col;
     blit16_row_fn rowfn;
+    int x1 = rx + rw, y1 = ry + rh;
 
     blit_init_tables();
     (void)height;  /* 1:1, see blit_yuv_to_rgb565 */
+    if (x1 > srcW) x1 = srcW;
+    if (y1 > srcH) y1 = srcH;
+    if (rx < 0) rx = 0;
+    if (ry < 0) ry = 0;
     /* SIMD row path for the plain formats (no per-pixel alpha, no 2.7g);
        clipped rows and the alpha/2.7g cases keep the scalar loop below. */
     rowfn = (!g_blit27g && f->aBits == 0) ? blit_get_16_row(f) : NULL;
     if (rowfn && x == 0) {
-        for (row = 0; row < srcH; row++) {
+        for (row = ry; row < y1; row++) {
             int dstRow = y + row;
             int uvRow = blit_uv_row(row);
             const u8* yLine = bink->YPlane + row * yS;
             u16* dstLine;
             if (dstRow < 0 || !yLine) continue;
             dstLine = (u16*)((u8*)dst + (size_t)dstRow * (size_t)pitch);
-            rowfn(yLine, bink->UPlane + uvRow * uvS, bink->VPlane + uvRow * uvS,
-                dstLine, 0, srcW, gray, f);
+            rowfn(yLine + rx, bink->UPlane + uvRow * uvS + (rx >> 1),
+                bink->VPlane + uvRow * uvS + (rx >> 1),
+                dstLine, rx, x1 - rx, gray, f);
         }
         return;
     }
-    for (row = 0; row < srcH; row++) {
+    for (row = ry; row < y1; row++) {
         int dstRow = y + row;
         int uvRow = blit_uv_row(row);
         const u8* yLine = bink->YPlane + row * yS;
@@ -1854,7 +1881,7 @@ static BINK_NOINLINE void blit_yuv_to_rgb16(BINKSTRUCT* bink, u8* dst, int pitch
         dstLine = (u16*)((u8*)dst + (size_t)dstRow * (size_t)pitch);
         u0 = bink->UPlane + uvRow * uvS;
         v0 = bink->VPlane + uvRow * uvS;
-        for (col = 0; col < srcW; col++) {
+        for (col = rx; col < x1; col++) {
             int dstCol = x + col;
             int yr, ci, r, g, b, a = 0;
             if (dstCol < 0) continue;
@@ -1895,15 +1922,21 @@ static BINK_NOINLINE void blit_yuv_to_rgb16(BINKSTRUCT* bink, u8* dst, int pitch
 }
 
 static BINK_NOINLINE void blit_yuv_to_packed(BINKSTRUCT* bink, u8* dst, int pitch,
-    int height, int x, int y, int uyvy) {
+    int height, int x, int y, int uyvy,
+    int rx, int ry, int rw, int rh) {
     int srcW = (int)bink_native_w(bink);
     int srcH = (int)bink_native_h(bink);
     int yS = bink->yStride;
     int uvS = bink->uvStride;
     int row, col;
+    int x1 = rx + rw, y1 = ry + rh;
 
     (void)height;  /* 1:1, see blit_yuv_to_rgb565 */
-    for (row = 0; row < srcH; row++) {
+    if (x1 > srcW) x1 = srcW;
+    if (y1 > srcH) y1 = srcH;
+    if (rx < 0) rx = 0;
+    if (ry < 0) ry = 0;
+    for (row = ry; row < y1; row++) {
         int dstRow = y + row;
         int uvRow = blit_uv_row(row);
         const u8* yLine = bink->YPlane + row * yS;
@@ -1913,7 +1946,8 @@ static BINK_NOINLINE void blit_yuv_to_packed(BINKSTRUCT* bink, u8* dst, int pitc
         dstLine = dst + dstRow * pitch;
         u0 = bink->UPlane + uvRow * uvS;
         v0 = bink->VPlane + uvRow * uvS;
-        for (col = 0; col + 1 < srcW; col += 2) {
+        /* rx is always a multiple of 16 (cell grid), so col stays even. */
+        for (col = rx; col + 1 < x1; col += 2) {
             int dstCol = x + col;
             int ci = col >> 1;
             int y0 = yLine[col], y1 = yLine[col + 1];
@@ -1932,25 +1966,25 @@ static BINK_NOINLINE void blit_yuv_to_packed(BINKSTRUCT* bink, u8* dst, int pitc
 // ============================================================================
 
 static void blit_dispatch(BINKSTRUCT* bink, void* buffer, int pitch,
-    int height, int x, int y, int flags) {
+    int height, int x, int y, int flags, int rx, int ry, int rw, int rh) {
     switch (flags & BINKSURFACEMASK) {
     case BINKSURFACEP8:    break;
-    case BINKSURFACE24:    blit_yuv_to_rgb888(bink, (u8*)buffer, pitch, height, x, y, 0); break;
-    case BINKSURFACE24R:   blit_yuv_to_rgb888(bink, (u8*)buffer, pitch, height, x, y, 1); break;
-    case BINKSURFACE32:    blit_yuv_to_rgb8888(bink, (u8*)buffer, pitch, height, x, y, 0, 0); break;
-    case BINKSURFACE32R:   blit_yuv_to_rgb8888(bink, (u8*)buffer, pitch, height, x, y, 1, 0); break;
-    case BINKSURFACE32A:   blit_yuv_to_rgb8888(bink, (u8*)buffer, pitch, height, x, y, 0, 1); break;
-    case BINKSURFACE32RA:  blit_yuv_to_rgb8888(bink, (u8*)buffer, pitch, height, x, y, 1, 1); break;
-    case BINKSURFACE4444:  blit_yuv_to_rgb16(bink, (u8*)buffer, pitch, height, x, y, &g_fmt4444); break;
-    case BINKSURFACE5551:  blit_yuv_to_rgb16(bink, (u8*)buffer, pitch, height, x, y, &g_fmt5551); break;
-    case BINKSURFACE555:   blit_yuv_to_rgb16(bink, (u8*)buffer, pitch, height, x, y, &g_fmt555); break;
-    case BINKSURFACE565:   blit_yuv_to_rgb565(bink, (u8*)buffer, pitch, height, x, y); break;
-    case BINKSURFACE655:   blit_yuv_to_rgb16(bink, (u8*)buffer, pitch, height, x, y, &g_fmt655); break;
-    case BINKSURFACE664:   blit_yuv_to_rgb16(bink, (u8*)buffer, pitch, height, x, y, &g_fmt664); break;
-    case BINKSURFACEYUY2:  blit_yuv_to_packed(bink, (u8*)buffer, pitch, height, x, y, 0); break;
-    case BINKSURFACEUYVY:  blit_yuv_to_packed(bink, (u8*)buffer, pitch, height, x, y, 1); break;
+    case BINKSURFACE24:    blit_yuv_to_rgb888(bink, (u8*)buffer, pitch, height, x, y, 0, rx, ry, rw, rh); break;
+    case BINKSURFACE24R:   blit_yuv_to_rgb888(bink, (u8*)buffer, pitch, height, x, y, 1, rx, ry, rw, rh); break;
+    case BINKSURFACE32:    blit_yuv_to_rgb8888(bink, (u8*)buffer, pitch, height, x, y, 0, 0, rx, ry, rw, rh); break;
+    case BINKSURFACE32R:   blit_yuv_to_rgb8888(bink, (u8*)buffer, pitch, height, x, y, 1, 0, rx, ry, rw, rh); break;
+    case BINKSURFACE32A:   blit_yuv_to_rgb8888(bink, (u8*)buffer, pitch, height, x, y, 0, 1, rx, ry, rw, rh); break;
+    case BINKSURFACE32RA:  blit_yuv_to_rgb8888(bink, (u8*)buffer, pitch, height, x, y, 1, 1, rx, ry, rw, rh); break;
+    case BINKSURFACE4444:  blit_yuv_to_rgb16(bink, (u8*)buffer, pitch, height, x, y, &g_fmt4444, rx, ry, rw, rh); break;
+    case BINKSURFACE5551:  blit_yuv_to_rgb16(bink, (u8*)buffer, pitch, height, x, y, &g_fmt5551, rx, ry, rw, rh); break;
+    case BINKSURFACE555:   blit_yuv_to_rgb16(bink, (u8*)buffer, pitch, height, x, y, &g_fmt555, rx, ry, rw, rh); break;
+    case BINKSURFACE565:   blit_yuv_to_rgb565(bink, (u8*)buffer, pitch, height, x, y, rx, ry, rw, rh); break;
+    case BINKSURFACE655:   blit_yuv_to_rgb16(bink, (u8*)buffer, pitch, height, x, y, &g_fmt655, rx, ry, rw, rh); break;
+    case BINKSURFACE664:   blit_yuv_to_rgb16(bink, (u8*)buffer, pitch, height, x, y, &g_fmt664, rx, ry, rw, rh); break;
+    case BINKSURFACEYUY2:  blit_yuv_to_packed(bink, (u8*)buffer, pitch, height, x, y, 0, rx, ry, rw, rh); break;
+    case BINKSURFACEUYVY:  blit_yuv_to_packed(bink, (u8*)buffer, pitch, height, x, y, 1, rx, ry, rw, rh); break;
     case BINKSURFACEYV12:  blit_yuv_to_yv12(bink, (u8*)buffer, pitch, height); break;
-    default:               blit_yuv_to_rgb565(bink, (u8*)buffer, pitch, height, x, y); break;
+    default:               blit_yuv_to_rgb565(bink, (u8*)buffer, pitch, height, x, y, rx, ry, rw, rh); break;
     }
 }
 
@@ -2058,6 +2092,152 @@ static void blit_scatter(u8* dst, int pitch, int x, int y, const u8* src,
     }
 }
 
+/* Region-limited variant of blit_scatter: only the 16x16 cell rect
+   (rx, ry, rw, rh) of the native-size src is written into dst.
+   Used by the masked path (orig YUV_blit_*_mask -> sub_10015EB0 :25388)
+   where only dirty map cells are scattered. Scalar-only: cells are <=16
+   px wide, SIMD here buys nothing and doubles the correctness surface. */
+static void blit_scatter_region(u8* dst, int pitch, int x, int y, const u8* src,
+    int nW, int nH, int bpp, int mode, int rx, int ry, int rw, int rh) {
+    int sr, i, c;
+    int wide = (mode == 3 || mode == 4 || mode == 5);
+    int rowBytes = nW * bpp;
+    int xEnd = rx + rw;
+    int srEnd = ry + rh;
+
+    if (xEnd > nW) xEnd = nW;
+    if (srEnd > nH) srEnd = nH;
+    if (mode == 6 && srEnd > (nH & ~1)) srEnd = nH & ~1;
+    for (sr = ry; sr < srEnd; sr++) {
+        int rows[2];
+        int nrows = 0;
+        const u8* s;
+        if (mode == 6) {
+            if (sr & 1) continue;
+            rows[nrows++] = sr;
+        } else if (mode == 1 || mode == 4) {
+            rows[nrows++] = sr * 2;
+            rows[nrows++] = sr * 2 + 1;
+        } else if (mode == 2 || mode == 5) {
+            rows[nrows++] = sr * 2;
+        } else {
+            rows[nrows++] = sr;
+        }
+        s = src + (size_t)sr * (size_t)rowBytes;
+        if (!wide) {
+            for (i = 0; i < nrows; i++) {
+                u8* d = dst + (size_t)(y + rows[i]) * (size_t)pitch
+                    + (size_t)(x + rx) * (size_t)bpp;
+                memcpy(d, s + (size_t)rx * (size_t)bpp,
+                    (size_t)(xEnd - rx) * (size_t)bpp);
+            }
+        } else if (bpp == 4) {
+            for (i = 0; i < nrows; i++) {
+                u8* d = (u8*)(dst + (size_t)(y + rows[i]) * (size_t)pitch
+                    + (size_t)x * (size_t)bpp + (size_t)rx * 8);
+                const u8* p = s + (size_t)rx * 4;
+                int count = xEnd - rx;
+                for (c = 0; c < count; c++) {
+                    ((u32*)d)[c * 2] = ((const u32*)p)[c];
+                    ((u32*)d)[c * 2 + 1] = ((const u32*)p)[c];
+                }
+            }
+        } else if (bpp == 2) {
+            for (i = 0; i < nrows; i++) {
+                u8* d = (u8*)(dst + (size_t)(y + rows[i]) * (size_t)pitch
+                    + (size_t)(x + rx * 2) * (size_t)bpp);
+                const u8* p = s + (size_t)rx * 2;
+                int count = xEnd - rx;
+                for (c = 0; c < count; c++) {
+                    ((u16*)d)[c * 2] = ((const u16*)p)[c];
+                    ((u16*)d)[c * 2 + 1] = ((const u16*)p)[c];
+                }
+            }
+        } else {
+            for (c = rx; c < xEnd; c++) {
+                const u8* p = s + (size_t)c * (size_t)bpp;
+                int c0 = x + c * 2;
+                for (i = 0; i < nrows; i++) {
+                    u8* d = dst + (size_t)(y + rows[i]) * (size_t)pitch
+                        + (size_t)c0 * (size_t)bpp;
+                    memcpy(d, p, (size_t)bpp);
+                    memcpy(d + bpp, p, (size_t)bpp);
+                }
+            }
+        }
+    }
+}
+
+/* Masked blit driver: orig CopyToBuffer mask-switch (:15206-15426).
+   Gate in bink_blit_to_buffer has already verified:
+     - flags sign bit clear (v8 >= 0), surf not P8/YV12,
+     - the dirty map (u[55], stride u[56], size u[57]) contains at least
+       one zero byte (clean cell -> strlen(map) < mapSz in orig).
+   Only cells whose map byte is nonzero are written; clean cells keep the
+   caller's dest bytes byte-for-byte.
+   Direct modes (0/7): dispatch each dirty cell rect straight to dest.
+   Scale modes: render the native frame ONCE into a scratch buffer (dest
+   untouched), then scatter only the dirty cell rects — same output as
+   full-scale+scatter because clean cells are never written either way.
+   Scratch OOM degrades to the full path (same as the pre-existing full
+   path degrade at blitTmp OOM). */
+static void bink_blit_masked_cells(BINKSTRUCT* bink, void* buffer, int pitch,
+    int height, int x, int y, int flags, u32 mode, int surf,
+    const u8* map, int stride, int cellsX, int cellsY) {
+    int nW = (int)bink_native_w(bink);
+    int nH = (int)bink_native_h(bink);
+    int cx, cy;
+
+    if (mode == 0 || mode == 7) {
+        for (cy = 0; cy < cellsY; cy++) {
+            const u8* rowm = map + (size_t)cy * (size_t)stride;
+            int ry = cy * 16;
+            if (ry + 16 > nH) {
+                /* Partial bottom cell row: orig drops the map here — it
+                   recurses into generic sub_1000D1D0 (:25674, no map arg)
+                   instead of the pair mask loop. Empirically proven on
+                   frame228: the dualdiff delta was exactly the 22 clean
+                   cells x 8 rows x 16 px x 2 B = 5632 bytes, i.e. orig
+                   blitted the whole last row while we skipped clean cells. */
+                blit_dispatch(bink, buffer, pitch, height, x, y, flags,
+                    0, ry, nW, nH - ry);
+                break;
+            }
+            for (cx = 0; cx < cellsX; cx++) {
+                if (!rowm[cx]) continue;
+                blit_dispatch(bink, buffer, pitch, height, x, y, flags,
+                    cx * 16, ry, 16, 16);
+            }
+        }
+        return;
+    }
+
+    {
+        int bpp = blit_surfbpp(surf);
+        size_t need = (size_t)nW * (size_t)nH * (size_t)bpp;
+        static u8* maskTmp = NULL;
+        static size_t maskTmpSize = 0;
+        if (need > maskTmpSize) {
+            free(maskTmp);
+            maskTmp = (u8*)malloc(need);
+            maskTmpSize = maskTmp ? need : 0;
+        }
+        if (!maskTmp) {
+            blit_dispatch(bink, buffer, pitch, height, x, y, flags, 0, 0, nW, nH);
+            return;
+        }
+        blit_dispatch(bink, maskTmp, nW * bpp, nH, 0, 0, flags, 0, 0, nW, nH);
+        for (cy = 0; cy < cellsY; cy++) {
+            const u8* rowm = map + (size_t)cy * (size_t)stride;
+            for (cx = 0; cx < cellsX; cx++) {
+                if (!rowm[cx]) continue;
+                blit_scatter_region((u8*)buffer, pitch, x, y, maskTmp,
+                    nW, nH, bpp, (int)mode, cx * 16, cy * 16, 16, 16);
+            }
+        }
+    }
+}
+
 void bink_blit_to_buffer(BINKSTRUCT* bink, void* buffer, int pitch,
     int height, int x, int y, int flags) {
     u32 mode;
@@ -2075,8 +2255,28 @@ void bink_blit_to_buffer(BINKSTRUCT* bink, void* buffer, int pitch,
     g_blit_uvpair = (mode == 6);
     surf = flags & BINKSURFACEMASK;
 
+    /* Masked fast path — orig CopyToBuffer :15206-15210:
+       v8 = (OpenFlags & 0x70030000) | flags; v8 >= 0 (sign bit clear) AND
+       the dirty map has a zero byte (strlen(map) < mapSz) -> mask blit;
+       else fall through to the full blit. YV12 ignores the mask in orig
+       (mask-switch and full-switch share LABEL_78); P8 is a no-op in both.
+       Map: u[55] ptr, u[56] stride (== u[51]>>4), u[57] size (== cellsX*
+       cellsY), 1 = dirty, 0 = clean. memchr is bounded to mapSz — safer
+       than orig's strlen which relies on the sentinel at map[mapSz]. */
+    if ((s32)flags >= 0 && surf != BINKSURFACEP8 && surf != BINKSURFACEYV12) {
+        u32* u = (u32*)bink;
+        const u8* map = (const u8*)(uintptr_t)u[55];
+        u32 mapSz = u[57];
+        if (map && mapSz && memchr(map, 0, (size_t)mapSz)) {
+            bink_blit_masked_cells(bink, buffer, pitch, height, x, y, flags,
+                mode, surf, map, (int)u[56], (int)u[56], (int)(u[52] >> 4));
+            return;
+        }
+    }
+
     if (mode == 0 || mode == 7 || surf == BINKSURFACEP8 || surf == BINKSURFACEYV12) {
-        blit_dispatch(bink, buffer, pitch, height, x, y, flags);
+        blit_dispatch(bink, buffer, pitch, height, x, y, flags,
+            0, 0, (int)bink_native_w(bink), (int)bink_native_h(bink));
         return;
     }
 
@@ -2093,10 +2293,12 @@ void bink_blit_to_buffer(BINKSTRUCT* bink, void* buffer, int pitch,
             blitTmpSize = blitTmp ? need : 0;
         }
         if (!blitTmp) {
-            blit_dispatch(bink, buffer, pitch, height, x, y, flags);
+            blit_dispatch(bink, buffer, pitch, height, x, y, flags,
+                0, 0, (int)nW, (int)nH);
             return;
         }
-        blit_dispatch(bink, blitTmp, (int)(nW * (u32)bpp), (int)nH, 0, 0, flags);
+        blit_dispatch(bink, blitTmp, (int)(nW * (u32)bpp), (int)nH, 0, 0, flags,
+            0, 0, (int)nW, (int)nH);
         blit_scatter((u8*)buffer, pitch, x, y, blitTmp, (int)nW, (int)nH, bpp, (int)mode);
     }
 }

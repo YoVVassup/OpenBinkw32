@@ -43,6 +43,19 @@ static void CreateMinimalBik(const char* path, u32 width, u32 height) {
     fclose(f);
 }
 
+// The dirty map (u[55], stride u[56], size u[57]) is all-zero after a
+// dataless DoFrame — no block was decoded, so nothing was marked. Orig
+// CopyToBuffer's mask gate (Hex-Rays :15206-15210) then blits NOTHING: any
+// zero byte in the map means "clean cells exist" -> mask path -> every cell
+// clean -> no dest byte touched. Mark every cell dirty — what a real keyframe
+// decode produces (all cells all-1 -> gate takes the full path) — so these
+// fixtures exercise the blit math through the real API.
+static void MarkAllDirty(HBINK b) {
+    u32* u = (u32*)b;
+    u8* map = (u8*)(uintptr_t)u[55];
+    if (map) memset(map, 1, (u[51] >> 4) * (u[52] >> 4));
+}
+
 // ============================================================================
 // Tests
 // ============================================================================
@@ -62,6 +75,7 @@ TEST(BinkBlit, Rgb565ViaCopyToBuffer) {
     ASSERT_NE(bink, (HBINK)NULL);
 
     BinkDoFrame(bink);
+    MarkAllDirty(bink);
 
     int pitch = (4 * 2 + 15) & ~15;
     u8* buffer = (u8*)calloc(1, pitch * 4);
@@ -93,6 +107,7 @@ TEST(BinkBlit, Rgb24ViaCopyToBuffer) {
     HBINK bink = BinkOpen(path, 0);
     ASSERT_NE(bink, (HBINK)NULL);
     BinkDoFrame(bink);
+    MarkAllDirty(bink);
 
     int pitch = (4 * 3 + 15) & ~15;
     u8* buffer = (u8*)calloc(1, pitch * 4);
@@ -114,6 +129,7 @@ TEST(BinkBlit, Rgb32ViaCopyToBuffer) {
     HBINK bink = BinkOpen(path, 0);
     ASSERT_NE(bink, (HBINK)NULL);
     BinkDoFrame(bink);
+    MarkAllDirty(bink);
 
     int pitch = (4 * 4 + 15) & ~15;
     u8* buffer = (u8*)calloc(1, pitch * 4);
@@ -175,6 +191,7 @@ static u16 BlitSolid565(u8 yVal, int grayscale, const char* name) {
     EXPECT_NE(bink, (HBINK)NULL);
     if (!bink) return 0;
     BinkDoFrame(bink);
+    MarkAllDirty(bink);
 
     if (grayscale) bink->BinkType |= BINKGRAYSCALE;
 
@@ -275,6 +292,7 @@ TEST(BinkBlit, DestHeightDoesNotClipOrScale) {
     HBINK bink = BinkOpen(path, 0);
     ASSERT_NE(bink, (HBINK)NULL);
     BinkDoFrame(bink);
+    MarkAllDirty(bink);
     ASSERT_TRUE(bink->YPlane != NULL && bink->UPlane != NULL && bink->VPlane != NULL);
 
     // Distinct luma per row so a clipped blit cannot match a full one.
@@ -333,6 +351,7 @@ static HBINK OpenFilled(const char* name, u8 yVal, u8 uVal, u8 vVal) {
     DeleteFileA(path);
     if (!b) return NULL;
     BinkDoFrame(b);
+    MarkAllDirty(b);
     if (!b->YPlane || !b->UPlane || !b->VPlane) return b;
     for (u32 row = 0; row < b->Height; row++)
         memset(b->YPlane + row * b->yStride, yVal, b->Width);
@@ -940,6 +959,7 @@ TEST(BinkBlit, Grayscale565UsesGrayLumaTable) {
     ASSERT_NE(bink, (HBINK)NULL);
     bink->BinkType |= BINKGRAYSCALE;
     BinkDoFrame(bink);
+    MarkAllDirty(bink);
 
     int pitch = (8 * 2 + 15) & ~15;
     u8* buffer = (u8*)calloc(1, pitch * 8);
