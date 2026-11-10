@@ -2187,6 +2187,20 @@ static void bink_blit_masked_cells(BINKSTRUCT* bink, void* buffer, int pitch,
     int nW = (int)bink_native_w(bink);
     int nH = (int)bink_native_h(bink);
     int cx, cy;
+    int rmx = nW & ~15;
+
+    /* Right partial column: orig's second sub_1000D1D0 call (:25693,
+       width = W - (W & ~15)) also drops the map. Proven on allact2.bik
+       705x116 frame2: map byte-identical and all-clean, yet orig wrote
+       pixel 704 in rows 0..111 (224 B = 112 rows x 2 B) while we left
+       the fill. Duplicate writes from the cell loop below are harmless
+       (identical src pixels). */
+    if (nW & 15) {
+        if (mode == 0 || mode == 7) {
+            blit_dispatch(bink, buffer, pitch, height, x, y, flags,
+                rmx, 0, nW - rmx, nH);
+        }
+    }
 
     if (mode == 0 || mode == 7) {
         for (cy = 0; cy < cellsY; cy++) {
@@ -2227,12 +2241,36 @@ static void bink_blit_masked_cells(BINKSTRUCT* bink, void* buffer, int pitch,
             return;
         }
         blit_dispatch(bink, maskTmp, nW * bpp, nH, 0, 0, flags, 0, 0, nW, nH);
-        for (cy = 0; cy < cellsY; cy++) {
-            const u8* rowm = map + (size_t)cy * (size_t)stride;
-            for (cx = 0; cx < cellsX; cx++) {
-                if (!rowm[cx]) continue;
+        if (nW & 15)
+            blit_scatter_region((u8*)buffer, pitch, x, y, maskTmp,
+                nW, nH, bpp, (int)mode, rmx, 0, nW - rmx, nH);
+        /* Partial bottom: map dropped (:25674). orig tail :25691 computes
+           the remainder start as v49*(a9&~15)/a9 — mode 6 halves a9 first
+           (:25456), so the tail begins at 576 (=600*288/300), not 592:
+           pair map rows 36/37 fall into the mapless remainder too.
+           Proven on ra2mdre00 f228 cm=6 (rows 576..590 written by orig,
+           14 clean cells x 16 px x 2 B x 8 rows). */
+        {
+            int botY = (mode == 6) ? (nH & ~31) : (nH & ~15);
+            if (botY < nH)
                 blit_scatter_region((u8*)buffer, pitch, x, y, maskTmp,
-                    nW, nH, bpp, (int)mode, cx * 16, cy * 16, 16, 16);
+                    nW, nH, bpp, (int)mode, 0, botY, nW, nH - botY);
+            for (cy = 0; cy * 16 < botY; cy++) {
+                const u8* rowm = map + (size_t)cy * (size_t)stride;
+                const u8* rowp = NULL;
+                if (mode == 6) {
+                    /* orig pair loop :25571-25573: at mode 6 v53 = mapStride
+                       and the cell flag ORs map[i + stride]. Cell (cx,cy)
+                       is dirty if either row of the pair says so. */
+                    int py = (cy & 1) ? cy - 1 : cy + 1;
+                    if (py >= 0 && py * 16 < botY)
+                        rowp = map + (size_t)py * (size_t)stride;
+                }
+                for (cx = 0; cx < cellsX; cx++) {
+                    if (!rowm[cx] && !(rowp && rowp[cx])) continue;
+                    blit_scatter_region((u8*)buffer, pitch, x, y, maskTmp,
+                        nW, nH, bpp, (int)mode, cx * 16, cy * 16, 16, 16);
+                }
             }
         }
     }
