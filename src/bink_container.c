@@ -213,7 +213,7 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
         u32* u = (u32*)bink;
         u32 cw = (((hdr.Width + 1u) >> 1) + 7u) & ~7u;
         u32 ch = (((hdr.Height + 1u) >> 1) + 7u) & ~7u;
-        u[45] = 0xFFFFFFFFu;                    // +0xB4  no track open
+        u[45] = 0xFFFFFFFFu;                    // +0xB4  GetRects rect-count cache (orig +180; -1 = recompute)
         u[51] = (hdr.Width + 15u) & ~15u;       // +0xCC  padded width
         u[52] = (hdr.Height + 15u) & ~15u;      // +0xD0  padded height
         u[53] = u[51] >> 1;                     // +0xD4  padded width/2
@@ -319,6 +319,23 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
         else if (sm == 3u) bink->Width *= 2u;
         else if (sm == 4u || sm == 5u) { bink->Width *= 2u; bink->Height *= 2u; }
     }
+
+    // Orig BinkOpen (:14423) allocates the BinkGetRects dirty map: 1 byte
+    // per 16x16 cell (((u[52] * u[56]) >> 4) + 16 in orig), zeroed so a
+    // pre-decode GetRects reads 0. u[55] (+0xDC) lives in BINKSTRUCT._padA.
+    {
+        u32* u = (u32*)bink;
+        u32 mapSz = (u[51] >> 4) * (u[52] >> 4);
+        u[55] = (u32)(uintptr_t)bink_malloc(mapSz + 16);
+        if (!u[55]) {
+            bink_free(bink->FrameOffsets);
+            bink->FrameOffsets = NULL;
+            BinkSetError("Out of memory for dirty-rect map.");
+            container_io_close(bink);
+            return 0;
+        }
+        memset((void*)(uintptr_t)u[55], 0, mapSz);
+    }
     return 1;
 }
 
@@ -361,6 +378,15 @@ void bink_container_close(BINKSTRUCT* bink) {
     if (bink->TempBuffer) bink_free(bink->TempBuffer);
     if (bink->ReadBuffer) bink_free(bink->ReadBuffer);
     if (bink->FrameData) bink_free(bink->FrameData);
+    // Dirty-rect map (our malloc at open — unlike +264 it never aliases a
+    // caller buffer, so it is always freed, BINKFROMMEMORY or not).
+    {
+        u32* u = (u32*)bink;
+        if (u[55]) {
+            bink_free((void*)(uintptr_t)u[55]);
+            u[55] = 0;
+        }
+    }
     // YPlane/UPlane/VPlane/APlane are freed by BinkClose, not here
 }
 static int debug_open = 1;

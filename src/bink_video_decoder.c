@@ -2073,6 +2073,7 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
             }
 
             if (!row_dst) { BINK_LOG( "  CRASH PREVENTED: null row_dst!\n"); BINK_FFLUSH(); return -1; }
+            int markBlk = blk, markBx = bx, markBy = by;
             switch (blk) {
             case BINK_SKIP:
                 if (prev)
@@ -2243,6 +2244,26 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                 break;
             default:
                 break;
+            }
+            // BinkGetRects dirty map: every block that touched its cell marks
+            // it (orig sub_10002860 marks per written block case; BINK_SKIP
+            // copies without changing anything and stays unmarked, which is
+            // why inter frames report a smaller rect count than keyframes).
+            // Cell = 16x16 luma: luma blocks are 8x8 (cell = bx>>1, by>>1),
+            // chroma blocks cover 8x8 chroma px = 16x16 luma (cell = bx, by).
+            // Chroma SCALED spans 16x16 chroma = 2x2 cells: orig case1
+            // dual-marks (bx, bx+1) on each of the two rows -> 4 cells.
+            if (markBlk != BINK_SKIP && dec->dirtyMap) {
+                int cx = isChroma ? markBx : (markBx >> 1);
+                int cy = isChroma ? markBy : (markBy >> 1);
+                int span = (isChroma && markBlk == BINK_SCALED) ? 2 : 1;
+                for (int dy = 0; dy < span; dy++) {
+                    for (int dx = 0; dx < span; dx++) {
+                        int nx = cx + dx, ny = cy + dy;
+                        if (nx < dec->dirtyStride && ny < dec->dirtyRows)
+                            dec->dirtyMap[ny * dec->dirtyStride + nx] = 1;
+                    }
+                }
             }
         }
     }

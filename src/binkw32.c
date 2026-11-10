@@ -2912,6 +2912,15 @@ static s32 bink_do_frame_impl(HBINK bink) {
         int ffHandle = (int)(intptr_t)bink->VideoDecoder;
         bink_ffmpeg_decode(ffHandle, bink->YPlane, bink->UPlane, bink->VPlane,
                            bink->yStride, bink->uvStride, bink->Width, bink->Height);
+        // FFmpeg mode has no per-block info → every cell of the frame is
+        // dirty (map only exists when container_open ran).
+        {
+            u32* u = (u32*)bink;
+            u8* m = (u8*)(uintptr_t)u[55];
+            if (u[141] && !u[217] && m)
+                memset(m, 1, (u[51] >> 4) * (u[52] >> 4));
+            u[45] = 0xFFFFFFFF;   // orig :15812 — GetRects count cache
+        }
         bink->LastDecoded = (s32)bink->FrameNum;
         bink->FrameNum++;
         ((u32*)bink)[143] += (u32)RADTimerRead() - t0;
@@ -3098,7 +3107,20 @@ static s32 bink_do_frame_impl(HBINK bink) {
                         u32 tAudio = (u32)RADTimerRead();
                         if (((s32*)bink)[492/4] != -1)
                             u[144] += tAudio - t0;
+                        // orig :15783-15791 — dirty-rect map: clear before the
+                        // video expand and hand it to the decoder (orig
+                        // ExpandBink marks written blocks inside sub_10002860).
+                        // Video-off (u[141]==0) freezes clear+marking like
+                        // orig; u[217] (skipped status) suppresses only the
+                        // clear. u[55]=map, u[56]=stride (cells/row).
+                        u8* dmap = (u8*)(uintptr_t)u[55];
+                        if (u[141] && !u[217] && dmap)
+                            memset(dmap, 0, (u[51] >> 4) * (u[52] >> 4));
+                        dec->dirtyMap = (u[141] && dmap) ? dmap : NULL;
+                        dec->dirtyStride = (int)u[56];
+                        dec->dirtyRows = (int)(u[52] >> 4);
                         bink_video_decoder_decode_frame(dec, &bs, isKeyframe);
+                        dec->dirtyMap = NULL;
                         u32 tVideo = (u32)RADTimerRead();
                         u[143] += tVideo - tAudio;
 
@@ -3154,6 +3176,14 @@ static s32 bink_do_frame_impl(HBINK bink) {
             if (d->pubV && (bink->VPlane == d->vPlane || bink->VPlane == d->refV)) bink->VPlane = d->pubV;
         }
         bink_video_decode_frame(bink);
+        // The stub gray-fills the whole frame → every cell dirty (no block
+        // info to mark with, same as the FFmpeg path above).
+        {
+            u32* u = (u32*)bink;
+            u8* m = (u8*)(uintptr_t)u[55];
+            if (u[141] && !u[217] && m)
+                memset(m, 1, (u[51] >> 4) * (u[52] >> 4));
+        }
         bink->LastDecoded = (s32)bink->FrameNum;
         ((u32*)bink)[143] += (u32)RADTimerRead() - t0;
     }
@@ -3171,6 +3201,9 @@ static s32 bink_do_frame_impl(HBINK bink) {
         }
     }
     if (bink->LastDecoded == (s32)bink->FrameNum) bink_do_frame_stats(bink, t0);
+    // orig :15812 — unconditional (every DoFrame, dataless frames included):
+    // the GetRects rect-count cache must recompute from the current map.
+    ((u32*)bink)[45] = 0xFFFFFFFF;
     bink->io.prefetchFlag = 0;          // orig :15822 (tail of the decode gate)
     return 0;
 }
@@ -3399,6 +3432,12 @@ s32 __stdcall BinkCopyToBuffer(HBINK bink, void* buffer, s32 pitch,
         bink->io.prefetchFlag = 0;
         return 1;
     }
+    // orig :15109/:15206 — v8 = (OpenFlags & 0x70030000) | copy flags,
+    // latched into +636 on the main path only (early-return skip/suppress
+    // paths never reach the write). BinkGetRects reads u[159] & 0x70000000
+    // as its rect scale factor — 0 for our surfaces, like orig with the
+    // scale bits clear.
+    ((u32*)bink)[159] = (bink->OpenFlags & 0x70030000u) | (u32)flags;
     bink_blit_to_buffer(bink, buffer, pitch, height, x, y, flags);
     // Close the blit-timer window BEFORE flushing audio: orig's TotalBlitTime
     // (+580) measures decode-end -> blit only, and orig's audio push is async,
@@ -3426,13 +3465,122 @@ s32 __stdcall BinkCopyToBufferRect(HBINK bink, void* buffer, s32 pitch,
     return ret;
 }
 
+// ============================================================================
+// BinkGetRects — dirty-rect count (orig :16263, sub_1000AC90 trim,
+// sub_1000ADF0 split scoring)
+//
+// The dirty map (u[55], 1 byte per 16x16 cell, stride u[56]) is cleared and
+// re-marked by bink_do_frame_impl around every video decode. GetRects trims
+// the full frame to the bounding box of marked cells (AC90), then greedily
+// splits the rect with the highest score (area - trimmed half areas, ADF0)
+// until no split gains area or 8 rects are reached — orig caps at v9==7.
+//
+// Layout divergence: orig stores the working/emitted rects in handle
+// byte52..179 (u[13..44]) and the count in u[45]; our typed fields occupy
+// byte52..179, so the rects live on this function's stack. Only the count
+// is part of the observed contract (every caller reads the return value;
+// +52.. is not in any verified probe table).
+// ============================================================================
+static int bink_rects_trim(const u8* map, int stride, const int in[4], int out[4]) {
+    int cx0 = in[0] >> 4, cy0 = in[1] >> 4;
+    int cw = in[2] >> 4, ch = in[3] >> 4;
+    int minx = -1, maxx = -1, miny = -1, maxy = -1;
+    for (int r = 0; r < ch; r++) {
+        const u8* row = map + (cy0 + r) * stride + cx0;
+        for (int c = 0; c < cw; c++) {
+            if (!row[c]) continue;
+            if (minx < 0 || c < minx) minx = c;
+            if (c > maxx) maxx = c;
+            if (miny < 0 || r < miny) miny = r;
+            if (r > maxy) maxy = r;
+        }
+    }
+    if (minx < 0) return 0;   // orig: empty → no write, return 0
+    out[0] = (cx0 + minx) << 4;
+    out[1] = (cy0 + miny) << 4;
+    out[2] = (maxx - minx + 1) << 4;
+    out[3] = (maxy - miny + 1) << 4;
+    return 1;
+}
+
+static int bink_rects_score(int outA[4], int outB[4], const int in[4],
+                            const u8* map, int stride) {
+    int score = 0;
+    if (in[2] >= 32) {
+        int sx = ((in[2] / 2) + 15) & ~15;
+        int a[4] = { in[0], in[1], sx, in[3] };
+        int b[4] = { in[0] + sx, in[1], in[2] - sx, in[3] };
+        int ra = bink_rects_trim(map, stride, a, outA);
+        int rb = bink_rects_trim(map, stride, b, outB);
+        // Tight-bbox invariant: every working rect is the trim of its own
+        // dirty cells and the split lands strictly inside it, so both halves
+        // are always non-empty and both trims always write.
+        score = in[2] * in[3]
+              - (ra ? outA[2] * outA[3] : 0)
+              - (rb ? outB[2] * outB[3] : 0);
+    }
+    if (in[3] < 32) return score;
+    {
+        int sy = ((in[3] / 2) + 15) & ~15;
+        int c[4] = { in[0], in[1], in[2], sy };
+        int d[4] = { in[0], in[1] + sy, in[2], in[3] - sy };
+        int hA[4] = { 0, 0, 0, 0 }, hB[4] = { 0, 0, 0, 0 };
+        int rc = bink_rects_trim(map, stride, c, hA);
+        int rd = bink_rects_trim(map, stride, d, hB);
+        int hscore = in[2] * in[3]
+                   - (rc ? hA[2] * hA[3] : 0)
+                   - (rd ? hB[2] * hB[3] : 0);
+        if (hscore > score) {
+            outA[0] = hA[0]; outA[1] = hA[1]; outA[2] = hA[2]; outA[3] = hA[3];
+            outB[0] = hB[0]; outB[1] = hB[1]; outB[2] = hB[2]; outB[3] = hB[3];
+            score = hscore;
+        }
+    }
+    return score;
+}
+
 s32 __stdcall BinkGetRects(HBINK bink, s32 flags) {
     if (!bink) return 0;
-    (void)flags;
-    // Measured vs original: 0 before the first decode, 1 after it (flags 0/1/
-    // 0x800 all return the same), still 1 after a BinkGoto — matches the
-    // original's (+640 != 0) rule where +640 = LastDecoded + 1.
-    return bink->LastDecoded >= 0 ? 1 : 0;
+    u32* u = (u32*)bink;
+    // orig :16263-16275 — flag gates run before the count cache.
+    if (flags & 0x4000000) return 0;  // BINKFROMMEMORY: orig bails out
+    if (!(flags & 0x80000) && !(u[8] & 0x80000) && u[217])
+        return 0;                      // skipped-status gate
+    if ((s32)u[45] != -1) return (s32)u[45];   // count cache
+    const u8* map = (const u8*)(uintptr_t)u[55];
+    int count = 0;
+    if (map) {
+        int stride = (int)u[56];
+        int work[8][4], outA[8][4], outB[8][4], score[8];
+        int in[4] = { 0, 0, (int)u[51], (int)u[52] };
+        count = bink_rects_trim(map, stride, in, work[0]);
+        // orig :16296 — subdivision: greedy max-score split, capped at 8
+        // rects (orig breaks when the pre-increment count was 7). Flag
+        // 0x8000000 returns the plain bounding box (count 0 or 1).
+        if (count && !(flags & 0x8000000)) {
+            score[0] = bink_rects_score(outA[0], outB[0], work[0], map, stride);
+            for (;;) {
+                int best = -1, bestScore = 0;
+                for (int i = 0; i < count; i++)
+                    if (score[i] > bestScore) { bestScore = score[i]; best = i; }
+                if (best < 0) break;
+                int old = count;
+                work[best][0] = outA[best][0]; work[best][1] = outA[best][1];
+                work[best][2] = outA[best][2]; work[best][3] = outA[best][3];
+                work[count][0] = outB[best][0]; work[count][1] = outB[best][1];
+                work[count][2] = outB[best][2]; work[count][3] = outB[best][3];
+                count++;
+                if (old == 7) break;
+                score[best] = bink_rects_score(outA[best], outB[best],
+                                               work[best], map, stride);
+                score[count - 1] = bink_rects_score(outA[count - 1],
+                                                    outB[count - 1],
+                                                    work[count - 1], map, stride);
+            }
+        }
+    }
+    u[45] = (u32)count;
+    return count;
 }
 
 // ============================================================================

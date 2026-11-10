@@ -172,6 +172,14 @@ typedef struct {
     int currentFrame;
     int totalFrames;
     int frameReady;
+
+    // BinkGetRects dirty map (orig ExpandBink marks written blocks inside
+    // sub_10002860): 1 byte per 16x16 cell, stride = cells per row, rows =
+    // cell rows. Set by bink_do_frame_impl around the decode and NULLed
+    // afterwards, so standalone decode_plane calls never mark anything.
+    uint8_t* dirtyMap;
+    int dirtyStride;
+    int dirtyRows;
 } BINKVIDEODECODER;
 
 // ============================================================================

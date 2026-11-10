@@ -10,12 +10,14 @@ typedef int   (__stdcall *PFN_Close)(void*);
 typedef int   (__stdcall *PFN_DoFrame)(void*);
 typedef int   (__stdcall *PFN_Copy)(void*, void*, int, int, int, int, int);
 typedef int   (__stdcall *PFN_Goto)(void*, int, int);
+typedef int   (__stdcall *PFN_Rects)(void*, int);
 
 static PFN_Open  o_open,  m_open;
 static PFN_Close o_close, m_close;
 static PFN_DoFrame o_do, m_do;
 static PFN_Copy  o_copy,  m_copy;
 static PFN_Goto  o_goto,  m_goto;
+static PFN_Rects o_rects, m_rects;
 
 static const char* modename(int v) {
     static const char* n[8] = { "0", "VD", "IL", "VD|IL", "WD", "VD|WD", "IL|WD", "ALL" };
@@ -42,11 +44,13 @@ int main(int argc, char** argv) {
     o_do = (PFN_DoFrame)GetProcAddress(ho, "_BinkDoFrame@4");
     o_copy = (PFN_Copy)GetProcAddress(ho, "_BinkCopyToBuffer@28");
     o_goto = (PFN_Goto)GetProcAddress(ho, "_BinkGoto@12");
+    o_rects = (PFN_Rects)GetProcAddress(ho, "_BinkGetRects@8");
     m_open = (PFN_Open)GetProcAddress(hm, "_BinkOpen@8");
     m_close = (PFN_Close)GetProcAddress(hm, "_BinkClose@4");
     m_do = (PFN_DoFrame)GetProcAddress(hm, "_BinkDoFrame@4");
     m_copy = (PFN_Copy)GetProcAddress(hm, "_BinkCopyToBuffer@28");
     m_goto = (PFN_Goto)GetProcAddress(hm, "_BinkGoto@12");
+    m_rects = (PFN_Rects)GetProcAddress(hm, "_BinkGetRects@8");
     if (!o_open || !m_open || !o_copy || !m_copy || !o_do || !m_do || !o_goto || !m_goto) {
         printf("missing export\n"); return 1;
     }
@@ -178,6 +182,16 @@ int main(int argc, char** argv) {
                 size_t i;
                 o_goto(ho_b, f, 0); m_goto(hm_b, f, 0);
                 o_do(ho_b); m_do(hm_b);
+                {
+                    int ro = o_rects ? o_rects(ho_b, 0) : -1;
+                    int rm = m_rects ? m_rects(hm_b, 0) : -1;
+                    checked++;
+                    if (ro != rm) {
+                        fails++; mfails++;
+                        if (mfails <= 3)
+                            printf("  MULTIFRAME frame %d: rects orig=%d ours=%d\n", f, ro, rm);
+                    }
+                }
                 o_copy(ho_b, bo, dw * 2, dh, 0, 0, 10);
                 m_copy(hm_b, bm, dw * 2, dh, 0, 0, 10);
                 diff = 0;
@@ -232,6 +246,16 @@ int main(int argc, char** argv) {
                         size_t i;
                         o_goto(ho_b, f, 0); m_goto(hm_b, f, 0);
                         o_do(ho_b); m_do(hm_b);
+                        {
+                            int ro = o_rects ? o_rects(ho_b, 0) : -1;
+                            int rm = m_rects ? m_rects(hm_b, 0) : -1;
+                            checked++;
+                            if (ro != rm) {
+                                fails++; ffails++;
+                                if (ffails <= 3)
+                                    printf("  FROMMEM frame %d: rects orig=%d ours=%d\n", f, ro, rm);
+                            }
+                        }
                         o_copy(ho_b, bo, dw * 2, dh, 0, 0, 10);
                         m_copy(hm_b, bm, dw * 2, dh, 0, 0, 10);
                         diff = 0;

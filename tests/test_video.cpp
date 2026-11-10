@@ -282,7 +282,11 @@ TEST(Video, DecodeAllFramesOfGrayFixture) {
         ASSERT_EQ(BinkDoFrame(b), 0) << "frame " << i << " DoFrame failed";
         ASSERT_EQ(b->LastDecoded, i)
             << "frame " << i << " not decoded (FrameNum=" << b->FrameNum << ")";
-        ASSERT_EQ(BinkGetRects(b, 0), 1) << "frame " << i;
+        // Real dirty-rect count (orig parity): 0..8 — keyframes report 1,
+        // inter frames report however many splits the changed blocks need.
+        s32 nr = BinkGetRects(b, 0);
+        ASSERT_GE(nr, 0) << "frame " << i;
+        ASSERT_LE(nr, 8) << "frame " << i;
         s32 r = BinkCopyToBuffer(b, buffer, pitch, h, 0, 0, BINKSURFACE565);
         ASSERT_TRUE(r == 0 || r == 1) << "frame " << i << " copy=" << r;
         BinkNextFrame(b);

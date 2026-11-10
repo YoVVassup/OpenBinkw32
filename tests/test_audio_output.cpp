@@ -718,7 +718,7 @@ TEST(AudioOutput, RealFileDecodePushesPcmIntoWaveOut) {
     const int frames = summary.TotalFrames < 15 ? summary.TotalFrames : 15;
     for (int i = 0; i < frames; i++) {
         doFrame(b);
-        ASSERT_EQ(rects(b, 0), 1) << "frame " << i << " must decode (LastDecoded set)";
+        ASSERT_GE(b->LastDecoded, 0) << "frame " << i << " must decode (LastDecoded set)";
         s32 r = copy(b, buffer, pitch, h, 0, 0, BINKSURFACE565);
         ASSERT_TRUE(r == 0 || r == 1) << "CopyToBuffer returned " << r;
         s32 n = getTrackData(track, trackBuf);

@@ -678,7 +678,9 @@ TEST(BinkRealBik, GetKeyFrameGotoGetRects) {
     // quick = position only, clamp at NumFrames (quick avoids the heavy catch-up)
     EXPECT_EQ(pGoto(b, 3, 0), 0);
     EXPECT_EQ(u[3], 2u);              // FrameNum = target (0-based)
-    EXPECT_EQ(pRects(b, 0), 1);       // catch-up decoded frames
+    // goto(3) catch-up decodes frames 0..2; GetRects reports frame 2's dirty
+    // count — orig persdiff ground truth: ra2mdre00.bik f3 rects A=8.
+    EXPECT_EQ(pRects(b, 0), 8);       // catch-up decoded frames
     EXPECT_EQ(pGoto(b, 3, 0), 3579);  // repeat target -> NumFrames
     EXPECT_EQ(pGoto(b, 1, 0), 0);     // rewind to keyframe, zero-iteration loop
     EXPECT_EQ(u[3], 0u);
