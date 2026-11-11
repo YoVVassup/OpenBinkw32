@@ -10,6 +10,7 @@
 // This header defines the public API that the DLL exports.
 // ============================================================================
 
+#include <stddef.h>         // offsetof — orig-image boundary asserts
 #include "bink_bitstream.h"   // BINKIO_STATE — embedded in BINKSTRUCT at +0x110
 
 #ifdef __cplusplus
@@ -232,13 +233,71 @@ typedef struct BINK {
 
     // Offset 0x30: Audio info
     u32 SoundSize;
-    // orig keeps 0 at +0x34 on every code path we probed (open + after every
-    // BinkDoFrame, including NT=5 files), so this slot must stay unused. The
-    // track count lives at +0xF0 below, matching orig_x.dll's layout.
-    u32 AudioOpenCount;   // +0x34, always 0
 
-    // Offset 0x38: Internal state
-    s32 Paused;
+    // +0x34 .. +0xB3 — BinkGetRects emitted-rect area (up to 8 rects,
+    // x/y/w/h = 16 bytes each; count in u[45] at +0xB4). orig writes sorted
+    // rects here (GetRects :16391-16449: min-key x+(y<<16) selection, scale
+    // via u[159]&0x70000000, clamp against unpadded W/H). Hex-Rays: ONLY
+    // BinkGetRects touches handle[13..44]; seqprobe: orig decode CRCs stay
+    // identical with/without the stomp, so orig keeps no live state here.
+    // Our former named fields relocated to +0x2D4 below.
+    u8 _rectArea[128];      // +0x34 .. +0xB3 (u[13..44])
+
+    // Padding to match real Bink DLL struct (928 bytes total).
+    // +0xB4 (u[45]) = GetRects count cache (-1 = recompute): init at open
+    // (bink_container.c), cleared on every video decode (orig :15812).
+    // NOTE: orig_x.dll keeps its track count at +0xF0 (see u[60] in the
+    // container reader). orig also has unmodeled timing state at
+    // +0xB8..+0xEF (u46..u49, RAD-timestamp-ish, run-dependent).
+    u8 _padA[60];           // +0xB4 .. +0xEF
+    u32 NumTracks;          // +0xF0  orig's track count slot
+    u8 _padB0[8];           // +0xF4 .. +0xFC (u61/u62 1-sec stats, raw)
+    s32 Paused;             // +0xFC  orig BinkPause slot (:16144 a1+252)
+    u8 _padB0b[16];         // +0x100 .. +0x110
+    // Orig embeds the whole I/O state (0xCC bytes, sub_100011B0) at bink+0x110
+    // and the ring pointer/size right after it (+476/+480). Carving the same
+    // window here makes the summary/realtime slots we already read (u[77]
+    // +308 prefetchedBytes .. u[86] +344 unread) alias onto the live io
+    // counters exactly like orig — no copy/sync anywhere.
+    BINKIO_STATE io;        // +0x110 (272) .. +0x1DC (476)
+    // 476..892: orig-raw slots (rings u[119]/u[120], stats, playtime seeds
+    // +528/532/536, counters u[141..159]) AND the audio-device block the
+    // devopen handlers own: BINK_DEV_OFFSET +0x2A8 = 680..868 — wo/miles
+    // devopen do memset(dev, 0, 0xBC) (orig 1002B3FC/1002920A) and write
+    // their payload past +0x20, so this window must stay plain pad: no
+    // named fields may live here (a field at 724..840 got wiped by open).
+    u8 _padB1[416];         // +0x1DC .. +0x37C
+
+    // --- Orig playtime / pacing state (was inside _padding) ---
+    // Mirrors BinkWait / shouldskip / BinkNextFrame machinery. These are
+    // addressed via the orig byte offsets, NOT the named fields below.
+    // NOTE: binkw32_1.0q keeps startsynctime/startsyncframe/twoframestime at
+    // +528/+532/+536 and skipped_status at +868 (all inside _padding, left
+    // untouched here); it has NO skipped_in_a_row field at all, so
+    // playSkipInRow is retained only as layout filler and is never used.
+    u32 playSyncTime;     // +892  startsynctime (0 => re-init on next use)
+    u32 playSyncFrame;    // +896  startsyncframe
+    u32 playTwoFramesTime;// +900  twoframestime (2 frames worth of ms)
+    u32 playSkipStatus;   // +904  skipped_status_this_frame (0/1/2)
+    u32 playVeryDelayed;  // +908  very_delayed (>725 ms late)
+    u32 playSkipInRow;    // +912  unused (binary has no such counter)
+    u32 playPausedDiff;   // +916  paused_sync_diff
+    u32 playLastResync;   // +920  lastresynctime
+
+    // Last frame actually decoded (0-based), -1 = nothing decoded yet.
+    // Appended after _padding so orig-RE'd offsets (<928) stay untouched.
+    s32 LastDecoded;          // +924 .. +928  — end of the orig handle image
+
+    // ======================================================================
+    // Private tail PAST the orig 0x3A0-byte handle image. malloc uses
+    // sizeof(BINKSTRUCT) = 0x414; the reported handle size stays 928:
+    // u[142] (HighestMemAmount) and bink_compute_mem's site1 both use the
+    // raw 0x3A0 like orig. These 29 fields used to live at +0x34..+0xAF;
+    // the rects moved into that window, and the vacated 724..868 span is
+    // the dev block (devopen memsets 680..868) — only memory beyond 928
+    // is safe. Probes never read past 0x3A0; seqprobe shows orig keeps
+    // 724..867 zero, which our pad now matches byte-for-byte.
+    // ======================================================================
     s32 BackgroundThread;
 
     // Frame index table (follows in memory after this struct)
@@ -287,53 +346,18 @@ typedef struct BINK {
 
     // Frame data pointer
     u8* FrameData;
-    u32 FrameDataSize;
-
-    // Padding to match real Bink DLL struct (928 bytes total).
-    // Named fields end at offset 176, so the orig-RE'd raw offsets (u[128]
-    // playedframes=+512, u[129] firstframetime=+516, Paused=+56, etc.) stay
-    // stable inside this region.
-    // NOTE: orig_x.dll keeps its track count at +0xF0 (see u[60] in the
-    // container reader), NOT at +0x34. The named NumTracks field was moved
-    // there so the +0x34 slot can stay 0 like orig; all existing call sites
-    // continue to use b->NumTracks and are unaffected by the offset change.
-    u8 _padA[64];           // +0xB0 .. +0xF0
-    u32 NumTracks;          // +0xF0  orig's track count slot
-    // Orig embeds the whole I/O state (0xCC bytes, sub_100011B0) at bink+0x110
-    // and the ring pointer/size right after it (+476/+480). Carving the same
-    // window here makes the summary/realtime slots we already read (u[77]
-    // +308 prefetchedBytes .. u[86] +344 unread) alias onto the live io
-    // counters exactly like orig — no copy/sync anywhere.
-    u8 _padB0[28];          // +0xF4 .. +0x110
-    BINKIO_STATE io;        // +0x110 (272) .. +0x1DC (476)
-    u8 _padB1[416];         // +0x1DC .. +0x37C
-
-    // --- Orig playtime / pacing state (was inside _padding) ---
-    // Mirrors BinkWait / shouldskip / BinkNextFrame machinery. These are
-    // addressed via the orig byte offsets, NOT the named fields below.
-    // NOTE: binkw32_1.0q keeps startsynctime/startsyncframe/twoframestime at
-    // +528/+532/+536 and skipped_status at +868 (all inside _padding, left
-    // untouched here); it has NO skipped_in_a_row field at all, so
-    // playSkipInRow is retained only as layout filler and is never used.
-    u32 playSyncTime;     // +892  startsynctime (0 => re-init on next use)
-    u32 playSyncFrame;    // +896  startsyncframe
-    u32 playTwoFramesTime;// +900  twoframestime (2 frames worth of ms)
-    u32 playSkipStatus;   // +904  skipped_status_this_frame (0/1/2)
-    u32 playVeryDelayed;  // +908  very_delayed (>725 ms late)
-    u32 playSkipInRow;    // +912  unused (binary has no such counter)
-    u32 playPausedDiff;   // +916  paused_sync_diff
-    u32 playLastResync;   // +920  lastresynctime
-
-    // Last frame actually decoded (0-based), -1 = nothing decoded yet.
-    // Appended after _padding so orig-RE'd offsets (<928) stay untouched.
-    s32 LastDecoded;
+    u32 FrameDataSize;       // tail ends at +1044 (0x414)
 } BINKSTRUCT;
 
 // The orig_x.dll BinkOpen copies exactly 0x3A0 bytes into the handle
-// (push 3A0h / rep movs with ecx=0E8h at 10008393-100083C0), so the struct
-// must stay exactly that size. Every named-field move has to land inside the
-// padding without growing the total.
-static_assert(sizeof(BINKSTRUCT) == 0x3A0, "BINKSTRUCT must stay 928 bytes to match orig_x.dll");
+// (push 3A0h / rep movs with ecx=0E8h at 10008393-100083C0): that image
+// ends at LastDecoded and must stay byte-stable — rects, dev window and
+// orig-raw slots all live inside it. Our private fields sit in the tail
+// right after (malloc 0x414; reported handle size stays 0x3A0).
+static_assert(offsetof(BINKSTRUCT, BackgroundThread) == 0x3A0,
+              "orig handle image must end at 0x3A0; private tail starts right after");
+static_assert(sizeof(BINKSTRUCT) == 0x414,
+              "BINKSTRUCT = orig 928-byte image + 116-byte private tail");
 
 /* 16bpp blit surface field layout (555/655/664/5551/4444); shared with the
    unit tests that verify the blit_row_16_* kernels. */

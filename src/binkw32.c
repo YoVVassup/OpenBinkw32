@@ -2081,7 +2081,7 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
     ((u32*)bink)[150] = 15;
     // orig (:14448) counts the struct itself into HighestMemAmount (+568),
     // then attributes every later bink_malloc to this handle.
-    ((u32*)bink)[142] = sizeof(BINKSTRUCT);
+    ((u32*)bink)[142] = 928;   // orig HighestMemAmount = handle image size 0x3A0
     g_memOwner = bink;
     // TotalTime anchor (+516/u[129]) = DLL-load epoch (orig +516 = 71), so
     // BinkGetSummary TotalTime spans load -> now, not first-frame -> now.
@@ -3475,11 +3475,11 @@ s32 __stdcall BinkCopyToBufferRect(HBINK bink, void* buffer, s32 pitch,
 // splits the rect with the highest score (area - trimmed half areas, ADF0)
 // until no split gains area or 8 rects are reached — orig caps at v9==7.
 //
-// Layout divergence: orig stores the working/emitted rects in handle
-// byte52..179 (u[13..44]) and the count in u[45]; our typed fields occupy
-// byte52..179, so the rects live on this function's stack. Only the count
-// is part of the observed contract (every caller reads the return value;
-// +52.. is not in any verified probe table).
+// The emitted rects are written back into handle byte52..179 (u[13..44],
+// up to 8) exactly like orig; the count lands in u[45] (+0xB4). Our typed
+// fields no longer live in that window (relocated to +0x2D4 in binkw32.h),
+// so the handle carries orig's rect bytes verbatim — probe_rects/seqprobe
+// compare them byte-for-byte against orig.
 // ============================================================================
 static int bink_rects_trim(const u8* map, int stride, const int in[4], int out[4]) {
     int cx0 = in[0] >> 4, cy0 = in[1] >> 4;
@@ -3549,9 +3549,9 @@ s32 __stdcall BinkGetRects(HBINK bink, s32 flags) {
     if ((s32)u[45] != -1) return (s32)u[45];   // count cache
     const u8* map = (const u8*)(uintptr_t)u[55];
     int count = 0;
+    int work[8][4], outA[8][4], outB[8][4], score[8];
     if (map) {
         int stride = (int)u[56];
-        int work[8][4], outA[8][4], outB[8][4], score[8];
         int in[4] = { 0, 0, (int)u[51], (int)u[52] };
         count = bink_rects_trim(map, stride, in, work[0]);
         // orig :16296 — subdivision: greedy max-score split, capped at 8
@@ -3580,6 +3580,42 @@ s32 __stdcall BinkGetRects(HBINK bink, s32 flags) {
         }
     }
     u[45] = (u32)count;
+    // orig :16391-16449 emit loop — write the working rects into the handle
+    // rect area (+52, u[13..]) in min(x + (y<<16)) order (y-major, x
+    // secondary; consumed entries key out at y=0x7FFFFFFF), scaled by
+    // u[159]&0x70000000 and clamped against the unpadded W/H. Only `count`
+    // slots are written; the rest of the area keeps its previous bytes
+    // (orig leaves stale rects there too).
+    if (count > 0) {
+        u32* dst = u + 13;
+        u32 scale = u[159] & 0x70000000u;
+        for (int emitted = 0; emitted < count; emitted++) {
+            int best = -1;
+            unsigned bestKey = 2147418112u;   // orig v25 init (0x7FFF8000)
+            for (int i = 0; i < count; i++) {
+                int key = work[i][0] + (work[i][1] << 16);
+                if ((unsigned)key < bestKey) { bestKey = (unsigned)key; best = i; }
+            }
+            if (best < 0) break;
+            int x = work[best][0], y = work[best][1];
+            int w = work[best][2], h = work[best][3];
+            // orig scale cases (:16417-16459), verbatim:
+            if (scale == 0x30000000u) { x *= 2; w *= 2; }
+            else if (scale == 0x10000000u || scale == 0x20000000u) { y *= 2; h *= 2; }
+            else if (scale == 0x40000000u || scale == 0x50000000u) {
+                x *= 2; w *= 2; y *= 2; h *= 2;
+            }
+            // orig LABEL_37 clamps (signed): w := W - x, h := H - y on overflow
+            { int xe = x + w; if (xe > (int)u[0]) w += (int)u[0] - xe; }
+            { int ye = y + h; if (ye > (int)u[1]) h += (int)u[1] - ye; }
+            dst[0] = (u32)x; dst[1] = (u32)y;
+            dst[2] = (u32)w; dst[3] = (u32)h;
+            dst += 4;
+            // consume the selected working rect (orig :16445-16446)
+            work[best][0] = 0;
+            work[best][1] = 0x7FFFFFFF;
+        }
+    }
     return count;
 }
 
