@@ -8,8 +8,10 @@
 #include <string.h>
 #include <string>
 #include <thread>
+#include <dsound.h>
 #include "../include/binkw32.h"
 #include "../include/bink_video_decoder.h"
+#include "../include/bink_log.h"
 
 // Not exposed through a public header; both are defined in bink_container.c.
 extern "C" {
@@ -2146,4 +2148,465 @@ TEST(BinkDirectSound, WaveOutAfterDirectSoundSwapsDevopen) {
         EXPECT_EQ(r, 0);
         EXPECT_EQ(BinkSetSoundSystem((void*)dummy_sound_system, 0), 1);
     }
+}
+
+// ============================================================================
+// BinkGetRealtime BackRead else (binkw32.c:3734-3739): u[158] is the
+// TotalBackReadTime ring. Zeroing it drives the else that reports the
+// windowed delta as 0 instead of reading through the NULL ring.
+// ============================================================================
+
+TEST(BinkStats, GetRealtimeZeroBackReadRingReportsZeroDelta) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_realtime_noring.bik");
+    CreateMinimalBik(path, 8, 8, 4);
+
+    HBINK b = BinkOpen(path, 0);
+    ASSERT_NE(b, (HBINK)NULL);
+    ((u32*)b)[158] = 0;                  // TotalBackReadTime ring = NULL
+
+    BINKSUMMARY s;
+    memset(&s, 0xAA, sizeof(s));
+    BinkGetRealtime(b, &s, 1);
+    EXPECT_EQ(((u32*)&s)[9], 0u) << "else branch reports no delta (s[9])";
+
+    BinkClose(b);
+    DeleteFileA(path);
+}
+
+// ============================================================================
+// Preload OOM degrade (binkw32.c:2526-2543): orig fails the open when the
+// staging tail can't be allocated; we degrade instead — io stays unarmed
+// (u[66] == 0) and read_block falls back to direct reads. The else-if body
+// needs g_binkLog for the diagnostic.
+// ============================================================================
+
+static unsigned g_oomTailSize;
+static void* fail_tail_malloc(unsigned int size) {
+    if (g_oomTailSize && size == g_oomTailSize) return NULL;
+    return malloc(size);
+}
+
+TEST(BinkOpenAlloc, PreloadOomDegradesToDirectReads) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_preload_oom.bik");
+    CreateBikWithTrack(path, 8, 8, 4, 0x8000);
+
+    // Probe once: open normally, read FileSize / FrameOffsets[0], close.
+    HBINK probe = BinkOpen(path, 0x2000);
+    ASSERT_NE(probe, (HBINK)NULL);
+    ASSERT_NE(probe->FrameOffsets, (u32*)NULL);
+    u32 off0 = probe->FrameOffsets[0] & ~1u;
+    u32 tail = probe->FileSize - off0;
+    ASSERT_GT(tail, 0u);
+    BinkClose(probe);
+
+    // g_binkLog for the else-if body (2540/2542).
+    BinkFreeGlobals();
+    ASSERT_TRUE(SetEnvironmentVariableA("BINK_LOG", "1"));
+    bink_log_init();
+    SetEnvironmentVariableA("BINK_LOG", NULL);   // keep the rest of the run dark
+    ASSERT_NE(g_binkLog, (FILE*)NULL) << "bink_log_init did not open the log";
+
+    g_oomTailSize = tail;
+    RADSetMemory((void*)fail_tail_malloc, (void*)plain_free);
+    HBINK b = BinkOpen(path, 0x2000);
+    RADSetMemory(NULL, NULL);          // restore before any assertion
+    g_oomTailSize = 0;
+    BinkFreeGlobals();                 // close the log before asserting
+
+    EXPECT_NE(b, (HBINK)NULL) << "degrade, not orig's hard open failure";
+    if (b) {
+        EXPECT_EQ(((u32*)b)[66], 0u) << "staging buffer never armed";
+        EXPECT_EQ(BinkDoFrame(b), 0) << "direct-read fallback still decodes";
+        BinkClose(b);
+    }
+    DeleteFileA(path);
+}
+
+// ============================================================================
+// Background spawn failure (binkw32.c:456-458 + 2573-2580): CreateThread
+// failing in bink_thread_spawn frees the package and returns NULL, and
+// BinkOpen unwinds through BinkClose exactly like orig (:14665). The
+// CreateThread import of THIS module (binkw32.c is compiled into the test
+// exe) is IAT-swapped for the duration of one open — same technique as
+// test_ffmpeg.cpp's av_frame_get_buffer failure.
+// ============================================================================
+
+static DWORD WINAPI FailCreateThread(LPSECURITY_ATTRIBUTES sa, SIZE_T st,
+                                     LPTHREAD_START_ROUTINE fn, LPVOID arg,
+                                     DWORD flags, LPDWORD tid) {
+    (void)sa; (void)st; (void)fn; (void)arg; (void)flags; (void)tid;
+    return 0;
+}
+
+// IAT slot an imported function resolves through inside the current module.
+static void** FindOwnIatSlot(const char* moduleName, const char* funcName) {
+    HMODULE mod = LoadLibraryA(moduleName);
+    if (!mod) return NULL;
+    FARPROC target = GetProcAddress(mod, funcName);
+    if (!target) return NULL;
+
+    uint8_t* base = (uint8_t*)GetModuleHandleA(NULL);
+    IMAGE_DOS_HEADER* dos = (IMAGE_DOS_HEADER*)base;
+    IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + dos->e_lfanew);
+    IMAGE_DATA_DIRECTORY dir =
+        nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (!dir.VirtualAddress) return NULL;
+    IMAGE_IMPORT_DESCRIPTOR* imp =
+        (IMAGE_IMPORT_DESCRIPTOR*)(base + dir.VirtualAddress);
+    for (; imp->Name; ++imp) {
+        IMAGE_THUNK_DATA* ft = (IMAGE_THUNK_DATA*)(base + imp->FirstThunk);
+        for (size_t i = 0; ft[i].u1.Function; i++) {
+            if ((FARPROC)ft[i].u1.Function == target)
+                return (void**)&ft[i].u1.Function;
+        }
+    }
+    return NULL;
+}
+
+static bool SwapIatSlot(void** slot, void* replacement, void** previous) {
+    DWORD protect = 0;
+    if (!VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &protect))
+        return false;
+    if (previous) *previous = *slot;
+    *slot = replacement;
+    VirtualProtect(slot, sizeof(void*), protect, &protect);
+    return true;
+}
+
+TEST(BinkOpenAlloc, ThreadSpawnFailureUnwindsThroughClose) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/bik_gray_flag.bik", BINK_TEST_FIXTURE_DIR);
+    FILE* probe = fopen(path, "rb");
+    if (!probe)
+        GTEST_SKIP() << "bik_gray_flag.bik not present at " << path;
+    fclose(probe);
+
+    // The spawn gate (2569) must actually reach CreateThread for this
+    // fixture, otherwise a successful open below proves nothing.
+    HBINK chk = BinkOpen(path, 0);
+    ASSERT_NE(chk, (HBINK)NULL);
+    bool reachesSpawn = ((u32*)chk)[64] != 0;
+    BinkClose(chk);
+    if (!reachesSpawn)
+        GTEST_SKIP() << "fixture preloads; the spawn gate was not reached";
+
+    void** slot = FindOwnIatSlot("kernel32.dll", "CreateThread");
+    ASSERT_NE(slot, (void**)NULL) << "CreateThread not imported here";
+
+    void* previous = NULL;
+    ASSERT_TRUE(SwapIatSlot(slot, (void*)FailCreateThread, &previous));
+    HBINK b = BinkOpen(path, 0);
+    SwapIatSlot(slot, previous, NULL);          // restore before asserting
+
+    EXPECT_EQ(b, (HBINK)NULL) << "spawn failure must fail the open";
+}
+
+// ============================================================================
+// Fake DirectSound device (binkw32.c's DirectSound driver, orig 1002AB00+)
+//
+// bink_ds_factory / bink_ds_devopen / ds_* are static inside binkw32.c, but
+// BinkOpenDirectSound(param) hands a caller-supplied IDirectSound* straight
+// to the driver — so the whole path runs without hardware against a scripted
+// in-process COM object: lost-buffer retries (Lock/Play -> Restore), the
+// GetCurrentPosition failure branch (-1 chunk index) and the getPos refusal
+// all become reachable on demand.
+// ============================================================================
+
+struct FakeDsState {
+    int lockFailRemaining = 0;   // next N Lock calls answer DSERR_BUFFERLOST
+    int playFailRemaining = 0;   // next N Play calls answer DSERR_BUFFERLOST
+    int posFailRemaining = 0;    // next N GetCurrentPosition calls fail (E_FAIL)
+    DWORD playPos = 0;
+    int lockCalls = 0;
+    int restoreCalls = 0;
+    int playCalls = 0;
+    int stopCalls = 0;
+    int createCalls = 0;
+    int posCalls = 0;
+    bool primaryCreated = false;
+    bool secondaryCreated = false;
+    unsigned char mem[1u << 19]; // backing store handed out by Lock
+};
+static FakeDsState s_fakeDs;
+
+static void ResetFakeDsState() {
+    s_fakeDs.lockFailRemaining = 0;
+    s_fakeDs.playFailRemaining = 0;
+    s_fakeDs.posFailRemaining = 0;
+    s_fakeDs.playPos = 0;
+    s_fakeDs.lockCalls = 0;
+    s_fakeDs.restoreCalls = 0;
+    s_fakeDs.playCalls = 0;
+    s_fakeDs.stopCalls = 0;
+    s_fakeDs.createCalls = 0;
+    s_fakeDs.posCalls = 0;
+    s_fakeDs.primaryCreated = false;
+    s_fakeDs.secondaryCreated = false;
+}
+
+class FakeDsBuffer : public IDirectSoundBuffer {
+public:
+    FakeDsState* st = nullptr;
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, LPVOID* ppv) override {
+        if (ppv) *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
+    ULONG STDMETHODCALLTYPE Release() override { return 1; }
+    HRESULT STDMETHODCALLTYPE GetCaps(LPDSBCAPS) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetCurrentPosition(LPDWORD pdwPlay, LPDWORD pdwWrite) override {
+        st->posCalls++;
+        if (st->posFailRemaining > 0) {
+            st->posFailRemaining--;
+            return (HRESULT)0x80004005; // E_FAIL
+        }
+        if (pdwPlay)  *pdwPlay = st->playPos;
+        if (pdwWrite) *pdwWrite = st->playPos;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetFormat(LPWAVEFORMATEX, DWORD, LPDWORD pdwWritten) override {
+        if (pdwWritten) *pdwWritten = 0;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetVolume(LPLONG pl) override { if (pl) *pl = 0; return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetPan(LPLONG pl) override   { if (pl) *pl = 0; return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetFrequency(LPDWORD pf) override { if (pf) *pf = 44100; return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetStatus(LPDWORD ps) override { if (ps) *ps = 0; return S_OK; }
+    HRESULT STDMETHODCALLTYPE Initialize(LPDIRECTSOUND, LPCDSBUFFERDESC) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE Lock(DWORD off, DWORD bytes, LPVOID* pp1, LPDWORD ps1,
+                                   LPVOID* pp2, LPDWORD ps2, DWORD) override {
+        st->lockCalls++;
+        if (st->lockFailRemaining > 0) {
+            st->lockFailRemaining--;
+            return (HRESULT)DSERR_BUFFERLOST;
+        }
+        if (bytes > sizeof(st->mem) || off > sizeof(st->mem) - bytes)
+            return DSERR_INVALIDPARAM;
+        if (pp1) *pp1 = st->mem + off;
+        if (ps1) *ps1 = bytes;
+        if (pp2) *pp2 = nullptr;
+        if (ps2) *ps2 = 0;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Play(DWORD, DWORD, DWORD) override {
+        st->playCalls++;
+        if (st->playFailRemaining > 0) {
+            st->playFailRemaining--;
+            return (HRESULT)DSERR_BUFFERLOST;
+        }
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE SetCurrentPosition(DWORD) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE SetFormat(LPCWAVEFORMATEX) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE SetVolume(LONG) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE SetPan(LONG) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE SetFrequency(DWORD) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE Stop() override { st->stopCalls++; return S_OK; }
+    HRESULT STDMETHODCALLTYPE Unlock(LPVOID, DWORD, LPVOID, DWORD) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE Restore() override { st->restoreCalls++; return S_OK; }
+};
+
+class FakeDirectSound : public IDirectSound {
+public:
+    FakeDsState* st;
+    FakeDsBuffer primary;
+    FakeDsBuffer secondary;
+
+    explicit FakeDirectSound(FakeDsState* s) : st(s) {
+        primary.st = s;
+        secondary.st = s;
+    }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, LPVOID* ppv) override {
+        if (ppv) *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
+    ULONG STDMETHODCALLTYPE Release() override { return 1; }
+    HRESULT STDMETHODCALLTYPE CreateSoundBuffer(LPCDSBUFFERDESC desc,
+                                                LPDIRECTSOUNDBUFFER* out,
+                                                LPUNKNOWN) override {
+        st->createCalls++;
+        if (!desc || !out) return DSERR_INVALIDPARAM;
+        if (desc->dwFlags & DSBCAPS_PRIMARYBUFFER) {
+            st->primaryCreated = true;
+            *out = &primary;
+        } else {
+            st->secondaryCreated = true;
+            *out = &secondary;
+        }
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetCaps(LPDSCAPS caps) override {
+        if (caps) {
+            DWORD sz = caps->dwSize;
+            memset(caps, 0, sizeof(DSCAPS));
+            caps->dwSize = sz;      // dwFlags stays 0: not SECONDARYSTEREO
+        }
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE DuplicateSoundBuffer(LPDIRECTSOUNDBUFFER, LPDIRECTSOUNDBUFFER* out) override {
+        if (out) *out = nullptr;
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE SetCooperativeLevel(HWND, DWORD) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE Compact() override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetSpeakerConfig(LPDWORD pcfg) override { if (pcfg) *pcfg = 0; return S_OK; }
+    HRESULT STDMETHODCALLTYPE SetSpeakerConfig(DWORD) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE Initialize(LPCGUID) override { return S_OK; }
+};
+
+typedef s32 (__stdcall* ds_slot_service)(void*);
+typedef s32 (__stdcall* ds_slot_getpos)(void*, void**, s32*);
+typedef s32 (__stdcall* ds_slot_commit)(void*, s32);
+typedef s32 (__stdcall* ds_slot_close)(void*);
+typedef s32 (__stdcall* ds_devopen6)(void*, u32, u32, u32, u32, void*);
+
+TEST(BinkDirectSound, FakeDeviceDrivesLostBufferAndRefusalPaths) {
+    ResetFakeDsState();
+    FakeDirectSound fake(&s_fakeDs);
+
+    void* devopenRaw = BinkOpenDirectSound(&fake);
+    ASSERT_NE(devopenRaw, (void*)NULL);
+
+    // devopen's whole-buffer prefill sees one DSERR_BUFFERLOST -> Sleep/Restore
+    // retry (binkw32.c:829-830) before the real fill.
+    s_fakeDs.lockFailRemaining = 1;
+    alignas(16) unsigned char dev[0xBC];
+    ASSERT_EQ(((ds_devopen6)devopenRaw)(dev, 44100, 16, 2, 0, NULL), 1);
+    EXPECT_EQ(s_fakeDs.restoreCalls, 1) << "prefill lost-buffer retry (829-830)";
+    EXPECT_TRUE(s_fakeDs.secondaryCreated);
+    EXPECT_EQ(*(u32*)(dev + 0x28), 1u) << "dev->open";
+    EXPECT_EQ(*(void**)(dev + 0x3C), (void*)&fake.secondary);
+    EXPECT_EQ(*(u32*)(dev + 0x20), *(u32*)(dev + 0x48)) << "16-bit frames == chunk";
+
+    ds_slot_service svc    = *(ds_slot_service*)(dev + 0x00);
+    ds_slot_getpos getPos  = *(ds_slot_getpos*)(dev + 0x04);
+    ds_slot_commit commit  = *(ds_slot_commit*)(dev + 0x08);
+    ds_slot_close close    = *(ds_slot_close*)(dev + 0x1C);
+    ASSERT_NE(svc,   (ds_slot_service)NULL);
+    ASSERT_NE(getPos,(ds_slot_getpos)NULL);
+    ASSERT_NE(commit,(ds_slot_commit)NULL);
+    ASSERT_NE(close, (ds_slot_close)NULL);
+
+    // No chunk assigned yet: getPos refuses outright (binkw32.c:967).
+    void* p = NULL;
+    s32 sz = 0;
+    EXPECT_EQ(getPos(dev, &p, &sz), 0) << "getPos refuses with lockChunk == -1 (967)";
+
+    // Prime four chunks: service assigns, getPos locks, commit releases.
+    // The second chunk's Lock answers DSERR_BUFFERLOST once -> Sleep/Restore
+    // retry inside ds_lock_chunk (binkw32.c:849-850).
+    for (int i = 0; i < 4; i++) {
+        if (i == 1) s_fakeDs.lockFailRemaining = 1;
+        ASSERT_EQ(svc(dev), 1) << "priming service #" << i;
+        if (i == 0) {
+            ASSERT_EQ(getPos(dev, &p, &sz), 1);
+            EXPECT_EQ(getPos(dev, &p, &sz), 0) << "second getPos without commit refuses (967)";
+        } else {
+            ASSERT_EQ(getPos(dev, &p, &sz), 1);
+        }
+        ASSERT_EQ(commit(dev, 0), 1);
+    }
+    EXPECT_EQ(s_fakeDs.restoreCalls, 2) << "prefill + lock_chunk retries (829/830, 849/850)";
+
+    // Start: Play answers DSERR_BUFFERLOST once (binkw32.c:868-869) and the
+    // very first play-cursor probe fails, so ds_play_chunk returns -1 (881).
+    s_fakeDs.playFailRemaining = 1;
+    s_fakeDs.posFailRemaining = 1;
+    ASSERT_EQ(svc(dev), 0) << "start service";
+    EXPECT_EQ(s_fakeDs.restoreCalls, 3) << "play lost-buffer retry (868-869)";
+    EXPECT_EQ(s_fakeDs.posFailRemaining, 0);
+    EXPECT_EQ(*(u32*)(dev + 0x68), 0xFFFFFFFFu) << "playChunk = -1 after failed probe (881)";
+    EXPECT_EQ(*(s32*)(dev + 0x6C), -1) << "lockChunk reset on start";
+
+    // Next service: stale delta, lockChunk walks back to the current chunk.
+    ASSERT_EQ(svc(dev), 1);
+    EXPECT_EQ(*(s32*)(dev + 0x6C), 3) << "lockChunk = 3 from play chunk 0";
+    ASSERT_EQ(getPos(dev, &p, &sz), 1);
+    ASSERT_EQ(commit(dev, 0), 1);
+
+    EXPECT_EQ(close(dev), 0);
+    EXPECT_EQ(s_fakeDs.restoreCalls, 3) << "no further lost-buffer retries";
+    EXPECT_GT(s_fakeDs.stopCalls, 0) << "close stops the secondary buffer";
+}
+
+TEST(BinkDirectSound, FakeDeviceEightBitDoublesChunkFrames) {
+    ResetFakeDsState();
+    FakeDirectSound fake(&s_fakeDs);
+
+    void* devopenRaw = BinkOpenDirectSound(&fake);
+    ASSERT_NE(devopenRaw, (void*)NULL);
+    alignas(16) unsigned char dev[0xBC];
+    ASSERT_EQ(((ds_devopen6)devopenRaw)(dev, 44100, 8, 1, 0, NULL), 1);
+    u32 chunk  = *(u32*)(dev + 0x48);
+    u32 frames = *(u32*)(dev + 0x20);
+    EXPECT_EQ(frames, 16384u) << "chunk must be 8192 (44100Hz/8bit/mono, 100ms)";
+    EXPECT_EQ(frames, chunk * 2) << "8-bit: bytes == frames (binkw32.c:1226-1227)";
+    EXPECT_EQ(*(u32*)(dev + 0x28), 1u) << "dev->open";
+    EXPECT_EQ(s_fakeDs.restoreCalls, 0);
+    EXPECT_EQ((*(ds_slot_close*)(dev + 0x1C))(dev), 0);
+}
+
+static HRESULT WINAPI FailDirectSoundCreate(LPCGUID, LPDIRECTSOUND* ppDS, LPUNKNOWN) {
+    if (ppDS) *ppDS = NULL;
+    return (HRESULT)0x80004005; // E_FAIL
+}
+
+// Hot-patch DirectSoundCreate to FailDirectSoundCreate for the duration of
+// one factory call: g_dsCreateFn may already hold the real address (set by
+// earlier auto-mode factory tests), so an IAT swap of GetProcAddress alone
+// cannot poison it. In 32-bit user space any two module addresses are within
+// rel32 range, so a 5-byte E9 patch always reaches the stub.
+struct DsCreatePatch {
+    void* target = nullptr;
+    unsigned char saved[5] = {};
+    bool applied = false;
+
+    bool Apply() {
+        HMODULE h = GetModuleHandleA("DSOUND.DLL");
+        if (!h) h = LoadLibraryA("DSOUND.DLL");
+        if (!h) return false;
+        unsigned char* fn = (unsigned char*)GetProcAddress(h, "DirectSoundCreate");
+        if (!fn) return false;
+        DWORD prot = 0;
+        if (!VirtualProtect(fn, 5, PAGE_EXECUTE_READWRITE, &prot)) return false;
+        memcpy(saved, fn, 5);
+        intptr_t rel = (intptr_t)&FailDirectSoundCreate - (intptr_t)(fn + 5);
+        fn[0] = 0xE9;
+        LONG r = (LONG)rel;
+        memcpy(fn + 1, &r, 4);
+        DWORD tmp = 0;
+        VirtualProtect(fn, 5, prot, &tmp);
+        target = fn;
+        applied = true;
+        return true;
+    }
+    void Restore() {
+        if (!applied) return;
+        applied = false;
+        DWORD prot = 0, tmp = 0;
+        VirtualProtect(target, 5, PAGE_EXECUTE_READWRITE, &prot);
+        memcpy(target, saved, 5);
+        VirtualProtect(target, 5, prot, &tmp);
+    }
+    ~DsCreatePatch() { Restore(); }
+};
+
+// Last DirectSound case in the binary: bink_ds_init's create-failure unwind
+// (binkw32.c:1075-1077) unwound through the factory probe (1337-1338).
+// It leaves g_ds = NULL / g_dsAutoMode = 1 — harmless here because no later
+// unit test touches the DirectSound factory.
+TEST(BinkDirectSound, DirectSoundCreateFailureFailsFactoryProbe) {
+    DsCreatePatch patch;
+    if (!patch.Apply())
+        GTEST_SKIP() << "DSOUND.DLL / DirectSoundCreate unavailable";
+    void* devopen = BinkOpenDirectSound(NULL);
+    patch.Restore();
+    EXPECT_EQ(devopen, (void*)NULL) << "create failure must fail the probe (1075-1077, 1338)";
 }

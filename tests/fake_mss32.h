@@ -40,6 +40,7 @@ typedef struct FakeMss {
     int freeCalls;          // _AIL_mem_free_lock hits
     int releaseCalls;       // _AIL_release_sample_handle hits
     unsigned memAllocBytes; // size requested of _AIL_mem_alloc_lock
+    int memAllocRetNull;    // scripted: _AIL_mem_alloc_lock returns NULL
     int latencyRet;         // scripted _AIL_digital_latency return
     int serveCalls;         // resolved by orig but never called
     int endCalls;           // resolved by orig but never called

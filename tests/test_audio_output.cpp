@@ -408,6 +408,44 @@ TEST(AudioOutput, MilesDriverRunsTheWholeVtableOverTheMssFixture) {
     EXPECT_EQ(st->releaseCalls, 2);
 }
 
+// DEVOPEN OOM (binkw32.c:1562-1566): _AIL_mem_alloc_lock returning NULL
+// means the two-half block behind lockPtr was never carved, so orig
+// 100292A9 releases the sample handle again and reports failure instead
+// of installing a device that would service into nowhere.
+TEST(AudioOutput, MilesDevopenReleasesSampleWhenMemAllocLockFails) {
+    HMODULE mss = LoadLibraryA("MSS32.DLL");
+    ASSERT_NE(mss, (HMODULE)NULL) << "fake MSS32.DLL fixture not built";
+    typedef FakeMss* (__stdcall* pfn_fakeState)(void);
+    pfn_fakeState getState = (pfn_fakeState)GetProcAddress(mss, "_fake_mss_getState@0");
+    ASSERT_NE(getState, (pfn_fakeState)NULL) << "not the fake MSS32.DLL fixture";
+    FakeMss* st = getState();
+    ASSERT_NE(st, (FakeMss*)NULL);
+
+    pfn_devopen miles = Resolve<pfn_devopen>("_BinkOpenMiles@4");
+    ASSERT_NE(miles, (pfn_devopen)NULL);
+    void* devopen = miles((void*)0x2BAD);
+    ASSERT_NE(devopen, (void*)NULL);
+
+    u8 fakeBink[0x800];
+    memset(fakeBink, 0, sizeof(fakeBink));
+    ((s32*)fakeBink)[492 / 4] = -1;
+
+    memset(st, 0, sizeof(*st));
+    st->minBufRet = 1024;
+    st->latencyRet = 37;
+    st->memAllocRetNull = 1;              // the scripted failure
+
+    pfn_devopen6 dev = (pfn_devopen6)devopen;
+    BINKDEV d;
+    memset(&d, 0, sizeof(d));
+    EXPECT_EQ(dev(&d, 44100, 16, 2, 0, fakeBink), 0) << "lockPtr NULL must fail devopen";
+    EXPECT_EQ(st->releaseCalls, 1) << "orig 100292A9 releases the sample";
+    EXPECT_EQ(st->memAllocBytes, 2048u) << "2 * ALIGN16(1024) was still requested";
+    EXPECT_EQ(st->freeCalls, 0) << "no half to free: the alloc never succeeded";
+
+    st->memAllocRetNull = 0;              // leave the fixture clean
+}
+
 // DEVOPEN (orig 1002B3F0): fills the vtable + config, then opens the device.
 // Track 0x8000/22050 on disk = gate set, 8-bit (no 0x4000), mono (no 0x2000).
 TEST(AudioOutput, DevopenConfigures8BitMonoDevice) {
@@ -1093,6 +1131,70 @@ TEST(AudioOutput, PendingWriteGrowOutOfMemoryDropsExcess) {
 
     radSet(NULL, NULL);              // restore before teardown
     g_fail_grow = 0;
+    CloseBik(b);
+}
+
+// bink_audio_service_body's pending==0 check (binkw32.c:365) sits behind two
+// gates no natural run opens together. 364 needs FrameNum past u[220]
+// (= NumFrames - 3/4s tail, written at open :2487), which only happens in
+// the last 3/4s of playback — where the ring holds ~1/15s of PCM per frame
+// and 363 (pending <= dev->blockBytes, one sixteenth of a second :657-659)
+// rejects it into the pad latch at :367 instead. ra2mdre00.bik is 15fps
+// stereo 22050: one frame is 5880 bytes against a 5536-byte bar, so even a
+// single decoded frame sits permanently above it and 363 never passes —
+// the flush can't help either, it works in 1920-sample chunks (:254) and
+// one frame is below the chunk size. Drive both sides directly: decode
+// frame0 (blit source + ring content), widen dev->blockBytes past the
+// frame's burst, and drop u[220] below FrameNum. The first CopyToBuffer's
+// service call at :3430 then finds a free-header wo_service answer (:361,
+// nothing queued yet), pending under the widened bar (:363), FrameNum past
+// the tail mark (:364) and executes the 365 check with pending != 0; the
+// retry loop rides out the service busy-CAS at :381.
+TEST(AudioOutput, ServiceBodyRunsPendingZeroReturnPastTail) {
+    REQUIRE_WAVEOUT();
+    ASSERT_EQ(RegisterWaveOut(), 1);
+
+    const char* path = BINK_TEST_DATA_DIR "/ra2mdre00.bik";
+    if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
+        GTEST_SKIP() << "ra2mdre00.bik not present at " << path;
+
+    HBINK b = OpenBik(path);
+    ASSERT_NE(b, (HBINK)NULL);
+    if (!PlayingTracks(b)) {
+        CloseBik(b);
+        GTEST_SKIP() << "ra2mdre00.bik has no gated audio track";
+    }
+
+    BINKSUMMARY summary;
+    memset(&summary, 0, sizeof(summary));
+    Resolve<pfn_getsummary>("_BinkGetSummary@8")(b, &summary);
+    const int w = summary.Width, h = summary.Height;
+    const int pitch = (w * 2 + 15) & ~15;
+    void* buffer = VirtualAlloc(NULL, (SIZE_T)pitch * h, MEM_COMMIT, PAGE_READWRITE);
+    ASSERT_NE(buffer, (void*)NULL);
+
+    pfn_doframe doFrame = Resolve<pfn_doframe>("_BinkDoFrame@4");
+    pfn_nextframe nextFrame = Resolve<pfn_nextframe>("_BinkNextFrame@4");
+    pfn_copytobuffer copy = Resolve<pfn_copytobuffer>("_BinkCopyToBuffer@28");
+
+    ASSERT_EQ(doFrame(b), 0);                 // frame0 decoded (blit source)
+    EXPECT_EQ(b->LastDecoded, 0);
+    nextFrame(b);
+    ASSERT_EQ(b->FrameNum, 1u);               // NextFrame, not DoFrame, advances
+
+    BINKDEV* dev = (BINKDEV*)((u8*)b + BINK_DEV_OFFSET);
+    ASSERT_GT(dev->blockBytes, 0u);
+    dev->blockBytes = 0xFFFFFFFFu;            // :363 holds for the frame burst
+    ((u32*)b)[220] = 0;                       // tail mark below FrameNum
+    EXPECT_GT((u32)b->FrameNum, ((u32*)b)[220]);
+
+    for (int i = 0; i < 20; i++) {
+        s32 r = copy(b, buffer, pitch, h, 0, 0, BINKSURFACE565);
+        ASSERT_TRUE(r == 0 || r == 1) << "copy " << i << " returned " << r;
+        if (i % 5 == 4) Sleep(5);             // let bg/service interleave
+    }
+
+    VirtualFree(buffer, 0, MEM_RELEASE);
     CloseBik(b);
 }
 

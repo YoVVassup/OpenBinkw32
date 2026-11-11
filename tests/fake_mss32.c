@@ -129,6 +129,7 @@ MSS int __stdcall AIL_sample_buffer_info(void* handle, int* pos, int* size,
 
 MSS void* __stdcall AIL_mem_alloc_lock(unsigned bytes) {
     g.memAllocBytes = bytes;
+    if (g.memAllocRetNull) return NULL;   // scripted OOM for the devopen path
     return malloc(bytes);
 }
 
@@ -153,7 +154,9 @@ MSS void __stdcall AIL_register_EOB_callback(void* handle, void (__stdcall* cb)(
     g.eobCb = cb;
 }
 
+#ifndef FAKE_MSS_NO_LATENCY
 MSS int __stdcall AIL_digital_latency(void* driver) {
     (void)driver;
     return g.latencyRet;
 }
+#endif

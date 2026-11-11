@@ -184,3 +184,82 @@ add_custom_command(TARGET openbinkw32_realtests POST_BUILD
         $<TARGET_FILE_DIR:openbinkw32_realtests>/binkw32.pdb
     COMMENT "Copying binkw32.dll (+pdb) to real-device test directory"
 )
+
+# =============================================================================
+# Target 5: no-latency Miles fixture — MSS32.DLL WITHOUT _AIL_digital_latency@4
+#
+# binkw32 latches g_mssModule and every resolved _AIL_* entry point for the
+# life of the process (binkw32.c:1603-1665), so a binary that already drove
+# the full fake MSS32 (the API tests) can never observe the missing-export
+# fallback. This tiny binary runs in its own process with its own MSS32 build
+# (fake_mss32.c minus the latency export) to reach binkw32.c:1663-1664 and
+# the 64ms stub (1535-1538, called through DEVOPEN's digLatency call at 1574).
+# binkw32.dll + PDB are copied next to the exe: the loader must pick THIS
+# dll up, and OpenCppCoverage needs the PDB beside the loaded module.
+# =============================================================================
+add_executable(openbinkw32_nolat test_miles_nolat.cpp)
+target_include_directories(openbinkw32_nolat PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(openbinkw32_nolat PRIVATE _CRT_SECURE_NO_WARNINGS)
+target_compile_options(openbinkw32_nolat PRIVATE /W3 /WX-)
+target_link_libraries(openbinkw32_nolat PRIVATE GTest::gtest_main kernel32 user32)
+set_target_properties(openbinkw32_nolat PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_CURRENT_BINARY_DIR}/nolat
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG ${CMAKE_CURRENT_BINARY_DIR}/nolat
+)
+add_custom_command(TARGET openbinkw32_nolat POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:openbinkw32>
+        $<TARGET_FILE_DIR:openbinkw32_nolat>/binkw32.dll
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_PDB_FILE:openbinkw32>
+        $<TARGET_FILE_DIR:openbinkw32_nolat>/binkw32.pdb
+    COMMENT "Copying binkw32.dll (+pdb) to no-latency test directory"
+)
+
+add_library(fake_mss32_nolat SHARED fake_mss32.c)
+set_target_properties(fake_mss32_nolat PROPERTIES
+    OUTPUT_NAME MSS32
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_CURRENT_BINARY_DIR}/nolat
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG ${CMAKE_CURRENT_BINARY_DIR}/nolat
+)
+target_compile_definitions(fake_mss32_nolat PRIVATE FAKE_MSS_NO_LATENCY)
+target_compile_options(fake_mss32_nolat PRIVATE /W3 /WX-)
+add_dependencies(openbinkw32_nolat fake_mss32_nolat)
+
+add_test(NAME openbinkw32_nolat COMMAND openbinkw32_nolat)
+
+# =============================================================================
+# Target 6: audio-CS first-touch race — binkw32.c:72 wait branch
+#
+# g_audioCSState latches at 2 for the life of the process (nothing ever
+# resets the CRITICAL_SECTION), so the else at binkw32.c:71-72 is reachable
+# exactly once: the first-ever audio_cs_enter, and only if a second thread
+# loses the 0->1 CAS while the winner is inside InitializeCriticalSection.
+# Every other binary reaches that first touch single-threaded (its first
+# audio call runs alone), so this one pre-spins K workers on a go flag and
+# releases them together onto BinkSetSoundOnOff -> output_close -> :179.
+# Own process, own DLL copy: the CS state has to start at 0, and the PDB
+# next to the DLL is what lets OpenCppCoverage map :72 back to source.
+# =============================================================================
+add_executable(openbinkw32_csrace test_cs_race.cpp)
+target_include_directories(openbinkw32_csrace PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(openbinkw32_csrace PRIVATE
+    _CRT_SECURE_NO_WARNINGS
+    "BINK_TEST_DATA_DIR=\"${CMAKE_SOURCE_DIR}/third-party\""
+)
+target_compile_options(openbinkw32_csrace PRIVATE /W3 /WX-)
+# winmm: the waveOutGetNumDevs probe; dsound is deliberately not linked.
+target_link_libraries(openbinkw32_csrace PRIVATE
+    GTest::gtest_main openbinkw32 kernel32 user32 winmm
+)
+add_custom_command(TARGET openbinkw32_csrace POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:openbinkw32>
+        $<TARGET_FILE_DIR:openbinkw32_csrace>/binkw32.dll
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_PDB_FILE:openbinkw32>
+        $<TARGET_FILE_DIR:openbinkw32_csrace>/binkw32.pdb
+    COMMENT "Copying binkw32.dll (+pdb) to CS-race test directory"
+)
+
+add_test(NAME openbinkw32_csrace COMMAND openbinkw32_csrace)

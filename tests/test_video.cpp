@@ -338,3 +338,79 @@ TEST(Video, LogEnabledDecodeRunsEveryLogSite) {
     BinkFreeGlobals();
     EXPECT_EQ(g_binkLog, (FILE*)NULL) << "BinkFreeGlobals must close the log";
 }
+
+// ============================================================================
+// BinkGetRects flag gates (binkw32.c:3546-3549): BINKFROMMEMORY bails before
+// anything else, the skipped-status gate (u[217]) returns 0 ahead of the
+// count cache, and flag 0x80000 lifts that gate so the cache answers.
+// ============================================================================
+
+TEST(Video, GetRectsSkipStatusGateReturnsZeroUnlessFlagged) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/bik_gray_flag.bik", BINK_TEST_FIXTURE_DIR);
+    FILE* probe = fopen(path, "rb");
+    if (!probe)
+        GTEST_SKIP() << "bik_gray_flag.bik not present at " << path;
+    fclose(probe);
+
+    HBINK b = BinkOpen(path, 0);
+    ASSERT_NE(b, (HBINK)NULL);
+
+    u32* u = (u32*)b;
+    u[45] = 7;                       // count cache primed
+    u[217] = 1;                      // skipped status set
+
+    EXPECT_EQ(BinkGetRects(b, 0x4000000), 0) << "BINKFROMMEMORY gate first";
+    EXPECT_EQ(BinkGetRects(b, 0), 0) << "u[217] gate fires before the cache";
+    EXPECT_EQ(BinkGetRects(b, 0x80000), 7) << "0x80000 lifts the gate";
+    u[217] = 0;
+    EXPECT_EQ(BinkGetRects(b, 0), 7) << "cache answer with the gate clear";
+
+    BinkClose(b);
+}
+
+// ============================================================================
+// BinkGetRects emit scale (binkw32.c:3603-3610): a BINKWIDTHDOUBLING open
+// lands 0x40000000 in u[159] through the main BinkCopyToBuffer latch, the
+// emit loop then doubles x/w AND y/h, and the LABEL_37 clamps fold the
+// result back into the handle's unpadded W/H (w == W for a full-frame rect
+// whether or not the handle itself was doubled).
+// ============================================================================
+
+TEST(Video, GetRectsScaleWidthDoublingDoublesAndClamps) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/bik_gray_flag.bik", BINK_TEST_FIXTURE_DIR);
+    FILE* probe = fopen(path, "rb");
+    if (!probe)
+        GTEST_SKIP() << "bik_gray_flag.bik not present at " << path;
+    fclose(probe);
+
+    HBINK b = BinkOpen(path, BINKWIDTHDOUBLING);
+    ASSERT_NE(b, (HBINK)NULL);
+
+    BINKSUMMARY summary;
+    memset(&summary, 0, sizeof(summary));
+    BinkGetSummary(b, &summary);
+    const int w = summary.Width, h = summary.Height;
+    const int pitch = (w * 2 + 15) & ~15;
+    void* buffer = malloc((size_t)pitch * h);
+    ASSERT_NE(buffer, (void*)NULL);
+
+    ASSERT_EQ(BinkDoFrame(b), 0);
+    // Main copy path latches (OpenFlags & 0x70030000) | copyFlags into
+    // u[159] — GetRects reads that back as its emit scale.
+    s32 cr = BinkCopyToBuffer(b, buffer, pitch, h, 0, 0, BINKSURFACE565);
+    ASSERT_TRUE(cr == 0 || cr == 1) << "copy=" << cr;
+
+    s32 nr = BinkGetRects(b, 0);      // cache miss -> emit loop, scale 0x4
+    EXPECT_EQ(nr, 1) << "keyframe bounding box is one rect";
+
+    u32* u = (u32*)b;
+    EXPECT_EQ(u[13], 0u) << "doubled x of the full-frame rect";
+    EXPECT_EQ(u[15], u[0]) << "doubled+clamped w == handle W";
+    EXPECT_EQ(u[14], 0u) << "doubled y of the full-frame rect";
+    EXPECT_EQ(u[16], u[1]) << "doubled+clamped h == handle H";
+
+    free(buffer);
+    BinkClose(b);
+}
