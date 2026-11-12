@@ -4,6 +4,7 @@
 
 #include "binkw32.h"
 #include "bink_config.h"
+#include "bink_log.h"
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>

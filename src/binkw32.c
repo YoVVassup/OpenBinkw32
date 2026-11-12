@@ -2362,6 +2362,32 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
         }
     }
 
+    // orig 10008559-10008582 (BinkOpen): one contiguous Y|U|V block sized
+    // from the PADDED dims (padW*padH + 2*(padW/2)*(padH/2)), allocated
+    // BEFORE the ring/staging buffers and with NO initialization — fresh
+    // pages read as zeros, a small reused chunk keeps whatever heap garbage
+    // it already held. +0xBC remembers the block base (orig's plane table
+    // base) so close frees it exactly once. padW/padH come from u[51]/u[52]
+    // (+0xCC/+0xD0) — the header-based padded dims orig uses; the handle's
+    // Width/Height may already be doubled by the scale-open modes
+    // (bink_container.c:317-320) while the native frame stays undoubled.
+    {
+        u32 padW = ((u32*)bink)[51];
+        u32 padH = ((u32*)bink)[52];
+        if (padW > 0 && padH > 0) {
+            u32 ySz = padW * padH;
+            u32 uvSz = (padW >> 1) * (padH >> 1);
+            u8* block = (u8*)bink_malloc(ySz + 2 * uvSz);
+            if (block) {
+                ((u32*)bink)[0xBC / 4] = (u32)(uintptr_t)block;  // orig +0xBC
+                bink->yStride = (int)padW;
+                bink->uvStride = (int)(padW >> 1);
+                bink->YPlane = block;
+                bink->UPlane = block + ySz;
+                bink->VPlane = block + ySz + uvSz;
+            }
+        }
+    }
     ((s32*)bink)[564/4] = 1;
     // orig 10008810..10008A62 (BinkOpen tail): pick the sound track, then hand
     // the handle's +0x2A8 block to the registered DEVOPEN so it can install
@@ -2551,6 +2577,31 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
         }
     }
     ((u32*)bink)[141] = 1;   // orig LABEL_84 (:14551) +564 set alongside twoframes
+    // orig 100087BE-100087C8: sub_10008AF0(bink, 1) stages frame0 into the
+    // +264 staging buffer BEFORE the ring prewarm — a file-backed non-preload
+    // open does a direct read_block from the still-empty ring, walking filePos
+    // to FrameOffsets[1], so the prewarm refills from there (open-time EOF
+    // threshold = offs[1] + ring capacity — 198748 on the fuzz corpus, not
+    // 180 + capacity). The bytes are discarded — our DoFrame reads frame0
+    // itself — only the io state has to match orig. Preload/memory opens skip
+    // it (8AF0 serves those from +264 with no io traffic).
+    if (!((u32*)bink)[66] && bink->FileHandle &&
+        bink->FrameOffsets && bink->NumFrames) {
+        u32 abs0 = (bink->FrameOffsets[0] & ~1u) + bink->HandleBaseOffset;
+        u32 end0 = (bink->NumFrames > 1)
+                 ? ((bink->FrameOffsets[1] & ~1u) + bink->HandleBaseOffset)
+                 : bink->FileSize;
+        u32 sz0 = end0 - abs0;
+        if (sz0 > 0 && sz0 < 1024u * 1024u) {
+            u8* tmp = (u8*)bink_malloc(sz0);
+            if (tmp) {
+                bink->io.read_block(&bink->io, 0,
+                    (int8_t*)(intptr_t)(u32)(abs0 - bink->io.baseOffset),
+                    tmp, sz0);
+                bink_free(tmp);
+            }
+        }
+    }
     ((u32*)bink)[146] = (u32)RADTimerRead() - openT0;
     // Orig LABEL_84 (:14554-14560): synchronous ring prewarm, sampled after
     // the open time. Skipped when the payload is preloaded (+264 held) or
@@ -2619,6 +2670,31 @@ void __stdcall BinkClose(HBINK bink) { LOG_ORD(16);
 
 
     bink_container_close(bink);
+
+    // The open-time Y|U|V block (+0xBC) is freed once here. Publication may
+    // have transferred pointers INTO the block to dec->pubY/pubU/pubV
+    // (binkw32.c:3198) — clear those first so decoder_free doesn't free an
+    // interior pointer, then null the publication fields when they still
+    // reference the block.
+    if (((u32*)bink)[0xBC / 4]) {
+        u8* blk = (u8*)(uintptr_t)((u32*)bink)[0xBC / 4];
+        u32 padW = ((u32*)bink)[51];   // +0xCC header-based padded width
+        u32 padH = ((u32*)bink)[52];   // +0xD0 header-based padded height
+        u8* bend = blk + padW * padH + 2u * ((padW >> 1) * (padH >> 1));
+        if (bink->VideoDecoder) {
+            BINKVIDEODECODER* d = (BINKVIDEODECODER*)bink->VideoDecoder;
+            if (d->pubY >= blk && d->pubY < bend) d->pubY = NULL;
+            if (d->pubU >= blk && d->pubU < bend) d->pubU = NULL;
+            if (d->pubV >= blk && d->pubV < bend) d->pubV = NULL;
+        }
+        if (bink->YPlane >= blk && bink->YPlane < bend) {
+            bink->YPlane = NULL;
+            bink->UPlane = NULL;
+            bink->VPlane = NULL;
+        }
+        bink_free(blk);
+        ((u32*)bink)[0xBC / 4] = 0;
+    }
 
     // orig batch-alloc ties the7 realtime rings (+608..+632) to the handle
     // block freed at :16031; free our single ring block via u[152] (base).
@@ -2887,6 +2963,16 @@ static s32 bink_do_frame_impl(HBINK bink) {
     // BackReadTime (io+56), not IdleReadTime (io+52).
     bink->io.prefetchFlag = 1;
     bink_realtime_rings_snapshot(bink, t0);
+    // orig 10009D7E-10009D92: entry latch — a past-EOF read anywhere earlier
+    // (bg prefetch, NextFrame/Goto-time frame read) latches ReadError, and
+    // DoFrame then reports it as return 1. The latch path leaves prefetchFlag
+    // set and skips the u[45]/stats/FrameNum tail — the last decoded frame
+    // stays current, which is what GetRects must still serve (orig cutA:
+    // doC=1, rects from the pre-error frame).
+    if (bink->io.eofFlag)
+        bink->ReadError = 1;
+    if (bink->ReadError)
+        return 1;
 
     BINKVIDEODECODER* dec = (BINKVIDEODECODER*)bink->VideoDecoder;
     if (g_binkLog) {
@@ -2986,9 +3072,22 @@ static s32 bink_do_frame_impl(HBINK bink) {
                         // fields since the +0x110 embed). seekPos is kept
                         // relative to the io base (+120) so a BinkSetFileOffset
                         // override still lands on absOffset.
-                        bink->io.read_block(&bink->io, (int)bink->FrameNum,
+                        DWORD got = bink->io.read_block(&bink->io, (int)bink->FrameNum,
                             (int8_t*)(intptr_t)(u32)(absOffset - bink->io.baseOffset),
                             frameBuf, frameSize);
+                        // orig performs frame reads ahead of DoFrame
+                        // (sub_10008AF0 from NextFrame/Goto) and only latches
+                        // the short read at the next DoFrame entry; our read
+                        // lands here instead, so re-check right after it: a
+                        // truncated frame must never reach the decoder (no
+                        // map clear, no audio decode, no LastDecoded) and
+                        // DoFrame reports the read error as return 1.
+                        if (got < frameSize) bink->io.eofFlag = 1;
+                        if (bink->io.eofFlag) bink->ReadError = 1;
+                        if (bink->ReadError) {
+                            bink_free(frameBuf);
+                            return 1;
+                        }
                         }
 
                         u8* videoData = frameBuf;

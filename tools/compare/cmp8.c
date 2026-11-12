@@ -32,6 +32,7 @@ int main(int argc, char** argv) {
     int om, cm, fails = 0, checked = 0, firstBad = 1;
     const char* origPath;
 
+    setvbuf(stdout, NULL, _IONBF, 0);
     if (argc < 3) { printf("usage: cmp8 <our dll> <file> [orig dll]\n"); return 2; }
     origPath = (argc > 3) ? argv[3] : getenv("BINK_ORIG_DLL");
     if (!origPath) origPath = "E:\\Git\\Proxy_Bink32w\\Real\\binkw32_1.0q.dll";
@@ -245,7 +246,7 @@ int main(int argc, char** argv) {
                         int diff;
                         size_t i;
                         o_goto(ho_b, f, 0); m_goto(hm_b, f, 0);
-                        o_do(ho_b); m_do(hm_b);
+        o_do(ho_b); m_do(hm_b);
                         {
                             int ro = o_rects ? o_rects(ho_b, 0) : -1;
                             int rm = m_rects ? m_rects(hm_b, 0) : -1;

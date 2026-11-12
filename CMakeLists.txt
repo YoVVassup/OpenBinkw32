@@ -112,6 +112,12 @@ target_link_libraries(test_dll_api PRIVATE kernel32)
 add_executable(cmp8 tools/compare/cmp8.c)
 target_link_libraries(cmp8 PRIVATE kernel32)
 
+# Differential fuzzer: our DLL vs orig 1.0q on mutated (damaged) inputs.
+# Child mode runs one API sequence under an exception filter; campaign mode
+# mutates corpus files with a seeded PRNG and diffs the result lines.
+add_executable(fuzz tools/fuzz/fuzz.c)
+target_link_libraries(fuzz PRIVATE kernel32)
+
 # DCT PCM dump tool — links the sources directly (like the unit tests) so it
 # can drive bink_audio_* on tracks the public BinkOpenTrack gate rejects: that
 # gate requires flags bit 15 (0x8000) and every DCT track (0x1000) lacks it,
