@@ -2052,6 +2052,46 @@ static BINK_NOINLINE void bink_realtime_rings_init(HBINK bink) {
     }
 }
 
+// orig sub_10008AF0 (hexrays :14766-14811): stage frame k into the +260
+// staging buffer and keep the staged-frame invariant (staged == FrameNum).
+// Preload/memory handles take the +264 branch (:14793) — +260 aliases the
+// payload, no io. File-backed handles read_block the frame into the
+// LargestFrame-sized +260 buffer (:14800). force=1 replicates 8AF0's
+// unconditional read (open, NextFrame, Goto's keyframe/quick sites);
+// force=0 lets Goto's catch-up loop skip a frame already held — orig's
+// Do/Next loop only reads what it does not have, and a re-read would
+// hard-seek the ring (goto1's lr/unrd move IS this read_block, there is
+// no separate goto seek).
+static void bink_stage_frame(HBINK bink, u32 k, int force) {
+    u32* u = (u32*)bink;
+    if (!bink->FrameOffsets || k >= bink->NumFrames) return;
+    if (u[66]) {
+        u32 off0 = bink->FrameOffsets[0] & ~1u;
+        u[65] = u[66] + ((bink->FrameOffsets[k] & ~1u) - off0);
+        bink->stagedFrame = (s32)k;
+        return;
+    }
+    if (!u[65] || !bink->FileHandle) return;   // staging never armed
+    if (!force && bink->stagedFrame == (s32)k) return;
+    {
+        u32 abs0 = (bink->FrameOffsets[k] & ~1u) + bink->HandleBaseOffset;
+        u32 abs1 = (bink->FrameOffsets[k + 1] & ~1u) + bink->HandleBaseOffset;
+        u32 sz = abs1 - abs0;
+        if (sz > 0) {
+            // orig passes sz straight through and trusts it to fit the LFS
+            // staging buffer; past-EOF frames of corrupt files carry bogus
+            // sizes, so cap the write — at EOF both variants consume the
+            // same bytes and latch the same short read.
+            u32 want = (sz < u[58]) ? sz : u[58];
+            DWORD got = bink->io.read_block(&bink->io, (int)k,
+                (int8_t*)(intptr_t)(u32)(abs0 - bink->io.baseOffset),
+                (void*)(uintptr_t)u[65], want);
+            if (got < sz) bink->io.eofFlag = 1;   // also set inside read_block
+        }
+        bink->stagedFrame = (s32)k;
+    }
+}
+
 // ============================================================================
 // Core API: Open/Close
 // ============================================================================
@@ -2072,7 +2112,9 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
 
     bink = (BINKSTRUCT*)bink_malloc(sizeof(BINKSTRUCT));
     if (!bink) {
-        BinkSetError("Out of memory");
+        // origref's only OOM string (10037CA8), pushed at the shared
+        // LABEL_76 — the 928-byte handle alloc at orig 100083AB lands there.
+        BinkSetError("Out of memory.");
         return NULL;
     }
     memset(bink, 0, sizeof(BINKSTRUCT));
@@ -2568,6 +2610,16 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
                     BINK_FFLUSH();
                 }
             } else {
+                // orig :14677 — the +260 staging buffer (LargestFrame bytes,
+                // 7D50 pushmalloc) that sub_10008AF0 reads frames into;
+                // allocated before the ring exactly like orig (7D50, then
+                // 8AC0 for +476). OOM degrades: u[65] stays 0 and DoFrame
+                // falls back to reading directly.
+                u32 lfs = u[58];
+                if (lfs) {
+                    u8* st = (u8*)bink_malloc(lfs);
+                    u[65] = (u32)(uintptr_t)st;
+                }
                 void* ring = bink_malloc(u[120]);
                 u[119] = (u32)(uintptr_t)ring; // orig +476 ring pointer
                 if (!ring) u[120] = 0;
@@ -2577,31 +2629,17 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
         }
     }
     ((u32*)bink)[141] = 1;   // orig LABEL_84 (:14551) +564 set alongside twoframes
-    // orig 100087BE-100087C8: sub_10008AF0(bink, 1) stages frame0 into the
-    // +264 staging buffer BEFORE the ring prewarm — a file-backed non-preload
-    // open does a direct read_block from the still-empty ring, walking filePos
-    // to FrameOffsets[1], so the prewarm refills from there (open-time EOF
-    // threshold = offs[1] + ring capacity — 198748 on the fuzz corpus, not
-    // 180 + capacity). The bytes are discarded — our DoFrame reads frame0
-    // itself — only the io state has to match orig. Preload/memory opens skip
-    // it (8AF0 serves those from +264 with no io traffic).
-    if (!((u32*)bink)[66] && bink->FileHandle &&
-        bink->FrameOffsets && bink->NumFrames) {
-        u32 abs0 = (bink->FrameOffsets[0] & ~1u) + bink->HandleBaseOffset;
-        u32 end0 = (bink->NumFrames > 1)
-                 ? ((bink->FrameOffsets[1] & ~1u) + bink->HandleBaseOffset)
-                 : bink->FileSize;
-        u32 sz0 = end0 - abs0;
-        if (sz0 > 0 && sz0 < 1024u * 1024u) {
-            u8* tmp = (u8*)bink_malloc(sz0);
-            if (tmp) {
-                bink->io.read_block(&bink->io, 0,
-                    (int8_t*)(intptr_t)(u32)(abs0 - bink->io.baseOffset),
-                    tmp, sz0);
-                bink_free(tmp);
-            }
-        }
-    }
+    // orig 100087BE-100087C8: sub_10008AF0(bink, 1) stages frame0 BEFORE the
+    // ring prewarm. Preload/memory handles take the +264 branch (:14793) —
+    // +260 aliases the payload, no io. A file-backed non-preload open does a
+    // direct read_block from the still-empty ring into the +260 staging
+    // buffer, walking filePos to FrameOffsets[1], so the prewarm refills
+    // from there (open-time EOF threshold = offs[1] + ring capacity — 198748
+    // on the fuzz corpus, not 180 + capacity). The bytes are KEPT: DoFrame
+    // serves frame0 from +260 with no io, exactly like orig (the old
+    // tmp+free copy made DoFrame re-read frame0 and hard-seek the ring).
+    bink->stagedFrame = -1;
+    bink_stage_frame(bink, 0, 1);
     ((u32*)bink)[146] = (u32)RADTimerRead() - openT0;
     // Orig LABEL_84 (:14554-14560): synchronous ring prewarm, sampled after
     // the open time. Skipped when the payload is preloaded (+264 held) or
@@ -3050,7 +3088,16 @@ static s32 bink_do_frame_impl(HBINK bink) {
                     u32 preload = ((u32*)bink)[66];
                     u8* frameBuf;
                     int frameOwned = 1;
-                    if (preload) {
+                    if (((u32*)bink)[65] &&
+                        bink->stagedFrame == (s32)bink->FrameNum) {
+                        // orig sub_10008AF0 (:14793/:14800): DoFrame consumes
+                        // the frame staged in +260 — no io at decode time
+                        // (open/NextFrame/Goto did the read). Short reads
+                        // latched eofFlag at stage time; the entry latch
+                        // (:2972) turns that into return 1 before we get here.
+                        frameBuf = (u8*)(uintptr_t)((u32*)bink)[65];
+                        frameOwned = 0;
+                    } else if (preload) {
                         // orig sub_10008AF0 (hexrays :14793): preloaded
                         // files hand back a pointer into the +264 staging
                         // buffer — no copy, no io traffic.
@@ -3218,6 +3265,17 @@ static s32 bink_do_frame_impl(HBINK bink) {
                         dec->dirtyMap = (u[141] && dmap) ? dmap : NULL;
                         dec->dirtyStride = (int)u[56];
                         dec->dirtyRows = (int)(u[52] >> 4);
+                        // origref BinkDoFrame :9F61-9FA0 — pacing wait: one
+                        // Sleep(1) when threaded IO left the ring under 75%
+                        // full ((unread+1)*100/(available+1) < 75), yielding
+                        // a timer tick so the bg thread prefetches before the
+                        // decode. NOTHREADEDIO / preload / inRead skip it;
+                        // single call, no recheck loop.
+                        if (!(bink->OpenFlags & BINKNOTHREADEDIO) &&
+                            !((u32*)bink)[66] && !bink->io.inReadFlag &&
+                            (bink->io.unread + 1) * 100u /
+                                (bink->io.available + 1) < 75)
+                            Sleep(1);
                         bink_video_decoder_decode_frame(dec, &bs, isKeyframe);
                         dec->dirtyMap = NULL;
                         u32 tVideo = (u32)RADTimerRead();
@@ -3323,6 +3381,10 @@ void __stdcall BinkNextFrame(HBINK bink) { LOG_ORD(33);
     if (bink->FrameNum >= (s32)bink->NumFrames) {
         bink->FrameNum = 0;
     }
+    // orig :15844 — sub_10008AF0(a1, FrameNum): stage the frame the next
+    // DoFrame will decode (the read sits inside the prefetchFlag window so
+    // bg counts it as BackReadTime, exactly like orig).
+    bink_stage_frame(bink, (u32)bink->FrameNum, 1);
     bink->io.prefetchFlag = 0;   // orig :15845
 }
 
@@ -3383,7 +3445,8 @@ s32 __stdcall BinkGoto(HBINK bink, s32 frame, s32 flags) { LOG_ORD(30);
     if (target < 0) target = 0;
     if (bink->NumFrames > 0 && target >= (s32)bink->NumFrames)
         target = (s32)bink->NumFrames - 1;
-    if (flags & 1) {  // BINKGOTOQUICK: position only
+    if (flags & 1) {  // BINKGOTOQUICK — orig :15963: 8AF0(clamped) stages target
+        bink_stage_frame(bink, (u32)target, 1);   // 8AF0 always reads (no cache)
         bink->LastFrameNum = bink->FrameNum + 1;
         bink->FrameNum = (u32)target;
 #ifdef USE_FFMPEG
@@ -3397,6 +3460,8 @@ s32 __stdcall BinkGoto(HBINK bink, s32 frame, s32 flags) { LOG_ORD(30);
         return 0;
     }
     if ((s32)bink->FrameNum == target) {
+        // orig :15970 early-out — no 8AF0: staged already holds target
+        // (invariant staged == FrameNum), so no io either.
         bink->io.prefetchFlag = 0;   // orig :15967 (LABEL_15)
         return (s32)bink->NumFrames;
     }
@@ -3412,28 +3477,38 @@ s32 __stdcall BinkGoto(HBINK bink, s32 frame, s32 flags) { LOG_ORD(30);
         return 0;
     }
 #endif
-    // Ensure decoder references hold frame target-1 so the next BinkDoFrame
-    // decodes target exactly once (rewind to keyframe when going backwards,
-    // when nothing was decoded yet, or when target is already decoded).
+    // orig :15972-15979 (hr_close.txt): keyframe re-sync — when going
+    // backwards, or when the target's keyframe sits ahead of the current
+    // position, 8AF0 stages the keyframe first (goto1's lr/unrd move IS
+    // this read_block's hard seek; there is no separate goto seek). If the
+    // keyframe IS the target we are done. Otherwise fall into the Do/Next
+    // catch-up loop: every NextFrame stages the following frame, so goto
+    // ends holding frame target in +260 with no explicit positioning.
     s32 ld = bink->LastDecoded;
-    if (ld != target - 1) {
-        s32 first;
-        if (ld >= 0 && ld < target - 1) {
-            first = ld + 1;  // continue forward from last decoded frame
-        } else {
-            first = target;  // rewind to nearest keyframe at or before target
-            if (bink->FrameOffsets) {
-                while (first > 0 && !(bink->FrameOffsets[first] & 1)) first--;
-            }
+    s32 kf = target;
+    if (bink->FrameOffsets)
+        while (kf > 0 && !(bink->FrameOffsets[kf] & 1)) kf--;
+    s32 first;
+    if (target < (s32)bink->FrameNum || kf > (s32)bink->FrameNum) {
+        bink_stage_frame(bink, (u32)kf, 1);   // orig 8AF0(KeyFrame)
+        bink->FrameNum = (u32)kf;             // 8AF0: FrameNum = v2+1
+        if (kf == target) {
+            bink->io.prefetchFlag = 0;   // orig :15967 (LABEL_15)
+            return 0;
         }
-        g_gotoAudioSuppress = 1;
-        for (s32 k = first; k <= target - 1; k++) {
-            bink->FrameNum = (u32)k;
-            bink_do_frame_impl(bink);
-        }
-        g_gotoAudioSuppress = 0;
+        first = kf;
+    } else {
+        first = ld + 1;   // ld >= -1: continue from the last decoded frame
     }
+    g_gotoAudioSuppress = 1;
+    for (s32 k = first; k <= target - 1; k++) {
+        bink->FrameNum = (u32)k;
+        bink_stage_frame(bink, (u32)k, 0);   // cache: never re-read a held frame
+        bink_do_frame_impl(bink);
+    }
+    g_gotoAudioSuppress = 0;
     bink->FrameNum = (u32)target;
+    bink_stage_frame(bink, (u32)target, 0);  // orig's final NextFrame staged it
     bink->io.prefetchFlag = 0;          // orig :15990 (Goto tail)
     return 0;
 }
@@ -6872,3 +6947,5 @@ void __stdcall BinkUtilMutexDestroy(void* mutex) { if (mutex) CloseHandle(mutex)
 void __stdcall BinkUtilMutexLock(void* mutex) { if (mutex) WaitForSingleObject(mutex, INFINITE); }
 void __stdcall BinkUtilMutexLockTimeOut(void* mutex, u32 timeout) { if (mutex) WaitForSingleObject(mutex, timeout); }
 void __stdcall BinkUtilMutexUnlock(void* mutex) { if (mutex) ReleaseMutex(mutex); }
+
+

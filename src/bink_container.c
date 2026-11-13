@@ -254,7 +254,10 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
 
         if (!trackInfo || !bink->TrackSizes || !bink->TrackTypes ||
             !bink->TrackIDs || !bink->TrackMaxSizes) {
-            BinkSetError("Out of memory for audio track info.");
+            // origref has exactly one OOM string ("Out of memory.",10037CA8)
+            // reached from the shared LABEL_76 — every open alloc failure
+            // reports it, no per-site messages exist in the original.
+            BinkSetError("Out of memory.");
             if (trackInfo) bink_free(trackInfo);
             container_io_close(bink);
             return 0;
@@ -287,8 +290,7 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
 
     bink->FrameOffsets = (u32*)bink_malloc(indexSize);
     if (!bink->FrameOffsets) {
-        
-        BinkSetError("Out of memory for frame index.");
+        BinkSetError("Out of memory.");
         container_io_close(bink);
         return 0;
     }
@@ -306,6 +308,10 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
         container_io_close(bink);
         return 0;
     }
+    // orig keeps the frame-index pointer at +268 (u[67]) — sub_10008AF0
+    // (:14793/:14800) indexes through it. We read the named field, but the
+    // handle image has to carry the pointer like orig (probes flag +268).
+    ((u32*)bink)[67] = (u32)(uintptr_t)bink->FrameOffsets;
 
     if (bink->FrameOffsets[0] != 0) {
         bink->FileOffset = dataStart + (bink->FrameOffsets[0] & 0xFFFFFFFE);
@@ -330,7 +336,7 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
         if (!u[55]) {
             bink_free(bink->FrameOffsets);
             bink->FrameOffsets = NULL;
-            BinkSetError("Out of memory for dirty-rect map.");
+            BinkSetError("Out of memory.");
             container_io_close(bink);
             return 0;
         }
@@ -353,6 +359,15 @@ void bink_container_close(BINKSTRUCT* bink) {
     // never ran container_open, so io.read is NULL and close is a no-op.
     {
         u32* u = (u32*)bink;
+        // +260 staging buffer (orig 7D50 at open :14677). Orig BinkClose
+        // never radfree's it (leak); we free ours — but only when it is our
+        // own alloc: for preload/memory handles +260 points INTO +264 /
+        // the caller buffer and must not be touched.
+        if (u[65]) {
+            if (!u[66])
+                bink_free((void*)(uintptr_t)u[65]);
+            u[65] = 0;
+        }
         if (u[66]) {
             // orig BinkClose (:16014-16024): a held +264 is radfree'd only
             // when handle+32 does NOT carry BINKFROMMEMORY — for the memory

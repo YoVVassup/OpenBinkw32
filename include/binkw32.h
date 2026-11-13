@@ -290,7 +290,7 @@ typedef struct BINK {
 
     // ======================================================================
     // Private tail PAST the orig 0x3A0-byte handle image. malloc uses
-    // sizeof(BINKSTRUCT) = 0x414; the reported handle size stays 928:
+    // sizeof(BINKSTRUCT) = 0x418; the reported handle size stays 928:
     // u[142] (HighestMemAmount) and bink_compute_mem's site1 both use the
     // raw 0x3A0 like orig. These 29 fields used to live at +0x34..+0xAF;
     // the rects moved into that window, and the vacated 724..868 span is
@@ -302,6 +302,10 @@ typedef struct BINK {
 
     // Frame index table (follows in memory after this struct)
     u32* FrameOffsets;
+
+    // Frame currently held in the +260 staging buffer (orig sub_10008AF0
+    // keeps this implicit — staged frame == FrameNum); -1 = nothing staged.
+    s32 stagedFrame;
 
     // Track sizes
     u32* TrackSizes;
@@ -346,18 +350,18 @@ typedef struct BINK {
 
     // Frame data pointer
     u8* FrameData;
-    u32 FrameDataSize;       // tail ends at +1044 (0x414)
+    u32 FrameDataSize;       // tail ends at +1048 (0x418)
 } BINKSTRUCT;
 
 // The orig_x.dll BinkOpen copies exactly 0x3A0 bytes into the handle
 // (push 3A0h / rep movs with ecx=0E8h at 10008393-100083C0): that image
 // ends at LastDecoded and must stay byte-stable — rects, dev window and
 // orig-raw slots all live inside it. Our private fields sit in the tail
-// right after (malloc 0x414; reported handle size stays 0x3A0).
+// right after (malloc 0x418; reported handle size stays 0x3A0).
 static_assert(offsetof(BINKSTRUCT, BackgroundThread) == 0x3A0,
               "orig handle image must end at 0x3A0; private tail starts right after");
-static_assert(sizeof(BINKSTRUCT) == 0x414,
-              "BINKSTRUCT = orig 928-byte image + 116-byte private tail");
+static_assert(sizeof(BINKSTRUCT) == 0x418,
+              "BINKSTRUCT = orig 928-byte image + 120-byte private tail");
 
 /* 16bpp blit surface field layout (555/655/664/5551/4444); shared with the
    unit tests that verify the blit_row_16_* kernels. */
