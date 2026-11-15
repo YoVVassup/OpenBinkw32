@@ -72,10 +72,13 @@ TEST(VideoDecoder, KeyframeClearsReference) {
     BINKVIDEODECODER dec;
     bink_video_decoder_init(&dec, 64, 64, 30, 1);
 
-    // Fill refY with known pattern
+    // Distinct patterns: refY will be keyframe-cleared; yPlane survives as
+    // refY after the swap. Y-init is black (0) per orig parity (div_0002 F1
+    // type13 no-write cells show Y=0); keyframe still gray-fills refY to 128
+    // before swap.
     memset(dec.refY, 200, dec.yStride * 64);
+    memset(dec.yPlane, 50, dec.yStride * 64);
 
-    // Keyframe should clear ref buffers to 128 before swap
     uint8_t data[4] = {0x00, 0x00, 0x00, 0x00};
     BINKBITSTREAM bs = {0};
     bs.buffer = data;
@@ -84,15 +87,15 @@ TEST(VideoDecoder, KeyframeClearsReference) {
     int result = bink_video_decoder_decode_frame(&dec, &bs, 1); // keyframe=1
     EXPECT_EQ(result, 1);
 
-    // After swap + keyframe clear: old refY (200) → new yPlane, then cleared to 128
-    // Actually: keyframe clears refY BEFORE swap, so:
-    // refY cleared to 128 → swap → yPlane = old refY (was 200, but cleared before swap? No.)
-    // Let me trace: keyframe memset refY to 128, THEN swap: yPlane = tmpY (old refY=200)
-    // Wait - the swap happens AFTER the keyframe clear. So:
-    // 1. keyframe: memset(refY, 128) → refY is now 128
-    // 2. swap: tmpY = refY (128), refY = yPlane, yPlane = tmpY (128)
-    // So yPlane after decode = 128 (from cleared refY)
-    EXPECT_EQ(dec.yPlane[0], 128);
+    // Flow: keyframe clears refY 200→128, then swap (yPlane = cleared-128
+    // buffer, refY = old-yPlane-50 buffer). Empty bitstream yields block
+    // type 0 (SKIP, from the zeroed bundle), which copies refY(50) over
+    // yPlane. The old 200 pattern is gone from both planes — the keyframe
+    // clear ran; SKIP then overwrites yPlane with the pre-swap yPlane.
+    EXPECT_EQ(dec.yPlane[0], 50) << "SKIP copied old yPlane over cleared ref";
+    EXPECT_EQ(dec.refY[0], 50) << "refY holds old yPlane after swap";
+    EXPECT_NE(dec.yPlane[0], 200) << "keyframe cleared the old refY pattern";
+    EXPECT_NE(dec.refY[0], 200);
 
     bink_video_decoder_free(&dec);
 }
@@ -622,10 +625,12 @@ TEST(VideoDecoder, DecodePlaneScaledDefaultSubBlockUpscalesWithScaleBlock) {
 }
 
 // One row where BT/CLR/PAT/X/Y/RUN each overflow their bundle-data capacity
-// (t past data_end: [bt/clr/x/pat/run-reason] A guards), the SBT huff run
-// overruns its count (RLE guard), X takes the sign branch and RUN uses the
-// memset fill path — all guarded "continue" paths that only log. Caps at
+// (t past data_end: [bt/clr/x/pat/run-reason] A guards), X takes the sign
+// branch and RUN uses the memset fill path — all guarded "continue" paths
+// that only log and keep writing into the slack tail. Caps at
 // w=8: BT 516, SBT 516, CLR 640, PAT 528, X/Y 516, IDC/IEDC 1028, RUN 608.
+// SBT's RLE-overrun variant is NOT here: orig's counter (1000466E/100046A6)
+// never stops on a negative value, so that input walks off the buffer.
 TEST(VideoDecoder, DecodePlaneBundleCountOverflowGuardsLogAndContinue) {
     BINKVIDEODECODER dec;
     ASSERT_EQ(bink_video_decoder_init(&dec, 8, 8, 30, 1), 1);
@@ -633,7 +638,12 @@ TEST(VideoDecoder, DecodePlaneBundleCountOverflowGuardsLogAndContinue) {
     BitPacker p;
     PutTrees(p, 0);                                          // 92
     p.put(600, 10); p.put(1, 1); p.put(0, 4);                // BT  t=600 > cap 516
-    p.put(3, 9);  p.put(0, 1); p.put(15, 4);                 // SBT t=3 huff 15 -> run 32 > 3
+    // SBT: orig 1000466E `sub ebx,ecx` + 100046A6 `test ecx,ecx / jne` does NOT
+    // stop on a NEGATIVE count, so an RLE run past the remaining room walks the
+    // write cursor off the buffer until it faults. That path is reachable only
+    // with a corrupt stream and is covered by the differential fuzz corpus, not
+    // here — use t == run so the counter lands exactly on 0 and returns.
+    p.put(32, 9);  p.put(0, 1); p.put(15, 4);                // SBT t=32 huff 15 -> run 32
     p.put(700, 10); p.put(1, 1); p.put(0, 4); p.put(0, 4);   // CLR t=700 > cap 640
     p.put(600, 10);                                          // PAT t=600 > cap 528
     p.putZeroBytes(600);                                     // PAT huff payload: 600 x 8 bits

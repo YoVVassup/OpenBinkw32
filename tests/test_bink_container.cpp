@@ -1928,12 +1928,21 @@ TEST(BinkContainer, HandleModeParsesRealBikAndRecordsBaseOffset) {
 
 // ============================================================================
 // Track-info and frame-index allocation failures inside the container parser
-// (bink_container.c:230-236 and 259-264) — reached with a targeted failing
-// allocator: nt*12 bytes for the track record, (numFrames+1)*4 for the index.
+// (bink_container.c:230-236 and 286-296) — reached with a targeted failing
+// allocator: nt*12 bytes for the track record, align16((numFrames+1)*4)+992
+// for the frame index (orig's sub_10007D50 pool block plus its 32-byte-grid
+// pad, which is what sub_10008EF0's highest-1-second walk indexes into).
 // ============================================================================
 
 static void* fail_12_bytes(unsigned int size) { if (size == 12) return NULL; return malloc(size); }
-static void* fail_44_bytes(unsigned int size) { if (size == 44) return NULL; return malloc(size); }
+static unsigned int frame_index_alloc_size(unsigned int numFrames) {
+    unsigned int indexSize = (numFrames + 1) * 4u;
+    return ((indexSize + 15u) & ~15u) + 992u;
+}
+static void* fail_index_bytes(unsigned int size) {
+    if (size == frame_index_alloc_size(10)) return NULL;
+    return malloc(size);
+}
 static void plain_malloc_free(void* p) { free(p); }
 
 TEST(BinkContainer, TrackInfoAllocFailureFailsOpen) {
@@ -1953,9 +1962,9 @@ TEST(BinkContainer, FrameIndexAllocFailureFailsOpen) {
     char path[MAX_PATH];
     GetTempPathA(MAX_PATH, path);
     strcat_s(path, "test_fail_index.bik");
-    CreateMinimalBik(path, 8, 8, 10);       // index = (10+1)*4 = 44 bytes
+    CreateMinimalBik(path, 8, 8, 10);       // index = align16(11*4)+992 = 1040
 
-    RADSetMemory((void*)fail_44_bytes, (void*)plain_malloc_free);
+    RADSetMemory((void*)fail_index_bytes, (void*)plain_malloc_free);
     HBINK b = BinkOpen(path, 0);
     RADSetMemory(NULL, NULL);
     EXPECT_EQ(b, (HBINK)NULL);
@@ -2176,10 +2185,10 @@ TEST(BinkStats, GetRealtimeZeroBackReadRingReportsZeroDelta) {
 }
 
 // ============================================================================
-// Preload OOM degrade (binkw32.c:2526-2543): orig fails the open when the
-// staging tail can't be allocated; we degrade instead — io stays unarmed
-// (u[66] == 0) and read_block falls back to direct reads. The else-if body
-// needs g_binkLog for the diagnostic.
+// Preload OOM (binkw32.c:~2683): orig site3 bpopmalloc(tail)==NULL goes to
+// LABEL_76 OOM and fails the open (hexrays :14711-14717; div_0008 garbage
+// FrameOffsets[0] underflows tail to ~2.75GB). We match that hard failure
+// — no degrade to direct reads.
 // ============================================================================
 
 static unsigned g_oomTailSize;
@@ -2188,7 +2197,7 @@ static void* fail_tail_malloc(unsigned int size) {
     return malloc(size);
 }
 
-TEST(BinkOpenAlloc, PreloadOomDegradesToDirectReads) {
+TEST(BinkOpenAlloc, PreloadOomFailsOpenLikeOrig) {
     char path[MAX_PATH];
     GetTempPathA(MAX_PATH, path);
     strcat_s(path, "test_preload_oom.bik");
@@ -2203,26 +2212,13 @@ TEST(BinkOpenAlloc, PreloadOomDegradesToDirectReads) {
     ASSERT_GT(tail, 0u);
     BinkClose(probe);
 
-    // g_binkLog for the else-if body (2540/2542).
-    BinkFreeGlobals();
-    ASSERT_TRUE(SetEnvironmentVariableA("BINK_LOG", "1"));
-    bink_log_init();
-    SetEnvironmentVariableA("BINK_LOG", NULL);   // keep the rest of the run dark
-    ASSERT_NE(g_binkLog, (FILE*)NULL) << "bink_log_init did not open the log";
-
     g_oomTailSize = tail;
     RADSetMemory((void*)fail_tail_malloc, (void*)plain_free);
     HBINK b = BinkOpen(path, 0x2000);
     RADSetMemory(NULL, NULL);          // restore before any assertion
     g_oomTailSize = 0;
-    BinkFreeGlobals();                 // close the log before asserting
 
-    EXPECT_NE(b, (HBINK)NULL) << "degrade, not orig's hard open failure";
-    if (b) {
-        EXPECT_EQ(((u32*)b)[66], 0u) << "staging buffer never armed";
-        EXPECT_EQ(BinkDoFrame(b), 0) << "direct-read fallback still decodes";
-        BinkClose(b);
-    }
+    EXPECT_EQ(b, (HBINK)NULL) << "orig LABEL_76 OOM hard-fails the open";
     DeleteFileA(path);
 }
 

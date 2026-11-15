@@ -933,13 +933,25 @@ TEST(BinkBlit, Yv12ViaCopyToBuffer) {
     s32 result = BinkCopyToBuffer(bink, buffer, pitch, 8, 0, 0, BINKSURFACEYV12);
     EXPECT_EQ(result, 0);
 
-    // Gray fill decodes to neutral YUV: Y=128 with chroma at 128 as well.
-    EXPECT_EQ(buffer[0], 128);
-    EXPECT_EQ(buffer[7 * pitch + 7], 128);
-    const u8* vPlane = buffer + pitch * 8;
-    const u8* uPlane = vPlane + (pitch / 2) * 4;
-    EXPECT_EQ(vPlane[0], 128);
-    EXPECT_EQ(uPlane[0], 128);
+    // CreateMinimalBik carries no frame payload (both frame offsets are 0, so
+    // DoFrame's absOffset>0 gate skips decoding), so the surface holds the
+    // open-time Y|V|U block from binkw32.c:2421 — the same bytes orig serves
+    // from the 10008559-10008582 alloc. Orig itself AVs on this fixture
+    // (exc=C0000005) instead of producing a gray fill, so assert the YV12
+    // contract itself: a verbatim plane copy laid out exactly as
+    // blit_yuv_to_yv12 (bink_blit.c:206-225) does it, and YV12 ignores the
+    // dirty mask.
+    ASSERT_TRUE(bink->YPlane != NULL && bink->UPlane != NULL && bink->VPlane != NULL);
+    for (int row = 0; row < 8; row++)
+        EXPECT_EQ(0, memcmp(buffer + row * pitch, bink->YPlane + row * bink->yStride, 8));
+    const int vOff = pitch * 8;
+    const int uOff = vOff + ((((pitch >> 1) - 2 * (pitch & 1)) * 8) >> 1);
+    for (int row = 0; row < 4; row++) {
+        EXPECT_EQ(0, memcmp(buffer + vOff + row * (pitch / 2),
+                            bink->VPlane + row * bink->uvStride, 4));
+        EXPECT_EQ(0, memcmp(buffer + uOff + row * (pitch / 2),
+                            bink->UPlane + row * bink->uvStride, 4));
+    }
 
     free(buffer);
     BinkClose(bink);

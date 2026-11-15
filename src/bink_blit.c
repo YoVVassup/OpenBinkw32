@@ -1337,15 +1337,34 @@ static void blit_yuv_to_rgb565(BINKSTRUCT* bink, u8* dst, int pitch,
     if (y1 > srcH) y1 = srcH;
     if (rx < 0) rx = 0;
     if (ry < 0) ry = 0;
+    /* Grayscale: orig blit uses U=V=128 (neutral chroma) regardless of plane
+       content. On the skip-decode path the open-block planes are zeroed, but
+       orig still produces neutral-chroma output (div_0031: orig=0000 vs
+       ours=04C0 at Y=0/U=V=0). Force neutral here; on decoded frames the
+       planes are already 128, so this is a no-op for them. */
+    static u8 neutralChroma[8192];
+    static int neutralInit = 0;
+    if (gray && !neutralInit) {
+        memset(neutralChroma, 128, sizeof(neutralChroma));
+        neutralInit = 1;
+    }
     for (row = ry; row < y1; row++) {
         int dstRow = y + row;
         int uvRow = blit_uv_row(row);
         const u8* yLine = bink->YPlane + row * yS;
+        const u8* uPtr, *vPtr;
         u16* dstLine;
         if (dstRow < 0 || !yLine) continue;
         dstLine = (u16*)(dst + dstRow * pitch);
-        rowfn(yLine + rx, bink->UPlane + uvRow * uvS + (rx >> 1),
-            bink->VPlane + uvRow * uvS + (rx >> 1),
+        if (gray) {
+            /* All bytes are 128; rowfn indexes u0[col>>1] up to outW/2. */
+            uPtr = neutralChroma;
+            vPtr = neutralChroma;
+        } else {
+            uPtr = bink->UPlane + uvRow * uvS + (rx >> 1);
+            vPtr = bink->VPlane + uvRow * uvS + (rx >> 1);
+        }
+        rowfn(yLine + rx, uPtr, vPtr,
             dstLine, x + rx, x1 - rx, gray, row);
     }
 }

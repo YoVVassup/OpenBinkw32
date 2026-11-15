@@ -838,17 +838,26 @@ int read_bundle(BINKBITSTREAM* bs, BinkBundle* b, int bundle_num, BINKVIDEODECOD
 // (matches FFmpeg's read_block_types())
 // ============================================================================
 
+static const char* s_bundleTag = "?";   /* TEMP debug: set by decode_plane row loop */
+static unsigned char s_rowBlk[512];     /* TEMP debug: per-row block types */
+
 int read_block_types(BINKBITSTREAM* bs, BinkBundle* b) {
     int t, v;
 
     int last = 0;
-    const uint8_t* dec_end;
+    uint8_t* dst;
+    int count;
 
     CHECK_READ_VAL(bs, b, t);
+    // orig 10004547/10004549: cur_ptr = data, cur_dec = data + t — fixed for
+    // the whole call (never updated while decoding); the write cursor is a
+    // separate local. Loop counter lives at [esp+10h].
     b->cur_ptr = b->data;
-    b->cur_dec = b->data;
-    dec_end = b->cur_dec + t;
-    if (dec_end > b->data_end) {
+    b->cur_dec = b->data + t;
+    if (g_binkLog) { BINK_LOG("  fill %s t=%d pos=%d\n", s_bundleTag, t, bink_bs_bits_read(bs)); BINK_FFLUSH(); }
+    dst = b->data;
+    count = t;
+    if (b->cur_dec > b->data_end) {
         BINK_LOG( "  [bt-reason] A dec_end>data_end t=%d pos=%d (orig: no check, continue)\n",
             t, bink_bs_bits_read(bs));
         BINK_FFLUSH();
@@ -859,23 +868,28 @@ int read_block_types(BINKBITSTREAM* bs, BinkBundle* b) {
     }
     if (bs_getbit(bs)) {
         v = bs_getbits(bs, 4);
-        memset(b->cur_dec, v, t);
-        b->cur_dec += t;
+        memset(dst, v, t);
     } else {
-        while (b->cur_dec < dec_end) {
+        // orig 1000459A..100046A6: `count -= (v<12 ? 1 : run)` then
+        // `test ecx,ecx / jne` — a NEGATIVE count does NOT stop the loop, so a
+        // run longer than the remaining room keeps writing past data+t until
+        // the write faults (AV at 10004678 dword fill / 10004690 byte fill).
+        while (count != 0) {
             v = GET_HUFF(bs, b->tree);
             if (v < 12) {
                 last = v;
-                *b->cur_dec++ = v;
+                *dst++ = (uint8_t)v;
+                count--;
             } else {
                 int run = bink_rlelens[v - 12];
-                if (dec_end - b->cur_dec < run) {
+                if (t - (int)(dst - b->data) < run) {
                     BINK_LOG( "  [bt-reason] RLE overflow v=%d run=%d remaining=%d pos=%d (orig: no check, continue)\n",
-                        v, run, (int)(dec_end - b->cur_dec), bink_bs_bits_read(bs));
+                        v, run, t - (int)(dst - b->data), bink_bs_bits_read(bs));
                     BINK_FFLUSH();
                 }
-                memset(b->cur_dec, last, run);
-                b->cur_dec += run;
+                memset(dst, (uint8_t)last, run);
+                dst += run;
+                count -= run;
             }
         }
     }
@@ -2028,9 +2042,11 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
     for (by = 0; by < bh; by++) {
         {
         int _b0 = bink_bs_bits_read(bs);
+        s_bundleTag = "BT";
         if ((ret = read_block_types(bs, &dec->bundle[BINK_SRC_BLOCK_TYPES])) < 0) {
             BINK_LOG( "  row %d BT FAIL pos=%d bits_left=%d\n", by, _b0, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
         int _b1 = bink_bs_bits_read(bs);
+        s_bundleTag = "SBT";
         if ((ret = read_block_types(bs, &dec->bundle[BINK_SRC_SUB_BLOCK_TYPES])) < 0) {
             BINK_LOG( "  row %d SBT FAIL pos=%d bits_left=%d\n", by, _b1, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
         int _b2 = bink_bs_bits_read(bs);
@@ -2058,11 +2074,22 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
         int _b9 = bink_bs_bits_read(bs);
 
         }
+        if (g_binkLog) {
+            BinkBundle* tb = &dec->bundle[BINK_SRC_BLOCK_TYPES];
+            BINK_LOG("  row %d start pos=%d btPtr=%d btDec=%d\n", by, bink_bs_bits_read(bs),
+                     (int)(tb->cur_ptr ? tb->cur_ptr - tb->data : -1),
+                     (int)(tb->cur_dec ? tb->cur_dec - tb->data : -1));
+            BINK_FFLUSH();
+        }
         uint8_t* row_dst  = dst  + 8 * by * stride;
         uint8_t* row_prev = (prev ? prev : dst) + 8 * by * stride;
 
         for (bx = 0; bx < bw; bx++, row_dst += 8, row_prev += 8) {
+            int _bp0 = bink_bs_bits_read(bs);
+            int _bx0 = bx, _t0;
             blk = get_value(dec, BINK_SRC_BLOCK_TYPES);
+            _t0 = blk;
+            if (g_binkLog && bx < (int)(sizeof(s_rowBlk))) s_rowBlk[bx] = (unsigned char)blk;
 
             // 16x16 block type on odd line means part of already decoded block
             if (((by & 1) || (bx & 1)) && blk == BINK_SCALED) {
@@ -2243,7 +2270,14 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                 dec->bundle[BINK_SRC_COLORS].cur_ptr += 64;
                 break;
             default:
+                // blk > 9 (orig `cmp ecx,9 / ja 10002F66`): pure skip —
+                // pointer advances only, no pixel write, no mark.
                 break;
+            }
+            if (g_binkLog && bink_bs_bits_read(bs) != _bp0) {
+                BINK_LOG("  bp r=%d bx=%d t=%d %d..%d\n", by, _bx0, _t0,
+                         _bp0, bink_bs_bits_read(bs));
+                BINK_FFLUSH();
             }
             // BinkGetRects dirty map: every block that touched its cell marks
             // it (orig sub_10002860 marks per written block case; BINK_SKIP
@@ -2253,7 +2287,9 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
             // chroma blocks cover 8x8 chroma px = 16x16 luma (cell = bx, by).
             // Chroma SCALED spans 16x16 chroma = 2x2 cells: orig case1
             // dual-marks (bx, bx+1) on each of the two rows -> 4 cells.
-            if (markBlk != BINK_SKIP && dec->dirtyMap) {
+            // Unknown types (blk > 9) hit orig's `cmp ecx,9 / ja 10002F66`
+            // default: no pixel write, no map store -> unmarked.
+            if (markBlk != BINK_SKIP && markBlk <= BINK_RAW && dec->dirtyMap) {
                 int cx = isChroma ? markBx : (markBx >> 1);
                 int cy = isChroma ? markBy : (markBy >> 1);
                 int span = (isChroma && markBlk == BINK_SCALED) ? 2 : 1;
@@ -2265,6 +2301,13 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                     }
                 }
             }
+        }
+        if (g_binkLog) {
+            char seq[520]; int qi;
+            for (qi = 0; qi < bw && qi < 519; qi++) seq[qi] = "0123456789ABCDEF"[s_rowBlk[qi] & 15];
+            seq[qi] = 0;
+            BINK_LOG("  row %d blk=%s pos=%d\n", by, seq, bink_bs_bits_read(bs));
+            BINK_FFLUSH();
         }
     }
 
@@ -2309,10 +2352,16 @@ int bink_video_decoder_init(BINKVIDEODECODER* dec, int width, int height, int fp
         bink_video_decoder_free(dec);
         return 0;
     }
-    memset(dec->yPlane, 128, ySize);
+    // Y alloc init = black (0); chroma = 128 (neutral → Y=0/U=V=128 = RGB
+    // black). Keyframe path still gray-fills ref before swap, so F0 target
+    // is gray; F1 target (never keyframe-filled) keeps this alloc init.
+    // div_0002 F1 type13 cells show Y=0 on orig (no-write per `ja 10002F66`,
+    // so init shows through); div_0053 F2 target reuses F0's buffer and
+    // shows F0 content at type13 cells — both match with no-write + black Y.
+    memset(dec->yPlane, 0, ySize);
     memset(dec->uPlane, 128, uvSize);
     memset(dec->vPlane, 128, uvSize);
-    memset(dec->refY, 128, ySize);
+    memset(dec->refY, 0, ySize);
     memset(dec->refU, 128, uvSize);
     memset(dec->refV, 128, uvSize);
 
@@ -2392,6 +2441,13 @@ int bink_video_decoder_init(BINKVIDEODECODER* dec, int width, int height, int fp
             dec->bundle[i].data_end = tmp + offs[i] + sizes[i];
             dec->bundle[i].cur_dec  = NULL;
             dec->bundle[i].cur_ptr  = NULL;
+        }
+        if (g_binkLog) {
+            BINK_LOG("  bundle layout: wB=%u hB=%u v9=%u bump0=%u total=%u\n", wB, hB, v9, recSizes[0], total);
+            for (i = 0; i < BINK_NB_SRC; i++)
+                BINK_LOG("    bundle %d offs=%u size=%u end=%u\n", i, offs[i], sizes[i],
+                         (i + 1 < BINK_NB_SRC) ? offs[i + 1] : total - 8192u);
+            BINK_FFLUSH();
         }
     }
 

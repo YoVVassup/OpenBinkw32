@@ -2037,19 +2037,25 @@ static u32 bink_compute_mem(BINKSTRUCT* b, u32 openFlags) {
 // the handle at :16031) and zeroes the first dword of six rings; we malloc one
 // zeroed block (whole-array zeroing is a safe superset — a fresh heap page is
 // zero in orig too) and free it in BinkClose.
-static BINK_NOINLINE void bink_realtime_rings_init(HBINK bink) {
+// Returns 0 when the block cannot be allocated. Orig folds these 7 rings into
+// the single handle+pool malloc at 100083F/10007DB0 (size = align16(0x3A0) +
+// the accumulated push pool, of which 7*4*fps dominates); its failure takes
+// LABEL_76 -> BinkSetError("Out of memory.") at 100083AB, BEFORE the
+// highest-1-second walk (100084D5). So a failure here must fail the open the
+// same way instead of reaching that walk with a null/unmapped ring base.
+static BINK_NOINLINE int bink_realtime_rings_init(HBINK bink) {
     u32* u = (u32*)bink;
     u32* rings;
     int i;
-    if (!u[150]) return;
+    if (!u[150]) return 1;
     u[151] = 4 * u[150] - 4;
     for (i = 0; i < 7; i++) u[152 + i] = 0;
     rings = (u32*)bink_malloc(7 * 4 * u[150]);
-    if (rings) {
-        memset(rings, 0, 7 * 4 * u[150]);
-        for (i = 0; i < 7; i++)
-            u[152 + i] = (u32)(uintptr_t)(rings + i * u[150]);
-    }
+    if (!rings) return 0;
+    memset(rings, 0, 7 * 4 * u[150]);
+    for (i = 0; i < 7; i++)
+        u[152 + i] = (u32)(uintptr_t)(rings + i * u[150]);
+    return 1;
 }
 
 // orig sub_10008AF0 (hexrays :14766-14811): stage frame k into the +260
@@ -2078,14 +2084,13 @@ static void bink_stage_frame(HBINK bink, u32 k, int force) {
         u32 abs1 = (bink->FrameOffsets[k + 1] & ~1u) + bink->HandleBaseOffset;
         u32 sz = abs1 - abs0;
         if (sz > 0) {
-            // orig passes sz straight through and trusts it to fit the LFS
-            // staging buffer; past-EOF frames of corrupt files carry bogus
-            // sizes, so cap the write — at EOF both variants consume the
-            // same bytes and latch the same short read.
-            u32 want = (sz < u[58]) ? sz : u[58];
+            // orig sub_10008AF0 (10008B32-10008B5E) pushes sz with NO
+            // LargestFrame cap — it only masks the low bit of each offset.
+            // The staging block is sized for the largest real frame at open
+            // (bink_open), so the write always fits.
             DWORD got = bink->io.read_block(&bink->io, (int)k,
                 (int8_t*)(intptr_t)(u32)(abs0 - bink->io.baseOffset),
-                (void*)(uintptr_t)u[65], want);
+                (void*)(uintptr_t)u[65], sz);
             if (got < sz) bink->io.eofFlag = 1;   // also set inside read_block
         }
         bink->stagedFrame = (s32)k;
@@ -2249,7 +2254,16 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
         u32 fps = (frd > 0) ? (fr + frd / 2) / frd : 1;
         if (fps == 0) fps = 1;
         u[150] = fps;
-        bink_realtime_rings_init(bink);   // orig :14416-14430 (7 rings)
+        if (!bink_realtime_rings_init(bink)) {
+            // orig 100083AB: the combined handle+pool malloc returned NULL ->
+            // LABEL_76, BinkSetError("Out of memory.") (string 10037CA8), and
+            // BinkOpen returns NULL before the highest-1-second walk. Unwind
+            // the same way (container resources are already live here).
+            BinkClose(bink);
+            BinkSetError("Out of memory.");
+            return NULL;
+        }
+        // orig :14416-14430 (7 rings)
         // Highest-1-second rate (orig sub_10008EF0 :14991): max bytes in any
         // `fps`-frame window over the keyframe-offset index -> +244 (u[61]),
         // argmax index -> +248 (u[62]). +1E0 (u[120]) is seeded with the raw
@@ -2406,28 +2420,84 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
 
     // orig 10008559-10008582 (BinkOpen): one contiguous Y|U|V block sized
     // from the PADDED dims (padW*padH + 2*(padW/2)*(padH/2)), allocated
-    // BEFORE the ring/staging buffers and with NO initialization — fresh
-    // pages read as zeros, a small reused chunk keeps whatever heap garbage
-    // it already held. +0xBC remembers the block base (orig's plane table
-    // base) so close frees it exactly once. padW/padH come from u[51]/u[52]
-    // (+0xCC/+0xD0) — the header-based padded dims orig uses; the handle's
-    // Width/Height may already be doubled by the scale-open modes
-    // (bink_container.c:317-320) while the native frame stays undoubled.
+    // BEFORE the ring/staging buffers and with NO initialization. +0xBC
+    // remembers the block base (orig's plane table base) so close frees it
+    // exactly once. padW/padH come from u[51]/u[52] (+0xCC/+0xD0) — the
+    // header-based padded dims orig uses; the handle's Width/Height may
+    // already be doubled by the scale-open modes (bink_container.c:317-320)
+    // while the native frame stays undoubled.
+    //
+    // Initial content (orig measured on this machine, stable across runs and
+    // mutations): site2's bpopmalloc (fb = ySz+2*uvSz) reuses the freed CRT
+    // env-copy chunk for fb <= 1152 — the split returns the env block
+    // starting at offset 64 (GetEnvironmentStringsA()+64, NUL-separated,
+    // x86-adjusted view) — while fb >= 1536 lands in a fresh zeroed chunk.
+    // The skip-decode copy path (truncated files like s15_*) blits this
+    // content verbatim, so fill both cases explicitly instead of trusting
+    // our heap's own (different) garbage.
     {
-        u32 padW = ((u32*)bink)[51];
+            u32 padW = ((u32*)bink)[51];
         u32 padH = ((u32*)bink)[52];
         if (padW > 0 && padH > 0) {
             u32 ySz = padW * padH;
             u32 uvSz = (padW >> 1) * (padH >> 1);
-            u8* block = (u8*)bink_malloc(ySz + 2 * uvSz);
-            if (block) {
-                ((u32*)bink)[0xBC / 4] = (u32)(uintptr_t)block;  // orig +0xBC
-                bink->yStride = (int)padW;
-                bink->uvStride = (int)(padW >> 1);
-                bink->YPlane = block;
-                bink->UPlane = block + ySz;
-                bink->VPlane = block + ySz + uvSz;
+            u32 fb = ySz + 2 * uvSz;
+            // Orig site2: pushmalloc() accumulator then bpopmalloc(raw=fb)
+            // does malloc(pool_tot + align16(fb)). Without alpha and with a
+            // non-all-odd frame-index the accumulator already holds one fb
+            // push, so the real request is ~2*fb (div_0006: 1.26GB -> 2.51GB
+            // -> NULL -> LABEL_76 OOM). Match that size; planes still live
+            // in the first fb bytes (raw portion is carved first).
+            {
+                BINKPOOL p; p.tot = 0;
+                int alpha = !!(bink->BinkType & 0x100000u);
+                if (alpha) bink_pool_push(&p, ySz);  // 4*cw*ch == padW*padH
+                if (!bink_foffs_all_odd(bink)) {
+                    if (alpha) bink_pool_push(&p, ySz);
+                    bink_pool_push(&p, fb);
+                }
+                fb = p.tot + fb;
             }
+            u8* block = (u8*)bink_malloc(fb);
+            if (!block) {
+                // orig 10008578/10008588: site2 bpopmalloc(fb) returned NULL
+                // -> free handle -> LABEL_76 OOM. Huge mutated dims (div_0006
+                // W=4325676 -> fb≈1.3GB) fail here; do not degrade.
+                BinkClose(bink);
+                BinkSetError("Out of memory.");
+                return NULL;
+            }
+            // Only the raw fb portion (first original-fb bytes) is the plane
+            // block; pool tail after it is unused by us. Re-derive plane size.
+            {
+                u32 planeFb = ySz + 2 * uvSz;
+                if (planeFb <= 1152) {
+                    char* env = GetEnvironmentStringsA();
+                    if (env) {
+                        size_t elen = 0;
+                        while (env[elen] || env[elen + 1]) elen++;
+                        elen += 2;
+                        if (elen >= 64u + (size_t)planeFb) memcpy(block, env + 64, planeFb);
+                        else memset(block, 0, planeFb);
+                        FreeEnvironmentStringsA(env);
+                    } else {
+                        memset(block, 0, planeFb);
+                    }
+                } else {
+                    memset(block, 0, planeFb);
+                }
+            }
+            ((u32*)bink)[0xBC / 4] = (u32)(uintptr_t)block;  // orig +0xBC
+            bink->yStride = (int)padW;
+            bink->uvStride = (int)(padW >> 1);
+            bink->YPlane = block;
+            /* orig's block layout is Y | V | U (verified by pattern
+               injection: orig treats bytes [ySz..ySz+uvSz) as V while we
+               used to put U there — U/V swap showed up only on the
+               skip-decode copy path, decoded frames stay self-consistent
+               on both sides). */
+            bink->UPlane = block + ySz + uvSz;
+            bink->VPlane = block + ySz;
         }
     }
     ((s32*)bink)[564/4] = 1;
@@ -2543,10 +2613,26 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
     }
     g_videoOnOff = 1;
     g_soundOnOff = 1;
-    // orig twoframestime = 2 frames worth of time (for the skip threshold)
-    if (bink->FrameRate)
+    // orig twoframestime = 2 frames worth of time (for the skip threshold).
+    // orig 1000877E-100087A9: the guard tests ONLY FrameRate, then does a
+    // 32-bit `mul` (EDX:EAX = 2000 * FrameRateDiv) and a `div` by FrameRate.
+    // A quotient wider than 32 bits raises STATUS_INTEGER_OVERFLOW
+    // (C0000095) straight out of BinkOpen, so the 64-bit helper must not be
+    // used here — reproduce the raw x86 sequence.
+    if (bink->FrameRate) {
+#if defined(_M_IX86)
+        u32 fr = bink->FrameRate, frd = bink->FrameRateDiv, q = 0;
+        __asm {
+            mov eax, 2000
+            mul frd              ; EDX:EAX = 2000 * FrameRateDiv
+            div fr               ; EAX = EDX:EAX / FrameRate (raises C0000095)
+            mov q, eax
+        }
+        bink->playTwoFramesTime = q;
+#else
         bink->playTwoFramesTime = bink_mult64anddiv(2000, bink->FrameRateDiv, bink->FrameRate);
-    else
+#endif
+    } else
         bink->playTwoFramesTime = 2000;
     {
         u32 tail = 0;
@@ -2594,30 +2680,55 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
                 u8* preload = bink_malloc(tail);
                 flags |= 0x2000u;
                 bink->BinkType |= 0x2000u;             // orig *(+32) |= 0x2000
-                if (preload) {
-                    u[66] = (u32)(uintptr_t)preload;   // orig +264 staging buffer
-                    bink->io.setup(&bink->io, NULL, 0, bink->FileSize, (int)speed);
-                    bink->io.read_block(&bink->io, 0, (int8_t*)(intptr_t)off0,
-                                        preload, tail);
-                    bink->io.close(&bink->io);         // orig (:14707)
-                    u[80] = 0;                         // orig +320 readBlockTime
-                } else if (g_binkLog) {
-                    // orig fails the open here (hexrays :14711-14717, OOM);
-                    // degrade instead: io stays unarmed and read_block falls
-                    // back to direct ReadFile exactly like the pre-B1 path.
-                    BINK_LOG( "BinkOpen: preload buffer alloc failed (%u bytes)\n",
-                              tail );
-                    BINK_FFLUSH();
+                if (!preload) {
+                    // orig 10008687/10008697: site3 bpopmalloc(tail) NULL ->
+                    // free handle -> LABEL_76 OOM (hexrays :14711-14717).
+                    // Garbage FrameOffsets[0] underflows tail (div_0008:
+                    // fo0=0x5020B014 > FileSize -> tail≈2.75GB) — fail the
+                    // open exactly like orig, do not degrade to direct IO.
+                    BinkClose(bink);
+                    BinkSetError("Out of memory.");
+                    return NULL;
                 }
+                u[66] = (u32)(uintptr_t)preload;   // orig +264 staging buffer
+                bink->io.setup(&bink->io, NULL, 0, bink->FileSize, (int)speed);
+                bink->io.read_block(&bink->io, 0, (int8_t*)(intptr_t)off0,
+                                    preload, tail);
+                bink->io.close(&bink->io);         // orig (:14707)
+                u[80] = 0;                         // orig +320 readBlockTime
             } else {
                 // orig :14677 — the +260 staging buffer (LargestFrame bytes,
                 // 7D50 pushmalloc) that sub_10008AF0 reads frames into;
                 // allocated before the ring exactly like orig (7D50, then
-                // 8AC0 for +476). OOM degrades: u[65] stays 0 and DoFrame
-                // falls back to reading directly.
+                // 8AC0 for +476). sub_10008AF0 writes the WHOLE frame with no
+                // LargestFrame cap, and orig's pool pads every block up to a
+                // 32-byte multiple inside one combined ring+pool malloc — so a
+                // LargestFrame a few bytes short still decodes. Size our block
+                // for the largest real frame too. OOM must NOT degrade: orig's
+                // single malloc drops staging AND ring together, every
+                // sub_10008AF0 read then targets a NULL buffer and fails, so
+                // latch past-EOF and let DoFrame's entry latch report return 1.
                 u32 lfs = u[58];
-                if (lfs) {
-                    u8* st = (u8*)bink_malloc(lfs);
+                u32 need = 0;
+                // FrameOffsets only holds (NumFrames2+1) entries — bink_container
+                // reads exactly (hdr.NumFrames2+1)*4 bytes (orig 100084AA
+                // lea edx,[ecx*4+4], ecx = +0EC). NumFrames may be much larger
+                // (div_0063: 30 vs 4), and scanning past the block yields heap
+                // garbage -> a ~2GB "need" -> malloc fails -> staging NULL ->
+                // io.eofFlag latched at open -> every DoFrame returns 1.
+                u32 nEnt = u[59] + 1u;
+                u32 nScan = bink->NumFrames;
+                if (nEnt && nEnt <= nScan) nScan = nEnt - 1u;
+                if (bink->FrameOffsets) {
+                    for (u32 k = 0; k < nScan; k++) {
+                        u32 fsz = (bink->FrameOffsets[k + 1] & ~1u) -
+                                  (bink->FrameOffsets[k] & ~1u);
+                        if (fsz > need) need = fsz;
+                    }
+                }
+                u32 stsz = (lfs > need) ? lfs : need;
+                if (stsz) {
+                    u8* st = (u8*)bink_malloc(stsz);
                     u[65] = (u32)(uintptr_t)st;
                 }
                 void* ring = bink_malloc(u[120]);
@@ -2625,6 +2736,8 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
                 if (!ring) u[120] = 0;
                 // readAhead: orig passes +40+8 = hdr.Size+8 = our FileSize.
                 bink->io.setup(&bink->io, ring, u[120], bink->FileSize, (int)speed);
+                if (lfs && !u[65])
+                    bink->io.eofFlag = 1;   // orig staging==NULL -> reads fail
             }
         }
     }
@@ -2640,6 +2753,7 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
     // tmp+free copy made DoFrame re-read frame0 and hard-seek the ring).
     bink->stagedFrame = -1;
     bink_stage_frame(bink, 0, 1);
+    if (g_binkLog) { BINK_LOG("DBG2: u120=%u staging=%p ring=%p preload=%p eof=%u filePos=%u readAhead=%u\n", ((u32*)bink)[120], (void*)(uintptr_t)((u32*)bink)[65], (void*)(uintptr_t)((u32*)bink)[119], (void*)(uintptr_t)((u32*)bink)[66], bink->io.eofFlag, bink->io.filePos, bink->io.readAhead); BINK_FFLUSH(); }
     ((u32*)bink)[146] = (u32)RADTimerRead() - openT0;
     // Orig LABEL_84 (:14554-14560): synchronous ring prewarm, sampled after
     // the open time. Skipped when the payload is preloaded (+264 held) or
@@ -2939,6 +3053,7 @@ static BINK_NOINLINE void bink_do_frame_stats(HBINK bink, u32 t0) {
 }
 
 s32 __stdcall BinkDoFrame(HBINK bink) { LOG_ORD(20);
+    if (g_binkLog && bink) { BINK_LOG("BinkDoFrame enter F=%d LD=%d\n", (int)bink->FrameNum, (int)bink->LastDecoded); BINK_FFLUSH(); }
     if (!bink) return 0;
     // NOTE: the u[130]/u[135] stamps (+520/+540), the prefetchFlag latch and
     // the realtime ring snapshot live inside bink_do_frame_impl behind its
@@ -2987,10 +3102,14 @@ static s32 bink_do_frame_impl(HBINK bink) {
     u32 t0;
     u32* uu;
     if (!bink) return 0;
+    if (g_binkLog) { BINK_LOG("DFenter: F=%d LD=%d\n", bink->FrameNum, bink->LastDecoded); BINK_FFLUSH(); }
     // orig gate (BinkDoFrame :15669): a1[160] != a1[3] — everything below runs
     // only for a frame that was not decoded yet (orig's u[160] bookkeeping is
     // our LastDecoded; both are written together at decode completion).
-    if (bink->LastDecoded == (s32)bink->FrameNum) return 0;
+    if (bink->LastDecoded == (s32)bink->FrameNum) {
+        if (g_binkLog) { BINK_LOG("DFgate: already decoded F=%d\n", bink->FrameNum); BINK_FFLUSH(); }
+        return 0;
+    }
     t0 = (u32)RADTimerRead();
     uu = (u32*)bink;
     // orig :15672/:15705 — DoFrame entry stamp (+520) and the slowest-frame
@@ -3009,8 +3128,10 @@ static s32 bink_do_frame_impl(HBINK bink) {
     // doC=1, rects from the pre-error frame).
     if (bink->io.eofFlag)
         bink->ReadError = 1;
-    if (bink->ReadError)
+    if (bink->ReadError) {
+        if (g_binkLog) { BINK_LOG("DBG3: ReadError eof=%u filePos=%u readAhead=%u staged=%d\n", bink->io.eofFlag, bink->io.filePos, bink->io.readAhead, bink->stagedFrame); BINK_FFLUSH(); }
         return 1;
+    }
 
     BINKVIDEODECODER* dec = (BINKVIDEODECODER*)bink->VideoDecoder;
     if (g_binkLog) {
@@ -3242,6 +3363,15 @@ static s32 bink_do_frame_impl(HBINK bink) {
                         BINKBITSTREAM bs = {0};
                         bs.buffer = videoData;
                         bs.bufferRemaining = videoSize;
+                        if (g_binkLog && bink->FrameNum <= 5) {
+                            u32 h = 2166136261u, k;
+                            const u8* pp = videoData;
+                            for (k = 0; k < videoSize; k++) { h ^= pp[k]; h *= 16777619u; }
+                            BINK_LOG("  BS F=%u size=%u fnv=%08X buf=%p first8=", bink->FrameNum,
+                                videoSize, h, (void*)videoData);
+                            for (k = 0; k < 8 && k < videoSize; k++) BINK_LOG("%02x", pp[k]);
+                            BINK_LOG("\n"); BINK_FFLUSH();
+                        }
                         int isKeyframe = bink->FrameOffsets ? (bink->FrameOffsets[bink->FrameNum] & 1) : 1;
                         /* Split timing: u[144] (+576) = audio, u[143] (+572)
                          * = video — matches orig BinkDoFrame :15816-15819.

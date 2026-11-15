@@ -284,16 +284,27 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
     }
 
     // Read frame index table
-    u32 indexSize = (bink->NumFrames + 1) * 4;
+    u32 indexSize = (hdr.NumFrames2 + 1) * 4;
     u32 dataStart = headerSize + indexSize;
     
 
-    bink->FrameOffsets = (u32*)bink_malloc(indexSize);
+    // Orig's frame index sits in a sub_10007D50 pool block of
+    // align16(indexSize) plus a 32-byte-grid pad of 0..992 bytes, carved out
+    // of fresh (zero) pool memory. sub_10008EF0's highest-1-second walk reads
+    // fo[i+fps] across the whole NumFrames range, which runs past the entries
+    // the file actually carries whenever NumFrames2 < NumFrames (div_0063: 4
+    // vs 30) — there it must see zeros, not heap garbage, or `best` becomes a
+    // multi-GB bogus IO size that forces the preload path and latches EOF on
+    // the short file. div_0003 (NumFrames = 9699358) still reaches ~38MB past
+    // the block and faults exactly like orig.
+    u32 indexCap = ((indexSize + 15u) & ~15u) + 992u;
+    bink->FrameOffsets = (u32*)bink_malloc(indexCap);
     if (!bink->FrameOffsets) {
         BinkSetError("Out of memory.");
         container_io_close(bink);
         return 0;
     }
+    memset(bink->FrameOffsets, 0, indexCap);
 
     // Orig reads the frame index through io->read too (hexrays :14560-14597,
     // seekPos=-1) — no +308/+316 tally there, so drop the manual accounting.
