@@ -838,9 +838,6 @@ int read_bundle(BINKBITSTREAM* bs, BinkBundle* b, int bundle_num, BINKVIDEODECOD
 // (matches FFmpeg's read_block_types())
 // ============================================================================
 
-static const char* s_bundleTag = "?";   /* TEMP debug: set by decode_plane row loop */
-static unsigned char s_rowBlk[512];     /* TEMP debug: per-row block types */
-
 int read_block_types(BINKBITSTREAM* bs, BinkBundle* b) {
     int t, v;
 
@@ -854,7 +851,6 @@ int read_block_types(BINKBITSTREAM* bs, BinkBundle* b) {
     // separate local. Loop counter lives at [esp+10h].
     b->cur_ptr = b->data;
     b->cur_dec = b->data + t;
-    if (g_binkLog) { BINK_LOG("  fill %s t=%d pos=%d\n", s_bundleTag, t, bink_bs_bits_read(bs)); BINK_FFLUSH(); }
     dst = b->data;
     count = t;
     if (b->cur_dec > b->data_end) {
@@ -2042,11 +2038,9 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
     for (by = 0; by < bh; by++) {
         {
         int _b0 = bink_bs_bits_read(bs);
-        s_bundleTag = "BT";
         if ((ret = read_block_types(bs, &dec->bundle[BINK_SRC_BLOCK_TYPES])) < 0) {
             BINK_LOG( "  row %d BT FAIL pos=%d bits_left=%d\n", by, _b0, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
         int _b1 = bink_bs_bits_read(bs);
-        s_bundleTag = "SBT";
         if ((ret = read_block_types(bs, &dec->bundle[BINK_SRC_SUB_BLOCK_TYPES])) < 0) {
             BINK_LOG( "  row %d SBT FAIL pos=%d bits_left=%d\n", by, _b1, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
         int _b2 = bink_bs_bits_read(bs);
@@ -2089,7 +2083,6 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
             int _bx0 = bx, _t0;
             blk = get_value(dec, BINK_SRC_BLOCK_TYPES);
             _t0 = blk;
-            if (g_binkLog && bx < (int)(sizeof(s_rowBlk))) s_rowBlk[bx] = (unsigned char)blk;
 
             // 16x16 block type on odd line means part of already decoded block
             if (((by & 1) || (bx & 1)) && blk == BINK_SCALED) {
@@ -2301,13 +2294,6 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                     }
                 }
             }
-        }
-        if (g_binkLog) {
-            char seq[520]; int qi;
-            for (qi = 0; qi < bw && qi < 519; qi++) seq[qi] = "0123456789ABCDEF"[s_rowBlk[qi] & 15];
-            seq[qi] = 0;
-            BINK_LOG("  row %d blk=%s pos=%d\n", by, seq, bink_bs_bits_read(bs));
-            BINK_FFLUSH();
         }
     }
 
