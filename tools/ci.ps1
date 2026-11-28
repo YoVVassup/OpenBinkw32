@@ -3,7 +3,7 @@
 #
 # A plain run now performs BOTH phases:
 #   1. normal Release build + full ctest
-#   2. AddressSanitizer build + unit/API tests (memory-regression gate)
+#   2. AddressSanitizer build + every sanitizer-relevant test binary
 #
 # Usage:
 #   .\tools\ci.ps1                       # normal + ASan phases
@@ -75,10 +75,11 @@ function Invoke-Phase {
             $hadAsanOptions = Test-Path Env:\ASAN_OPTIONS
             $oldAsanOptions = $env:ASAN_OPTIONS
             $env:ASAN_OPTIONS = "allocator_may_return_null=1:quarantine_size_mb=64"
-            # test_bink_player/test_dll_api/realtests are long-running or
-            # device-bound and add no sanitizer signal beyond these two.
+            # Every gtest binary that exercises the instrumented library; only
+            # test_bink_player (long CLI run) and test_dll_api (loader probe)
+            # stay out, they add no sanitizer signal beyond these.
             & $ctest -C $Config --output-on-failure `
-                -R "^(openbinkw32_tests|openbinkw32_apitests)$"
+                -R "^(openbinkw32_tests|openbinkw32_apitests|openbinkw32_realtests|openbinkw32_nolat|openbinkw32_csrace)$"
             $code = $LASTEXITCODE
             if ($hadAsanOptions) { $env:ASAN_OPTIONS = $oldAsanOptions }
             else { Remove-Item Env:\ASAN_OPTIONS -ErrorAction SilentlyContinue }
@@ -98,10 +99,10 @@ if (-not $Asan) {
     $ranNormal = $true
 }
 if (-not $SkipAsan) {
-    # Build only what the ASan gate runs; the player/realtests targets add
-    # minutes of instrumented compile time for no extra coverage here.
+    # Build the whole ASan gate; test_bink_player/test_dll_api stay out (see
+    # the ctest filter above).
     Invoke-Phase -Label "ASan" -Dir $buildAsan -IsAsan $true `
-        -Targets @("openbinkw32_tests", "openbinkw32_apitests")
+        -Targets @("openbinkw32_tests", "openbinkw32_apitests", "openbinkw32_realtests", "openbinkw32_nolat", "openbinkw32_csrace")
 }
 
 # --- Optional byte-exact comparison vs orig ---

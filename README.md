@@ -57,14 +57,16 @@ use-after-free и перекрывающиеся `memcpy`. ASan несовмес
 cmake -B build-asan -G "Visual Studio 18 2026" -A Win32 -DENABLE_ASAN=ON
 cmake --build build-asan --config Release
 cd build-asan
-ctest -C Release --output-on-failure -R "^(openbinkw32_tests|openbinkw32_apitests)$"
+ctest -C Release --output-on-failure -R "^(openbinkw32_tests|openbinkw32_apitests|openbinkw32_realtests|openbinkw32_nolat|openbinkw32_csrace)$"
 ```
 
 Два теста `HugeHeight*` пропускаются под ASan: 32-битный процесс не может
 зарезервировать shadow-память под их многогигабайтные запросы.
 
 Обычный прогон `tools\ci.ps1` теперь выполняет обе фазы — Release + полный
-ctest и ASan + unit/API-тесты, — поэтому регрессии памяти ловятся автоматически:
+ctest и ASan + все тестовые бинарники (unit, API, real-file, no-latency, CS-race;
+только `test_bink_player` и `test_dll_api` остаются вне гейта), — поэтому
+регрессии памяти ловятся автоматически:
 
 ```powershell
 .\tools\ci.ps1            # Release-тесты + ASan-гейт
