@@ -100,6 +100,83 @@ TEST(BinkBlit, Rgb565ViaCopyToBuffer) {
     DeleteFileA(path);
 }
 
+// Wrapped dirty map (u[56]*u[52] overflows in u32) + masked blit path: the
+// scatter must walk only bink_dirty_map_rows_i() rows, never u[52]>>4. We
+// build a 640-byte map (32 rows x 20 cells) whose u[52] (padded height) is
+// huge so u[52]>>4 ~67M, while bink_dirty_map_bytes() wraps to 640.
+// bink->Height stays 1<<20 (fits in int) so the loop ends on the allocation
+// bound rather than an int overflow; only cell (0,0) is dirty, so the scatter
+// lands in the 16-row output buffer. Before the fix the row count came from
+// u[52]>>4 and the loop read past the 640-byte map (ASan heap-overflow).
+TEST(BinkBlit, MaskedBlitWrappedDirtyMapStaysInBounds) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_blit_wrappedmask.bik");
+    CreateMinimalBik(path, 320, 16);
+
+    HBINK bink = BinkOpen(path, 0);
+    ASSERT_NE(bink, (HBINK)NULL) << BinkGetErrorString();
+
+    u32* u = (u32*)bink;
+    // stride u[56]=20 for width 320. 1073742336 = 512 + 1*2^30: u[52]>>4
+    // ~67M, but (20*u)>>4 wraps to 640 (32 rows).
+    u[52] = 1073742336u;
+    u8* map = (u8*)calloc(1, 640);
+    ASSERT_NE(map, (u8*)NULL);
+    if (u[55]) free((void*)(uintptr_t)u[55]);
+    u[55] = (u32)(uintptr_t)map;
+    u[57] = 640;
+
+    // Small native height: no int overflow; partial-bottom breaks at 1<<20.
+    bink->Height = 1 << 20;
+    int yS = (320 + 15) & ~15;
+    int uvS = yS >> 1;
+    int uvH = (16 + 1) / 2;
+    bink->yStride = yS;
+    bink->uvStride = uvS;
+    bink->YPlane = (u8*)calloc((size_t)yS * 16, 1);
+    bink->UPlane = (u8*)calloc((size_t)uvS * uvH, 1);
+    bink->VPlane = (u8*)calloc((size_t)uvS * uvH, 1);
+    ASSERT_NE(bink->YPlane, (u8*)NULL);
+    ASSERT_NE(bink->UPlane, (u8*)NULL);
+    ASSERT_NE(bink->VPlane, (u8*)NULL);
+    memset(bink->YPlane, 128, (size_t)yS * 16);
+    memset(bink->UPlane, 128, (size_t)uvS * uvH);
+    memset(bink->VPlane, 128, (size_t)uvS * uvH);
+
+    // Exactly one dirty cell so the mask gate is taken and only cell (0,0)
+    // is scattered (ry = 0), staying inside the 16-row output buffer.
+    memset(map, 0, 640);
+    map[0] = 1;
+
+    const int pitch = (320 * 2 + 15) & ~15;
+    u8* buffer = (u8*)calloc(1, (size_t)pitch * 16);
+    ASSERT_NE(buffer, (u8*)NULL);
+
+    s32 result = BinkCopyToBuffer(bink, buffer, pitch, 16, 0, 0, BINKSURFACE565);
+    EXPECT_EQ(result, 0);
+
+    u16* pixels = (u16*)buffer;
+    int allZero = 1;
+    for (int i = 0; i < 16; i++) if (pixels[i] != 0) { allZero = 0; break; }
+    EXPECT_EQ(allZero, 0);
+
+    u8* yp = bink->YPlane;
+    u8* up = bink->UPlane;
+    u8* vp = bink->VPlane;
+    bink->YPlane = NULL;
+    bink->UPlane = NULL;
+    bink->VPlane = NULL;
+    u[55] = 0;
+    free(map);
+    free(buffer);
+    free(yp);
+    free(up);
+    free(vp);
+    BinkClose(bink);
+    DeleteFileA(path);
+}
+
 TEST(BinkBlit, Rgb24ViaCopyToBuffer) {
     char path[MAX_PATH];
     GetTempPathA(MAX_PATH, path);
