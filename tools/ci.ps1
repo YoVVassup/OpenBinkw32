@@ -31,6 +31,19 @@ $root = Split-Path -Parent $PSScriptRoot
 $build = Join-Path $root "build"
 $buildAsan = Join-Path $root "build-asan"
 
+# The ASan phase builds and runs exactly these binaries, so the build target
+# list and the ctest filter cannot drift apart. test_bink_player (long CLI
+# run) and test_dll_api (loader probe) stay out: no sanitizer signal beyond
+# these. README's ASan section uses the same filter as a literal command.
+$asanTests = @(
+    "openbinkw32_tests",
+    "openbinkw32_apitests",
+    "openbinkw32_realtests",
+    "openbinkw32_nolat",
+    "openbinkw32_csrace"
+)
+$asanTestFilter = "^(" + ($asanTests -join "|") + ")$"
+
 function Fail($msg) { Write-Host "CI FAIL: $msg" -ForegroundColor Red; exit 1 }
 
 if ($Asan -and $SkipAsan) { Fail "-Asan and -SkipAsan are mutually exclusive" }
@@ -75,11 +88,7 @@ function Invoke-Phase {
             $hadAsanOptions = Test-Path Env:\ASAN_OPTIONS
             $oldAsanOptions = $env:ASAN_OPTIONS
             $env:ASAN_OPTIONS = "allocator_may_return_null=1:quarantine_size_mb=64"
-            # Every gtest binary that exercises the instrumented library; only
-            # test_bink_player (long CLI run) and test_dll_api (loader probe)
-            # stay out, they add no sanitizer signal beyond these.
-            & $ctest -C $Config --output-on-failure `
-                -R "^(openbinkw32_tests|openbinkw32_apitests|openbinkw32_realtests|openbinkw32_nolat|openbinkw32_csrace)$"
+            & $ctest -C $Config --output-on-failure -R $asanTestFilter
             $code = $LASTEXITCODE
             if ($hadAsanOptions) { $env:ASAN_OPTIONS = $oldAsanOptions }
             else { Remove-Item Env:\ASAN_OPTIONS -ErrorAction SilentlyContinue }
@@ -99,10 +108,7 @@ if (-not $Asan) {
     $ranNormal = $true
 }
 if (-not $SkipAsan) {
-    # Build the whole ASan gate; test_bink_player/test_dll_api stay out (see
-    # the ctest filter above).
-    Invoke-Phase -Label "ASan" -Dir $buildAsan -IsAsan $true `
-        -Targets @("openbinkw32_tests", "openbinkw32_apitests", "openbinkw32_realtests", "openbinkw32_nolat", "openbinkw32_csrace")
+    Invoke-Phase -Label "ASan" -Dir $buildAsan -IsAsan $true -Targets $asanTests
 }
 
 # --- Optional byte-exact comparison vs orig ---

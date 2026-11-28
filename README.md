@@ -28,7 +28,7 @@ cmake --build build --config Release
 
 ## Тестирование
 
-Четыре независимых бинарника (каждый — отдельный процесс, потому что
+Семь независимых бинарников (каждый — отдельный процесс, потому что
 устройства waveOut/DirectSound/DirectDraw и sound-драйвер Bink —
 process-wide одноразовые переключатели):
 
@@ -37,6 +37,9 @@ process-wide одноразовые переключатели):
 | `openbinkw32_tests` | Unit-тесты. Исходники компилируются напрямую, без DLL. Внутренние алгоритмы: контейнер, blit, bitstream, Huffman, RDFT, VLC, декодер видео. |
 | `openbinkw32_apitests` | API через `LoadLibraryA` + `GetProcAddress`. Экспорты DLL, waveOut-вывод, Miles-загрузчик (fake MSS32.DLL). |
 | `openbinkw32_realtests` | DirectSound / DirectDraw на живом оборудовании. Пропускаются на WDDM/виртуалках без устройств. |
+| `openbinkw32_nolat` | Miles-загрузчик против `MSS32.DLL` без `_AIL_digital_latency@4`: fallback на 64-мс заглушку и скриптованные отказы `memAlloc`. Своя копия DLL и свой `MSS32.DLL`. |
+| `openbinkw32_csrace` | Гонка первого обращения к аудио-CS: K потоков одновременно вызывают `BinkSetSoundOnOff(b, 0)`. |
+| `test_dll_api` | Смоук загрузчика: `LoadLibraryA("binkw32.dll")`, резолв экспортов по имени и ординалу, открытие файла. |
 | `test_bink_player` | Декодирование реального `.bik` через DLL, покадровый прогон. |
 
 Запуск всех через CTest:
