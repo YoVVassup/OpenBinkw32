@@ -9,6 +9,9 @@
 #include <stdio.h>
 #include <string.h>
 
+// bink_container.c — dirty-map row bound shared by every consumer.
+int bink_dirty_map_rows_i(const BINKSTRUCT* bink);
+
 static BINK_NOINLINE int clamp(int v) {
     return v < 0 ? 0 : (v > 255 ? 255 : v);
 }
@@ -59,8 +62,12 @@ static BINK_NOINLINE void yuv_to_rgb(int y, int u, int v, int* r, int* g, int* b
    lookup path cannot drift from the reference. yr depends only on luma Y; the
    four chroma terms depend only on V or U. Per-pixel work is 4 table lookups
    + 2 adds + clamp — no multiply or divide. */
-static int g_blit_yr[256];        /* yr indexed by raw Y (NO upper clamp, as yuv_to_rgb) */
-static int g_blit_yr_gray[256];   /* grayscale blit yr; the Y=229 entry is 247, not 248 */
+static int g_blit_yr[256];        /* yr indexed by raw Y (NO upper clamp, as yuv_to_rgb);
+                                    ALSO the grayscale blit table for the tail pixels
+                                    (col >= W&~7 or row >= H&~1: unmasked >>2) */
+static int g_blit_yr_gray[256];   /* grayscale blit yr, MAIN 8x2-block body only; the
+                                    Y=229 entry is 247, not 248 (tail reads g_blit_yr:
+                                    248) */
 static int g_blit_trv[256], g_blit_tgv[256], g_blit_tgu[256], g_blit_tbu[256];
 static int g_blit_ready = 0;
 
@@ -88,8 +95,9 @@ void blit_init_tables(void) {
         g_blit_tbu[i] = (-8460928 + 66101 * i) / 32768;
     }
     for (i = 0; i < 256; ++i) g_blit_yr_gray[i] = g_blit_yr[i];
-    /* BINKGRAYSCALE parity: orig's grayscale blit reads 247 for Y=229 while its
-       color blit reads the natural 248. Proven on the same content twice —
+    /* BINKGRAYSCALE parity: orig's grayscale BODY blit reads 247 for Y=229
+       while its color blit reads the natural 248 (and so does the grayscale
+       tail, see blit_yuv_to_rgb565). Proven on the same content twice —
        bik_1.0m (color, 42 px at Y=229) matches only with 248, bik_gray_flag
        (grayscale, 34 px at Y=229, neutral chroma) matches only with 247; every
        other luma level agrees on both paths, so this is a single-entry delta. */
@@ -164,13 +172,16 @@ static BINK_NOINLINE void blit_row_565_27g(const u8* yLine, const u8* u0, const 
 
 void blit_row_565_tbl(const u8* yLine, const u8* u0, const u8* v0,
     u16* dstLine, int x0, int outW, int gray, int y0) {
-    /* Grayscale (BINKGRAYSCALE) 565 green: the low bit is dropped AFTER the
-       >>2, so the 6-bit green is always EVEN and saturates at 62, never 63.
-       Verified on all 2304000 px of the grayscale corpus: orig G6 == (our
-       unmasked G6 & ~1) on every pixel (our value is orig+1). Masking the
-       8-bit green BEFORE the shift is NOT equivalent: it leaves 63 reachable
-       and diverges for every clamped green >= 252 (Y >= 233 on neutral
-       chroma). R/B come from the chroma tables and already match. */
+    /* Grayscale (BINKGRAYSCALE) 565 green, BODY pixels only (gray=1): the low
+       bit is dropped AFTER the >>2, so the 6-bit green is always EVEN and
+       saturates at 62, never 63. Masking the 8-bit green BEFORE the shift is
+       NOT equivalent: it leaves 63 reachable and diverges for every clamped
+       green >= 252 (Y >= 233 on neutral chroma).
+       The caller (blit_yuv_to_rgb565) splits grayscale rows: the main body
+       [0, W&~7) x [0, H&~1) is blitted with gray=1, everything outside
+       (orig's scalar tail) with gray=0, which selects g_blit_yr -> plain
+       unmasked >>2 (e.g. Y=229 -> 62, not 60). R/B come from the chroma
+       tables and match on both paths. */
     const int* yrTab = gray ? g_blit_yr_gray : g_blit_yr;
     int gshift = 2;
     int col;
@@ -2191,7 +2202,7 @@ static void blit_scatter_region(u8* dst, int pitch, int x, int y, const u8* src,
 /* Masked blit driver: orig CopyToBuffer mask-switch (:15206-15426).
    Gate in bink_blit_to_buffer has already verified:
      - flags sign bit clear (v8 >= 0), surf not P8/YV12,
-     - the dirty map (u[55], stride u[56], size u[57]) contains at least
+     - the dirty map (u[55], stride u[56], bytes u[57]) contains at least
        one zero byte (clean cell -> strlen(map) < mapSz in orig).
    Only cells whose map byte is nonzero are written; clean cells keep the
    caller's dest bytes byte-for-byte.
@@ -2318,16 +2329,19 @@ void bink_blit_to_buffer(BINKSTRUCT* bink, void* buffer, int pitch,
        the dirty map has a zero byte (strlen(map) < mapSz) -> mask blit;
        else fall through to the full blit. YV12 ignores the mask in orig
        (mask-switch and full-switch share LABEL_78); P8 is a no-op in both.
-       Map: u[55] ptr, u[56] stride (== u[51]>>4), u[57] size (== cellsX*
-       cellsY), 1 = dirty, 0 = clean. memchr is bounded to mapSz — safer
-       than orig's strlen which relies on the sentinel at map[mapSz]. */
+       Map: u[55] ptr, u[56] stride (== u[51]>>4), u[57] byte count (the
+       same bink_dirty_map_bytes() the allocation uses), 1 = dirty, 0 =
+       clean. memchr is bounded to mapSz — safer than orig's strlen which
+       relies on the sentinel at map[mapSz]. Cell rows come from
+       bink_dirty_map_rows_i(), not u[52]>>4: a wrapped map has fewer. */
     if ((s32)flags >= 0 && surf != BINKSURFACEP8 && surf != BINKSURFACEYV12) {
         u32* u = (u32*)bink;
         const u8* map = (const u8*)(uintptr_t)u[55];
         u32 mapSz = u[57];
         if (map && mapSz && memchr(map, 0, (size_t)mapSz)) {
             bink_blit_masked_cells(bink, buffer, pitch, height, x, y, flags,
-                mode, surf, map, (int)u[56], (int)u[56], (int)(u[52] >> 4));
+                mode, surf, map, (int)u[56], (int)u[56],
+                bink_dirty_map_rows_i(bink));
             return;
         }
     }
