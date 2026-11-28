@@ -14,6 +14,8 @@
 #
 # Env:
 #   BINK_ORIG_DLL   path to the proprietary orig binkw32 1.0q DLL for cmp8.
+#                   Default: E:\ or I:\Git\Proxy_Bink32w\Real\binkw32_1.0q.dll,
+#                   whichever exists (the checkout has moved between drives).
 #
 # Exit code 0 = all green; non-zero = any step failed.
 # =============================================================================
@@ -117,7 +119,20 @@ if ($Cmp8) {
         Write-Host "cmp8 skipped: -Asan mode has no normal build" -ForegroundColor Yellow
     } else {
         Write-Host "== cmp8 (byte-exact vs orig) ==" -ForegroundColor Cyan
-        if (-not $OrigDll) { $OrigDll = "E:\Git\Proxy_Bink32w\Real\binkw32_1.0q.dll" }
+        if (-not $OrigDll) {
+            # The orig DLL sits in the sibling Proxy_Bink32w checkout, which has
+            # lived on E: and now on I:; take the first one that exists.
+            foreach ($candidate in @(
+                "E:\Git\Proxy_Bink32w\Real\binkw32_1.0q.dll",
+                "I:\Git\Proxy_Bink32w\Real\binkw32_1.0q.dll"
+            )) {
+                if (Test-Path $candidate) { $OrigDll = $candidate; break }
+            }
+            if (-not $OrigDll) {
+                Fail "orig DLL not found on E:\ or I:\Git\Proxy_Bink32w\Real (set BINK_ORIG_DLL or pass -OrigDll)"
+            }
+            Write-Host "orig DLL: $OrigDll"
+        }
         if (-not (Test-Path $OrigDll)) { Fail "orig DLL not found: $OrigDll (set BINK_ORIG_DLL or pass -OrigDll)" }
         $ourDll = Join-Path $build "bin\$Config\binkw32.dll"
         if (-not (Test-Path $ourDll)) { Fail "our DLL not built: $ourDll" }

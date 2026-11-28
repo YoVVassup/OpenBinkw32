@@ -96,14 +96,21 @@ cd build\Release
 ### Сравнение с оригиналом (cmp8)
 
 `tools/compare/` содержит утилиты для байт-в-байт сверки с orig 1.0q
-(`E:\Git\Proxy_Bink32w\Real\binkw32_1.0q.dll`). Ключевой прогон —
-320 комбинаций (8 open × [4 surface × 8 copy + YV12 × 8]):
+(`E:\` или `I:\Git\Proxy_Bink32w\Real\binkw32_1.0q.dll` — берётся первый
+существующий; другой путь — через `-OrigDll`/`BINK_ORIG_DLL`). Ключевой прогон —
+1529 проверок: 320 статических (8 open × [4 surface × 8 copy + YV12 × 8]),
+600 multiframe (300 goto-кадров × [rects + байт-в-байт]) и 609 frommem
+(300 кадров × [rects + байт-в-байт] + 9 stat-слотов):
 
 ```
-checked 320 combos, 0 failed
+video 800x600  buf 1664x2464
+multiframe: 300 goto frames checked, 0 bad
+frommem: 300 goto frames + 9 stat slots checked, 0 bad
+
+checked 1529 combos, 0 failed
 ```
 
-Регрессия: **cmp8 всегда должен давать 320/320, 0 failed.**
+Регрессия: **cmp8 всегда должен давать 1529/1529, 0 failed.**
 
 ## Логирование
 
