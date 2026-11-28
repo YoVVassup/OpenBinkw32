@@ -88,6 +88,9 @@ static int RunGolden(const char* path, int surface, int bpp, unsigned long long*
 // in, then the frame index - with BinkCopyToBuffer called on the orig DLL.
 // Both values reproduce byte-for-byte from this tree, so a mismatch means our
 // decode/blit diverged from the reference, not that the constant is stale.
+// Re-check either side with tools/compare/golden_hash.c, one surface per
+// process (the orig DLL carries state between decodes inside a process):
+//   golden_hash <dll> tests/fixtures/bik_gray_flag.bik 10|3
 // Update ONLY together with a deliberate, reviewed change in decode/blit
 // behaviour; a mismatch here is a regression signal, not a number to be
 // "fixed" to make the test green.
