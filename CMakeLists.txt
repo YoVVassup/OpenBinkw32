@@ -95,11 +95,32 @@ if(ENABLE_ASAN)
     target_compile_options(openbinkw32 PRIVATE /W3 /WX- /fsanitize=address /Zi)
     target_link_options(openbinkw32 PRIVATE /DEBUG)
 else()
-    target_compile_options(openbinkw32 PRIVATE /W3 /WX- /GL)
+    target_compile_options(openbinkw32 PRIVATE /W3 /WX- /GL $<$<CONFIG:Release>:/Zi>)
     # LTO: lets MSVC inline the cross-TU hot chain
     # GET_HUFF -> bink_vlc_decode -> bink_bs_read_bit (called millions of times
     # per frame on bit-bound bundle/DCT reads).
-    target_link_options(openbinkw32 PRIVATE /LTCG)
+    #
+    # Release also carries symbols (/Zi + /DEBUG) on top of /GL + /LTCG: the
+    # shipped DLL is the optimized one, and OpenCppCoverage can only map its
+    # src/ lines back to source when binkw32.pdb exists beside it (see the PDB
+    # copies in tests/CMakeLists.txt). The VS generator turns these two into
+    # <DebugInformationFormat> and <GenerateDebugInformation> for the Release
+    # group only, so codegen and every other configuration stay as they were;
+    # optimization level stays /O2. Debug/RelWithDebInfo keep CMake's default
+    # /Zi + /DEBUG (CMP0141 still OLD), the ASan branch sets its own.
+    #
+    # /DEBUG on its own restores the pre-/RELEASE /OPT defaults (NOREF, NOICF),
+    # which would ship every unreferenced function (343 KB -> 662 KB), so the
+    # /RELEASE folding is requested explicitly; the PDB still describes every
+    # folded COMDAT. /PDBALTPATH keeps the build machine's absolute path out of
+    # the shipped image: only the file name (OUTPUT_NAME below) is recorded, and
+    # debuggers/OpenCppCoverage resolve it next to the loaded module. The name is
+    # spelled out instead of link's %_PDB% macro because MSBuild doubles every
+    # '%' on the way to link.exe (the image ended up with %%%binkw32.pdb%%%).
+    set(BINK_RELEASE_DEBUG_LINK_FLAGS
+        /DEBUG /OPT:REF /OPT:ICF /PDBALTPATH:binkw32.pdb)
+    target_link_options(openbinkw32 PRIVATE /LTCG
+        $<$<CONFIG:Release>:${BINK_RELEASE_DEBUG_LINK_FLAGS}>)
 endif()
 # Audio must match orig's x87 float semantics (binkw32 1.0q era). MSVC's
 # default for Win32 is /arch:SSE2, which rounds every float operation to

@@ -124,9 +124,10 @@ add_test(NAME openbinkw32_apitests COMMAND openbinkw32_apitests)
 
 # Copy DLL to API test directory so LoadLibraryA("binkw32.dll") works.
 # The PDB travels with it: OpenCppCoverage (and any debugger) can only map
-# DLL lines back to sources when binkw32.pdb sits next to binkw32.dll. It is
-# copied through copy_if_exists.cmake because only configurations with debug
-# info have one (Release links without it).
+# DLL lines back to sources when binkw32.pdb sits next to binkw32.dll (Release
+# carries /Zi + /DEBUG too, see the openbinkw32 flags in the top-level
+# CMakeLists). The copy still goes through copy_if_exists.cmake so a
+# configuration that ever drops debug info cannot fail the build over it.
 add_custom_command(TARGET openbinkw32_apitests POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         $<TARGET_FILE:openbinkw32>

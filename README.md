@@ -13,7 +13,12 @@ cmake -B build -G "Visual Studio 18 2026" -A Win32
 cmake --build build --config Release
 ```
 
-Результат: `build\bin\Release\binkw32.dll` (+ `.pdb`).
+Результат: `build\bin\Release\binkw32.dll` и `build\bin\Release\binkw32.pdb`.
+Release остаётся оптимизированным (`/O2 /GL`, линковка `/LTCG`), но собирается с
+символами (`/Zi` + `/DEBUG`): без `binkw32.pdb` рядом с DLL OpenCppCoverage не
+разложит строки по `src/`, а отладчик не покажет имена функций. Дед-стрип при
+этом сохранён (`/OPT:REF` + `/OPT:ICF`), а в саму DLL записывается только имя
+`binkw32.pdb` (`/PDBALTPATH`), без абсолютного пути сборки.
 
 ### С FFmpeg (опционально)
 
