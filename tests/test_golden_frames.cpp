@@ -1,0 +1,106 @@
+// ============================================================================
+// test_golden_frames.cpp — Golden-frame hash regression tests.
+//
+// These tests decode a known fixture end-to-end (BinkOpen -> BinkDoFrame ->
+// BinkCopyToBuffer) and compare a 64-bit FNV-1a hash of the produced pixel
+// buffer against a value captured from a known-good build. They do NOT need
+// the proprietary binkw32.dll, so they run in CI and on contributor machines
+// and catch silent decode regressions anywhere.
+// ============================================================================
+
+#include <gtest/gtest.h>
+#include <windows.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include "../include/binkw32.h"
+#include "../include/bink_config.h"
+
+#ifndef BINK_TEST_FIXTURE_DIR
+#define BINK_TEST_FIXTURE_DIR ""
+#endif
+
+static unsigned long long GoldenFnv1a(const void* data, size_t len, unsigned long long h) {
+    const unsigned char* p = (const unsigned char*)data;
+    for (size_t i = 0; i < len; i++) {
+        h ^= p[i];
+        h *= 0x100000001b3ULL;
+    }
+    return h;
+}
+
+// Decodes every frame of the fixture into `surface`, hashes each resulting
+// buffer (plus dimensions/frame count) into one 64-bit value. Returns 0 on
+// success. On missing fixture returns -1.
+static int RunGolden(const char* path, int surface, int bpp, unsigned long long* outHash) {
+    FILE* probe = fopen(path, "rb");
+    if (!probe) return -1;
+    fclose(probe);
+
+    BinkConfig savedCfg = g_binkConfig;
+    strcpy_s(g_binkConfig.blit_mode, "10q");
+    g_binkConfig.deblocking = 0;
+
+    HBINK b = BinkOpen(path, 0);
+    if (!b) { g_binkConfig = savedCfg; return -2; }
+
+    BINKSUMMARY summary;
+    memset(&summary, 0, sizeof(summary));
+    BinkGetSummary(b, &summary);
+    if (summary.Width <= 0 || summary.Height <= 0 || summary.TotalFrames < 1) {
+        BinkClose(b);
+        g_binkConfig = savedCfg;
+        return -3;
+    }
+
+    const int w = summary.Width;
+    const int h = summary.Height;
+    const int pitch = (w * bpp + 15) & ~15;
+    void* buffer = calloc(1, (size_t)pitch * h);
+    if (!buffer) { BinkClose(b); g_binkConfig = savedCfg; return -4; }
+
+    unsigned long long hash = 0xcbf29ce484222325ULL;
+    u32 dims[3] = { (u32)w, (u32)h, (u32)summary.TotalFrames };
+    hash = GoldenFnv1a(dims, sizeof(dims), hash);
+
+    for (u32 i = 0; i < (u32)summary.TotalFrames; i++) {
+        if (BinkDoFrame(b) != 0) { free(buffer); BinkClose(b); g_binkConfig = savedCfg; return -5; }
+        memset(buffer, 0, (size_t)pitch * h);
+        BinkCopyToBuffer(b, buffer, pitch, h, 0, 0, surface);
+        hash = GoldenFnv1a(buffer, (size_t)pitch * h, hash);
+        hash = GoldenFnv1a(&i, sizeof(i), hash);
+        BinkNextFrame(b);
+    }
+
+    free(buffer);
+    BinkClose(b);
+    g_binkConfig = savedCfg;
+    *outHash = hash;
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
+// Golden values captured from a known-good build. Update ONLY together with a
+// deliberate, reviewed change in decode/blit behaviour; a mismatch here is a
+// regression signal, not a number to be "fixed" to make the test green.
+// ---------------------------------------------------------------------------
+
+TEST(GoldenFrames, GrayFixtureAllFrames565) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/bik_gray_flag.bik", BINK_TEST_FIXTURE_DIR);
+    unsigned long long hash = 0;
+    int rc = RunGolden(path, BINKSURFACE565, 2, &hash);
+    if (rc == -1) GTEST_SKIP() << "fixture missing at " << path;
+    ASSERT_EQ(rc, 0) << "golden run failed rc=" << rc;
+    EXPECT_EQ(hash, 0x176BA9A8639B143EULL);
+}
+
+TEST(GoldenFrames, GrayFixtureAllFrames32) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/bik_gray_flag.bik", BINK_TEST_FIXTURE_DIR);
+    unsigned long long hash = 0;
+    int rc = RunGolden(path, BINKSURFACE32, 4, &hash);
+    if (rc == -1) GTEST_SKIP() << "fixture missing at " << path;
+    ASSERT_EQ(rc, 0) << "golden run failed rc=" << rc;
+    EXPECT_EQ(hash, 0xD7FE2D403E93168CULL);
+}

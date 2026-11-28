@@ -22,6 +22,7 @@ enable_testing()
 set(UNIT_TEST_SOURCES
     test_bink_container.cpp
     test_bink_blit.cpp
+    test_golden_frames.cpp
     test_bitstream.cpp
     test_huffman.cpp
     test_video_decoder.cpp
