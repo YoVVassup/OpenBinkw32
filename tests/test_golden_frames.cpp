@@ -3,9 +3,10 @@
 //
 // These tests decode a known fixture end-to-end (BinkOpen -> BinkDoFrame ->
 // BinkCopyToBuffer) and compare a 64-bit FNV-1a hash of the produced pixel
-// buffer against a value captured from a known-good build. They do NOT need
-// the proprietary binkw32.dll, so they run in CI and on contributor machines
-// and catch silent decode regressions anywhere.
+// buffer against a value produced by the original Bink 1.0q DLL, so they pin
+// compatibility with the reference decoder instead of merely snapshotting this
+// build. They do NOT need the proprietary binkw32.dll, so they run in CI and
+// on contributor machines and catch silent decode regressions anywhere.
 // ============================================================================
 
 #include <gtest/gtest.h>
@@ -80,9 +81,16 @@ static int RunGolden(const char* path, int surface, int bpp, unsigned long long*
 }
 
 // ---------------------------------------------------------------------------
-// Golden values captured from a known-good build. Update ONLY together with a
-// deliberate, reviewed change in decode/blit behaviour; a mismatch here is a
-// regression signal, not a number to be "fixed" to make the test green.
+// Golden values come from the original binkw32 1.0q DLL (the same reference
+// tools/compare/cmp8.c compares against). tests/fixtures/bik_gray_flag.bik is
+// 320x240, 30 frames; each was hashed with the loop below - buffer zeroed per
+// frame, pitch = (width*bpp + 15) & ~15, the whole pitch*height region folded
+// in, then the frame index - with BinkCopyToBuffer called on the orig DLL.
+// Both values reproduce byte-for-byte from this tree, so a mismatch means our
+// decode/blit diverged from the reference, not that the constant is stale.
+// Update ONLY together with a deliberate, reviewed change in decode/blit
+// behaviour; a mismatch here is a regression signal, not a number to be
+// "fixed" to make the test green.
 // ---------------------------------------------------------------------------
 
 TEST(GoldenFrames, GrayFixtureAllFrames565) {
