@@ -12,6 +12,21 @@ FetchContent_MakeAvailable(googletest)
 
 enable_testing()
 
+# Release builds of the test binaries carry /Zi + /DEBUG, Release-only, exactly
+# like openbinkw32 in the top-level CMakeLists. For openbinkw32_tests this PDB
+# is what maps the src/ lines back to source (src/*.c is compiled into the
+# exe); for openbinkw32_apitests the src/ lines are mapped through the copied
+# binkw32.pdb, and these flags only cover the test harness code. Release is the
+# configuration the coverage audit runs against, so without symbols the unit and
+# API legs instrument the process but attribute almost nothing. The /RELEASE
+# /OPT folding is requested explicitly because /DEBUG on its own restores the
+# old /OPT:NOREF, /OPT:NOICF defaults.
+function(bink_release_symbols target)
+    target_compile_options(${target} PRIVATE $<$<CONFIG:Release>:/Zi>)
+    target_link_options(${target} PRIVATE
+        $<$<CONFIG:Release>:/DEBUG /OPT:REF /OPT:ICF>)
+endfunction()
+
 # =============================================================================
 # Target 1: Unit tests — compile source files directly, no DLL linkage
 #
@@ -75,6 +90,7 @@ set_source_files_properties(
     PROPERTIES COMPILE_OPTIONS "/arch:IA32"
 )
 target_link_libraries(openbinkw32_tests PRIVATE GTest::gtest_main kernel32 user32 winmm)
+bink_release_symbols(openbinkw32_tests)
 
 # bink_ffmpeg.c compiles to an empty TU without USE_FFMPEG (it is fully
 # #ifdef'd), so mirror the DLL's FFmpeg wiring whenever it is enabled.
@@ -118,6 +134,7 @@ target_compile_definitions(openbinkw32_apitests PRIVATE
 # winmm: test_audio_output.cpp observes the device through waveOutGetVolume /
 # waveOutGetPosition / waveOutGetNumDevs.
 target_link_libraries(openbinkw32_apitests PRIVATE GTest::gtest_main openbinkw32 kernel32 user32 winmm)
+bink_release_symbols(openbinkw32_apitests)
 
 bink_copy_asan_runtime(openbinkw32_apitests)
 add_test(NAME openbinkw32_apitests COMMAND openbinkw32_apitests)

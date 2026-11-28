@@ -165,8 +165,16 @@ if(BUILD_TESTS)
 endif()
 
 # Player tool
+# Release carries /Zi + /DEBUG here too, Release-only: these flags cover the
+# harness' own code, while src/ attribution for the player run comes through the
+# copied binkw32.pdb (see the POST_BUILD copy below). /DEBUG also restores the
+# old /OPT:NOREF, /OPT:NOICF defaults, so the /RELEASE folding is requested
+# explicitly.
 add_executable(test_bink_player tools/harness/test_bink_player.cpp)
 target_link_libraries(test_bink_player PRIVATE kernel32 user32)
+target_compile_options(test_bink_player PRIVATE $<$<CONFIG:Release>:/Zi>)
+target_link_options(test_bink_player PRIVATE
+    $<$<CONFIG:Release>:/DEBUG /OPT:REF /OPT:ICF>)
 
 # Quick DLL test
 add_executable(test_dll_api tools/harness/test_dll_api.cpp)
@@ -221,12 +229,19 @@ endif()
 
 # Both tools live in ${CMAKE_BINARY_DIR}/<Config>/ and LoadLibraryA("binkw32.dll")
 # from their own directory, so they need the freshly built DLL next to them.
+# The PDB travels with it (via copy_if_exists.cmake, same as the test targets):
+# a coverage run over the harness can only map the DLL's src/ lines back to
+# source when binkw32.pdb sits beside the loaded module.
 foreach(tool test_bink_player test_dll_api)
     add_custom_command(TARGET ${tool} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             $<TARGET_FILE:openbinkw32>
             $<TARGET_FILE_DIR:${tool}>/binkw32.dll
-        COMMENT "Copying binkw32.dll next to ${tool}"
+        COMMAND ${CMAKE_COMMAND}
+            "-DSRC=$<TARGET_PDB_FILE:openbinkw32>"
+            "-DDST=$<TARGET_FILE_DIR:${tool}>/binkw32.pdb"
+            -P ${CMAKE_SOURCE_DIR}/tests/copy_if_exists.cmake
+        COMMENT "Copying binkw32.dll (+pdb) next to ${tool}"
     )
 endforeach()
 
