@@ -33,6 +33,15 @@
 // Forward declarations for memory and log functions (defined later)
 void* bink_malloc(unsigned int size);
 void bink_free(void* ptr);
+// Dirty-map byte count shared with the container's open-time allocation
+// (bink_container.c); u32 multiply-before-shift like orig.
+u32 bink_dirty_map_bytes(const BINKSTRUCT* bink);
+int bink_dirty_map_rows_i(const BINKSTRUCT* bink);
+// Nominal Y|U|V extent from padded dims, u32 wraps included. The single
+// formula used by the open-time allocation/fill and the close-time bounds.
+static u32 bink_plane_bytes(u32 padW, u32 padH) {
+    return padW * padH + 2u * ((padW >> 1) * (padH >> 1));
+}
 static u32 bink_mult64anddiv(u32 a, u32 b, u32 c);
 static HWAVEOUT g_waveOut = NULL;
 static WAVEHDR g_waveHdr[BINK_AUDIO_BUFFERS];
@@ -43,6 +52,11 @@ static int g_waveChannels = 0;
 static s32 g_videoOnOff = 1;
 static s32 g_soundOnOff = 1;
 static BINKDEV* g_woDev = NULL;
+#ifndef OPENBINKW32_EXPORTS
+// Static unit-test build only: lets the audio DEVOPEN failure test prove the
+// process-wide pointer is cleared before the temporary BINKDEV goes away.
+BINKDEV* bink_test_wo_dev(void) { return g_woDev; }
+#endif
 
 // DirectSound branch state — the full driver lives in its own section right
 // after the waveOut one; these forward declarations let the pending-ring
@@ -104,6 +118,19 @@ static void bink_audio_output_init(int sampleRate, int channels) {
 
     for (int i = 0; i < BINK_AUDIO_BUFFERS; i++) {
         g_waveData[i] = (s16*)bink_malloc(BINK_AUDIO_BUFFER_SAMPLES * channels * sizeof(s16));
+        if (!g_waveData[i]) {
+            // Device buffers are not an open-failure site: unwind the headers
+            // and buffers prepared so far, close the device, and let the
+            // DEVOPEN report failure so BinkOpen falls back to video-only.
+            for (int j = 0; j < i; j++) {
+                waveOutUnprepareHeader(g_waveOut, &g_waveHdr[j], sizeof(WAVEHDR));
+                if (g_waveData[j]) { bink_free(g_waveData[j]); g_waveData[j] = NULL; }
+            }
+            waveOutClose(g_waveOut);
+            g_waveOut = NULL;
+            g_waveHead = 0;
+            return;
+        }
         memset(g_waveData[i], 0, BINK_AUDIO_BUFFER_SAMPLES * channels * sizeof(s16));
         memset(&g_waveHdr[i], 0, sizeof(WAVEHDR));
         g_waveHdr[i].lpData = (LPSTR)g_waveData[i];
@@ -415,6 +442,7 @@ static void BINKAPI bink_bg_loop(u32 binkU, u32 arg) {
         // +32 merged flags (orig reads the OR of open+header flags): a
         // NOTHREADEDIO or preloaded file has no ring to feed, so idle.
         if (((((u32*)bink)[8] | bink->OpenFlags) & 0x8000000u) || u[66]) {
+            if (bink->io.filePos > 0x01000000u) { BINK_LOG("  [bg] idle gate (no prefetch)\n"); BINK_FFLUSH(); }
             Sleep(10);
         } else {
             bink->io.prefetch(&bink->io);
@@ -429,12 +457,15 @@ static void BINKAPI bink_bg_loop(u32 binkU, u32 arg) {
             if (now > nextAudio) {       // 10ms audio service (orig sub_10008BB0)
                 nextAudio = now + 10;
                 if (((s32*)bink)[492/4] != -1) {
+                    BINK_LOG("  [bg] audio in filePos=%u\n", bink->io.filePos); BINK_FFLUSH();
                     bink_audio_service((HBINK)bink);
                     bink_audio_pending_flush();
+                    BINK_LOG("  [bg] audio out\n"); BINK_FFLUSH();
                 }
             }
         }
     } while (u[149] == 1);
+    if (bink->io.filePos > 0x01000000u) { BINK_LOG("  [bg] loop exit u149=%u\n", u[149]); BINK_FFLUSH(); }
     u[149] = 2;                          // ack for BinkClose (:15078)
 }
 
@@ -666,7 +697,13 @@ static s32 __stdcall bink_devopen_waveout(void* devv, u32 freq, u32 bits,
     // failure if it fails (1002B42A then 1002B472); keep that order.
     dev->open = 1;
     bink_audio_output_init((int)freq, (int)channels);
-    if (!g_waveOut) return 0;
+    if (!g_waveOut) {
+        // The DEVOPEN failed: `dev` points into the caller's handle and may
+        // be freed immediately. Never let the process-wide audio pointer
+        // outlive this call.
+        g_woDev = NULL;
+        return 0;
+    }
 
     dev->hwave    = (u32)(uintptr_t)g_waveOut;   // orig 1002B60
     dev->hdrs     = (u32)(uintptr_t)g_waveHdr;   // orig 1002B64
@@ -1726,7 +1763,13 @@ static void audio_state_remove(void* bink) {
     int idx = audio_state_find(bink);
     if (idx < 0) return;
     if (g_audioState[idx].decoders) {
-        for (u32 i = 0; i < g_audioState[idx].numTracks; i++) {
+        // Walk only the slots the allocation really holds: the byte count
+        // at open is u32-truncated (nt=0x84000001 -> 512MB -> 67108865
+        // slots), so looping to numTracks would read past the array and
+        // hand garbage pointers to bink_audio_free (div_0015 faulted here).
+        u32 slots = (u32)(g_audioState[idx].numTracks * sizeof(void*)) / (u32)sizeof(void*);
+        if (slots > g_audioState[idx].numTracks) slots = g_audioState[idx].numTracks;
+        for (u32 i = 0; i < slots; i++) {
             if (g_audioState[idx].decoders[i]) {
                 bink_audio_free((BINKAUDIO*)g_audioState[idx].decoders[i]);
                 bink_free(g_audioState[idx].decoders[i]);
@@ -1735,7 +1778,9 @@ static void audio_state_remove(void* bink) {
         bink_free(g_audioState[idx].decoders);
     }
     if (g_audioState[idx].buffers) {
-        for (u32 i = 0; i < g_audioState[idx].numTracks; i++) {
+        u32 slots = (u32)(g_audioState[idx].numTracks * sizeof(void*)) / (u32)sizeof(void*);
+        if (slots > g_audioState[idx].numTracks) slots = g_audioState[idx].numTracks;
+        for (u32 i = 0; i < slots; i++) {
             if (g_audioState[idx].buffers[i]) bink_free(g_audioState[idx].buffers[i]);
         }
         bink_free(g_audioState[idx].buffers);
@@ -1746,6 +1791,78 @@ static void audio_state_remove(void* bink) {
     if (g_audioState[idx].trackTotal) bink_free(g_audioState[idx].trackTotal);
     g_audioState[idx] = g_audioState[g_audioStateCount - 1];
     g_audioStateCount--;
+}
+
+// Per-track audio setup, run lazily on first use. Orig's BinkOpen never
+// walks every track — it only prepares the one selected track
+// (hexrays :14561-14653) — so an eager O(nt) decoder loop at open both
+// faulted (memset of a NULL 4MB buffer once malloc gave out) and spun for
+// seconds on mutated NumTracks (12545 / 0x84000001). Decoders are created
+// on demand instead; NULL slots stay skipped exactly as before.
+static void audio_state_ensure_track(int si, BINKSTRUCT* bink, u32 t) {
+    if (si < 0 || t >= g_audioState[si].numTracks) return;
+    if (!g_audioState[si].decoders || !g_audioState[si].buffers ||
+        g_audioState[si].decoders[t]) return;
+    // TrackSizes packs: upper 16 bits = sample rate, lower 16 bits = flags
+    u32 packed = bink->TrackSizes ? bink->TrackSizes[t] : 0;
+    u32 sampleRate = packed >> 16;
+    u32 trackFlags = packed & 0xFFFF;
+    if (sampleRate == 0) sampleRate = 22050;
+    int useDct = (trackFlags & 0x1000) ? 1 : 0;
+    int channels = (trackFlags & 0x2000) ? 2 : 1;
+
+    if (g_binkLog) {
+        BINK_LOG( "  track %u: packed=0x%08x flags=0x%x sr=%u ch=%d dct=%d\n",
+            t, packed, trackFlags, sampleRate, channels, useDct);
+        BINK_FFLUSH();
+    }
+    BINKAUDIO* audio = (BINKAUDIO*)bink_malloc(sizeof(BINKAUDIO));
+    if (!audio) return;
+    bink_audio_init(audio, sampleRate, channels, useDct);
+    int blockSize = bink_audio_get_block_size(audio);
+    // Track buffer sized by header max_decoded_size (orig [3]=maxSize);
+    // one video frame may decode to many blocks (frame0 of bik_1.0m:
+    // 18 blocks = 34560 bytes). Fallback: at least one block.
+    u32 bufSize = (bink->TrackMaxSizes && bink->TrackMaxSizes[t]) ?
+        bink->TrackMaxSizes[t] : (u32)(blockSize * channels * sizeof(s16));
+    if (bufSize < (u32)(blockSize * channels * sizeof(s16)))
+        bufSize = blockSize * channels * sizeof(s16);
+    if (bufSize > (1u << 22)) bufSize = 1u << 22;  // sanity cap 4MB
+    s16* buf = (s16*)bink_malloc(bufSize);
+    if (!buf) {
+        // Mutated TrackMaxSizes can exhaust memory here (the old eager
+        // loop memset the NULL pointer and faulted); keep the slot NULL
+        // so the track is skipped like orig's failed track setup.
+        bink_audio_free(audio);
+        bink_free(audio);
+        return;
+    }
+    memset(buf, 0, bufSize);
+    g_audioState[si].decoders[t] = audio;
+    g_audioState[si].buffers[t] = buf;
+    if (bufSize > g_audioState[si].bufSize)
+        g_audioState[si].bufSize = bufSize;
+
+    // Track duration in samples = NumFrames * FrameRateDiv * sampleRate / FrameRate.
+    // Orig truncates the final block to this cap (bik_1.0m frame19:
+    // 900 samples instead of 960, total exactly 44100 = 30*22050/15).
+    if (bink->FrameRate > 0) {
+        u32 sr = audio->sampleRate;
+        int ch = audio->channels;
+        int dct = audio->useDct;
+        if (!dct && ch > 1) sr /= (u32)ch;
+        unsigned long long total =
+            ((unsigned long long)bink->NumFrames * bink->FrameRateDiv * sr) / bink->FrameRate;
+        if (g_audioState[si].trackTotal)
+            g_audioState[si].trackTotal[t] = (u32)total;
+    }
+    if (g_audioState[si].trackCaps) {
+        u32 minCap = (u32)(blockSize * channels * sizeof(s16));
+        u32 cap = (bink->TrackMaxSizes && bink->TrackMaxSizes[t]) ?
+            bink->TrackMaxSizes[t] : minCap;
+        if (cap < minCap) cap = minCap;
+        g_audioState[si].trackCaps[t] = cap;
+    }
 }
 static void* (*g_mallocFunc)(unsigned int) = NULL;
 static void (*g_freeFunc)(void*) = NULL;
@@ -1802,6 +1919,65 @@ void* bink_malloc(u32 size) {
 void bink_free(void* ptr) {
     if (g_freeFunc) g_freeFunc(ptr);
     else free(ptr);
+}
+
+// orig sub_10007D50 push-pool block for the +260 staging buffer (hexrays
+// :14677). The pool is one combined malloc and the staging block is carved
+// LAST (audio rings/index at :14423-14447 precede it), so behind it there
+// is only the block's own 16-align + 0..992 pad before the pool ends — a
+// frame read that runs past hdr.LF walks that slack and then faults on an
+// unmapped page. That is orig's AV at BINKW32.DLL+0x1484 (rw=1, page-aligned
+// da=) on div_0001/0013: LF=22440 vs a 27736/45492-byte read. A plain
+// malloc() here would chew CRT heap metadata first and die with
+// STATUS_HEAP_CORRUPTION (0xC0000374), which never reaches the unhandled-
+// exception filter, so the fuzz child writes no result at all. Reserve a
+// granule-sized region but commit only pageRound(sz): up to
+// pageRound(sz)-sz bytes of overrun are absorbed exactly like orig's
+// align/pad, and the first byte past that faults like orig's pool tail.
+static u8* bink_stage_alloc(u32 sz) {
+    SIZE_T commit;
+    u8* base;
+    if (!sz) return NULL;
+    commit = ((SIZE_T)sz + 4095u) & ~(SIZE_T)4095u;
+    base = (u8*)VirtualAlloc(NULL, commit + 0x10000u, MEM_RESERVE,
+                             PAGE_READWRITE);
+    if (!base) return NULL;
+    if (!VirtualAlloc(base, commit, MEM_COMMIT, PAGE_READWRITE)) {
+        VirtualFree(base, 0, MEM_RELEASE);
+        return NULL;
+    }
+    if (g_memOwner)
+        ((u32*)g_memOwner)[142] += sz;   // orig sub_10008AC0 (:14761)
+    return base;
+}
+
+// Decoder-owned large buffers: the six plane buffers (y/u/v + ref ping-pong)
+// and the bundle-data block. With RADSetMemory set the hook must keep seeing these — orig's allocator
+// is hookable too (AlphaPlaneAllocFailure / fail_6400 tests inject plane
+// failures through it). With no hook the default must reproduce orig's
+// private-heap tail instead of CRT malloc: orig's unchecked plane reads
+// (copy_block8 from ref = row_prev + xo + yo*stride, sub_10002860 @0x317E)
+// run off the allocation into an unmapped page — div_0024's AV. CRT malloc
+// would absorb that overrun (and the ping-pong swap makes both buffers of
+// the pair serve as ref), so the default reserves granule-sized and commits
+// only pageRound(sz): reads inside sz..commit are absorbed like orig's
+// heap pad, the first byte past that faults like orig's heap-region end.
+void* bink_plane_alloc(u32 sz, int* guarded) {
+    if (g_mallocFunc) {
+        void* p = g_mallocFunc(sz);
+        *guarded = 0;
+        if (p && g_memOwner)
+            ((u32*)g_memOwner)[142] += sz;   // orig sub_10008AC0 (:14761)
+        return p;
+    }
+    *guarded = 1;
+    return bink_stage_alloc(sz);
+}
+
+void bink_plane_free(void* p, int guarded) {
+    if (!p) return;
+    if (guarded) VirtualFree(p, 0, MEM_RELEASE);
+    else bink_free(p);
 }
 
 void bink_log_init(void) {
@@ -2083,11 +2259,14 @@ static void bink_stage_frame(HBINK bink, u32 k, int force) {
         u32 abs0 = (bink->FrameOffsets[k] & ~1u) + bink->HandleBaseOffset;
         u32 abs1 = (bink->FrameOffsets[k + 1] & ~1u) + bink->HandleBaseOffset;
         u32 sz = abs1 - abs0;
-        if (sz > 0) {
-            // orig sub_10008AF0 (10008B32-10008B5E) pushes sz with NO
-            // LargestFrame cap — it only masks the low bit of each offset.
-            // The staging block is sized for the largest real frame at open
-            // (bink_open), so the write always fits.
+        // orig sub_10008AF0 (10008B32-10008B5E) pushes sz with NO LargestFrame
+        // cap and NO zero test — it only masks the low bit of each offset, so a
+        // smashed index (div_0025: every entry 0x05050505 -> sz = 0) still goes
+        // out: the seek lands on 0x05050504, the bg prefetch reads 4096 there,
+        // gets 0, latches eofFlag, and the next DoFrame entry reports it.
+        // The staging block is sized for the largest real frame at open
+        // (bink_open), so the write always fits.
+        {
             DWORD got = bink->io.read_block(&bink->io, (int)k,
                 (int8_t*)(intptr_t)(u32)(abs0 - bink->io.baseOffset),
                 (void*)(uintptr_t)u[65], sz);
@@ -2295,83 +2474,43 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
         }
         int si = audio_state_add(bink);
         if (si >= 0) {
-            g_audioState[si].numTracks = bink->NumTracks;
-            g_audioState[si].decoders = (void**)bink_malloc(bink->NumTracks * sizeof(void*));
-            g_audioState[si].buffers = (u8**)bink_malloc(bink->NumTracks * sizeof(u8*));
-            memset(g_audioState[si].decoders, 0, bink->NumTracks * sizeof(void*));
-            memset(g_audioState[si].buffers, 0, bink->NumTracks * sizeof(u8*));
+            u32 nt = bink->NumTracks;
+            // Byte counts stay u32 arithmetic (matching bink_malloc's u32
+            // parameter): a mutated nt of 0x84000001 truncates 4*nt to
+            // 268435460 like orig's `4 * _DWORD` multiply, and the memsets
+            // below must use that same truncated length — the old
+            // sizeof()-based size_t math asked for 8.8GB here and walked
+            // off the allocation.
+            u32 ptrBytes = nt * 8;    // void* arrays (x64)
+            u32 wordBytes = nt * 4;   // u32 arrays
+            g_audioState[si].numTracks = nt;
+            // Per-track decoder/buffer objects are created lazily by
+            // audio_state_ensure_track() on first use — orig's BinkOpen
+            // only prepares the selected track (:14561-14653), so the old
+            // eager O(nt) loop faulted (memset of a NULL 4MB buffer) and
+            // spun for seconds on mutated NumTracks.
+            g_audioState[si].decoders = (void**)bink_malloc(ptrBytes);
+            g_audioState[si].buffers = (u8**)bink_malloc(ptrBytes);
+            g_audioState[si].trackBytes = (u32*)bink_malloc(wordBytes);
+            g_audioState[si].trackCaps = (u32*)bink_malloc(wordBytes);
+            g_audioState[si].trackOut = (u32*)bink_malloc(wordBytes);
+            g_audioState[si].trackTotal = (u32*)bink_malloc(wordBytes);
+            if (g_audioState[si].decoders)
+                memset(g_audioState[si].decoders, 0, ptrBytes);
+            if (g_audioState[si].buffers)
+                memset(g_audioState[si].buffers, 0, ptrBytes);
+            if (g_audioState[si].trackBytes)
+                memset(g_audioState[si].trackBytes, 0, wordBytes);
+            if (g_audioState[si].trackCaps)
+                memset(g_audioState[si].trackCaps, 0, wordBytes);
+            if (g_audioState[si].trackOut)
+                memset(g_audioState[si].trackOut, 0, wordBytes);
+            if (g_audioState[si].trackTotal)
+                memset(g_audioState[si].trackTotal, 0, wordBytes);
 
             if (g_binkLog) {
                 BINK_LOG( "BinkOpen: %u audio tracks found\n", bink->NumTracks);
                 BINK_FFLUSH();
-            }
-
-            for (u32 i = 0; i < bink->NumTracks; i++) {
-                // TrackSizes packs: upper 16 bits = sample rate, lower 16 bits = flags
-                u32 packed = bink->TrackSizes ? bink->TrackSizes[i] : 0;
-                u32 sampleRate = packed >> 16;
-                u32 trackFlags = packed & 0xFFFF;
-                if (sampleRate == 0) sampleRate = 22050;
-                int useDct = (trackFlags & 0x1000) ? 1 : 0;
-                int channels = (trackFlags & 0x2000) ? 2 : 1;
-
-                if (g_binkLog) {
-                    BINK_LOG( "  track %u: packed=0x%08x flags=0x%x sr=%u ch=%d dct=%d\n",
-                        i, packed, trackFlags, sampleRate, channels, useDct);
-                    BINK_FFLUSH();
-                }
-                BINKAUDIO* audio = (BINKAUDIO*)bink_malloc(sizeof(BINKAUDIO));
-                if (audio) {
-                    bink_audio_init(audio, sampleRate, channels, useDct);
-                    int blockSize = bink_audio_get_block_size(audio);
-                    // Track buffer sized by header max_decoded_size (orig [3]=maxSize);
-                    // one video frame may decode to many blocks (frame0 of bik_1.0m:
-                    // 18 blocks = 34560 bytes). Fallback: at least one block.
-                    u32 bufSize = (bink->TrackMaxSizes && bink->TrackMaxSizes[i]) ?
-                        bink->TrackMaxSizes[i] : (u32)(blockSize * channels * sizeof(s16));
-                    if (bufSize < (u32)(blockSize * channels * sizeof(s16)))
-                        bufSize = blockSize * channels * sizeof(s16);
-                    if (bufSize > (1u << 22)) bufSize = 1u << 22;  // sanity cap 4MB
-                    s16* buf = (s16*)bink_malloc(bufSize);
-                    memset(buf, 0, bufSize);
-                    g_audioState[si].decoders[i] = audio;
-                    g_audioState[si].buffers[i] = buf;
-                    if (bufSize > g_audioState[si].bufSize)
-                        g_audioState[si].bufSize = bufSize;
-                }
-            }
-            g_audioState[si].trackBytes = (u32*)bink_malloc(bink->NumTracks * sizeof(u32));
-            memset(g_audioState[si].trackBytes, 0, bink->NumTracks * sizeof(u32));
-            g_audioState[si].trackCaps = (u32*)bink_malloc(bink->NumTracks * sizeof(u32));
-            memset(g_audioState[si].trackCaps, 0, bink->NumTracks * sizeof(u32));
-            g_audioState[si].trackOut = (u32*)bink_malloc(bink->NumTracks * sizeof(u32));
-            memset(g_audioState[si].trackOut, 0, bink->NumTracks * sizeof(u32));
-            g_audioState[si].trackTotal = (u32*)bink_malloc(bink->NumTracks * sizeof(u32));
-            memset(g_audioState[si].trackTotal, 0, bink->NumTracks * sizeof(u32));
-            // Track duration in samples = NumFrames * FrameRateDiv * sampleRate / FrameRate.
-            // Orig truncates the final block to this cap (bik_1.0m frame19:
-            // 900 samples instead of 960, total exactly 44100 = 30*22050/15).
-            for (u32 i = 0; i < bink->NumTracks; i++) {
-                if (bink->FrameRate > 0 && g_audioState[si].decoders[i]) {
-                    u32 sr = ((BINKAUDIO*)g_audioState[si].decoders[i])->sampleRate;
-                    // RDFT stereo: sampleRate was multiplied by channels in init;
-                    // recover real output rate. For DCT it is the true rate.
-                    int ch = ((BINKAUDIO*)g_audioState[si].decoders[i])->channels;
-                    int dct = ((BINKAUDIO*)g_audioState[si].decoders[i])->useDct;
-                    if (!dct && ch > 1) sr /= (u32)ch;
-                    unsigned long long total = ((unsigned long long)bink->NumFrames * bink->FrameRateDiv * sr) / bink->FrameRate;
-                    g_audioState[si].trackTotal[i] = (u32)total;
-                }
-            }
-            for (u32 i = 0; i < bink->NumTracks; i++) {
-                int blockSize = g_audioState[si].decoders[i] ?
-                    bink_audio_get_block_size((BINKAUDIO*)g_audioState[si].decoders[i]) : 0;
-                int ch = g_audioState[si].decoders[i] ?
-                    ((BINKAUDIO*)g_audioState[si].decoders[i])->channels : 1;
-                u32 minCap = (u32)(blockSize * ch * sizeof(s16));
-                u32 cap = (bink->TrackMaxSizes && bink->TrackMaxSizes[i]) ? bink->TrackMaxSizes[i] : minCap;
-                if (cap < minCap) cap = minCap;
-                g_audioState[si].trackCaps[i] = cap;
             }
         }
     }
@@ -2381,6 +2520,34 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
     if (dec) {
         memset(dec, 0, sizeof(BINKVIDEODECODER));
         if (bink_video_decoder_init(dec, (int)bink_native_w(bink), (int)bink_native_h(bink), bink->FrameRate, bink->FrameRateDiv)) {
+            // Orig carves the frame index out of the SAME pool block as the
+            // bundle records — BINKSTRUCT(0x3A0) | records (bump) | index — so
+            // the table lives at pool+bump (div_0025: handle+0x3A0+19056 =
+            // handle+0x4E10 = fo). Park ours there too when it fits the pool
+            // tail: a runaway RUN fill then overruns into FrameOffsets exactly
+            // like orig (div_0025's 3619-byte 0x05 fill starts at RUN data
+            // bump-3392, smashes every entry -> goto100 seeks 0x05050504 ->
+            // short read -> sticky latch -> doC=1). An index bigger than the
+            // tail keeps its own allocation (div_0012/div_0020, open-class).
+            if (bink->FrameOffsets && !bink->useFFmpeg) {
+                u32 cap = bink_index_cap(((u32*)bink)[59]);
+                u32 tail = dec->bundlePoolTotal - dec->bundlePoolBump;
+                int moved = 0;
+                if (cap && cap <= tail) {
+                    u8* dst = dec->bundleData + dec->bundlePoolBump;
+                    memcpy(dst, bink->FrameOffsets, cap);
+                    bink_free(bink->FrameOffsets);
+                    bink->FrameOffsets = (u32*)dst;
+                    ((u32*)bink)[67] = (u32)(uintptr_t)dst;
+                    moved = 1;
+                }
+                if (g_binkLog) {
+                    BINK_LOG("pool: data=%p bump=%u total=%u fo=%p cap=%u moved=%d\n",
+                             (void*)dec->bundleData, dec->bundlePoolBump, dec->bundlePoolTotal,
+                             (void*)bink->FrameOffsets, cap, moved);
+                    BINK_FFLUSH();
+                }
+            }
             // Header Flags bit 0x100000 = alpha plane present (orig
             // BINK+32 & 0x100000 -> alpha buffer alloc at :14496; FFmpeg
             // BINK_FLAG_ALPHA). Alpha plane is full-resolution like Y.
@@ -2427,21 +2594,28 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
     // already be doubled by the scale-open modes (bink_container.c:317-320)
     // while the native frame stays undoubled.
     //
-    // Initial content (orig measured on this machine, stable across runs and
-    // mutations): site2's bpopmalloc (fb = ySz+2*uvSz) reuses the freed CRT
-    // env-copy chunk for fb <= 1152 — the split returns the env block
-    // starting at offset 64 (GetEnvironmentStringsA()+64, NUL-separated,
-    // x86-adjusted view) — while fb >= 1536 lands in a fresh zeroed chunk.
-    // The skip-decode copy path (truncated files like s15_*) blits this
-    // content verbatim, so fill both cases explicitly instead of trusting
-    // our heap's own (different) garbage.
+    // Initial content (orig measured via planedump + flush_all, 30/30
+    // corpus points incl. seed): site2's bpopmalloc (fb = ySz+2*uvSz)
+    // reuses the freed CRT env-copy chunk only when BOTH hold —
+    // planeFb <= 1536 (the stale chunk's usable cap; 4608 already lands
+    // zeroed) and the site1 handle block H sits outside the "new heap
+    // segment" middle band (H <= 65536, fits the current segment, or
+    // H > 16MB, large path with its own VirtualAlloc — the active
+    // segment never switches). H in (65536, 16MB] flips the segment and
+    // the plane comes from fresh zeroed pages. The split returns the
+    // env block starting at offset 64 (GetEnvironmentStringsA()+64,
+    // NUL-separated, x86-adjusted view); the skip-decode copy path
+    // (truncated files like s15_*) blits this content verbatim, so fill
+    // both cases explicitly instead of trusting our heap's own
+    // (different) garbage.
     {
-            u32 padW = ((u32*)bink)[51];
+        u32 padW = ((u32*)bink)[51];
         u32 padH = ((u32*)bink)[52];
         if (padW > 0 && padH > 0) {
             u32 ySz = padW * padH;
             u32 uvSz = (padW >> 1) * (padH >> 1);
-            u32 fb = ySz + 2 * uvSz;
+            u32 planeFb = bink_plane_bytes(padW, padH);
+            u32 fb = planeFb;
             // Orig site2: pushmalloc() accumulator then bpopmalloc(raw=fb)
             // does malloc(pool_tot + align16(fb)). Without alpha and with a
             // non-all-odd frame-index the accumulator already holds one fb
@@ -2468,23 +2642,44 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
                 return NULL;
             }
             // Only the raw fb portion (first original-fb bytes) is the plane
-            // block; pool tail after it is unused by us. Re-derive plane size.
+            // block; pool tail after it is unused by us. The usable extent is
+            // the nominal plane clamped to the actual malloc request.
             {
-                u32 planeFb = ySz + 2 * uvSz;
-                if (planeFb <= 1152) {
+                u32 fill = (planeFb <= fb) ? planeFb : fb;
+                bink->PlaneBlockBytes = fill;
+                // The pool accumulator can wrap u32 and make the malloc
+                // request SMALLER than the nominal plane (div_0015: 2.15GB
+                // plane, 12.8MB request). Orig leaves that block uninitialized
+                // (fresh zero pages); never memset past what was allocated.
+                // Hproxy = orig's site1 handle-block request (H) without the
+                // dims term f(dims) (<= ~4096, thresholds have huge margins):
+                // 17360 + align16(4*NumFrames2) + align16(12*NumTracks)
+                // + 28*(FrameRate-15), all u32 like orig's _DWORD math (d15's
+                // 12*NumTracks wraps to 805306380 exactly like orig's
+                // measured H=805323792-80). Verified against measured flush1
+                // requests: seed/d4/d11/d17/d27 -> 17504, d5 -> 139360,
+                // d6 -> 168032, d10 -> 777312, d12 -> 154720, d7 -> 40911968.
+                u32* u = (u32*)bink;
+                u32 n2 = u[59] ? u[59] : bink->NumFrames;
+                u32 hproxy = 17360u
+                           + (((4u * n2) + 15u) & ~15u)
+                           + (((12u * bink->NumTracks) + 15u) & ~15u)
+                           + (28u * (u[147] - 15u));
+                if (planeFb <= 1536u &&
+                    !(hproxy > 65536u && hproxy <= 16777216u)) {
                     char* env = GetEnvironmentStringsA();
                     if (env) {
                         size_t elen = 0;
                         while (env[elen] || env[elen + 1]) elen++;
                         elen += 2;
-                        if (elen >= 64u + (size_t)planeFb) memcpy(block, env + 64, planeFb);
-                        else memset(block, 0, planeFb);
+                        if (elen >= 64u + (size_t)fill) memcpy(block, env + 64, fill);
+                        else memset(block, 0, fill);
                         FreeEnvironmentStringsA(env);
                     } else {
-                        memset(block, 0, planeFb);
+                        memset(block, 0, fill);
                     }
                 } else {
-                    memset(block, 0, planeFb);
+                    memset(block, 0, fill);
                 }
             }
             ((u32*)bink)[0xBC / 4] = (u32)(uintptr_t)block;  // orig +0xBC
@@ -2708,27 +2903,16 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
                 // single malloc drops staging AND ring together, every
                 // sub_10008AF0 read then targets a NULL buffer and fails, so
                 // latch past-EOF and let DoFrame's entry latch report return 1.
-                u32 lfs = u[58];
-                u32 need = 0;
-                // FrameOffsets only holds (NumFrames2+1) entries — bink_container
-                // reads exactly (hdr.NumFrames2+1)*4 bytes (orig 100084AA
-                // lea edx,[ecx*4+4], ecx = +0EC). NumFrames may be much larger
-                // (div_0063: 30 vs 4), and scanning past the block yields heap
-                // garbage -> a ~2GB "need" -> malloc fails -> staging NULL ->
-                // io.eofFlag latched at open -> every DoFrame returns 1.
-                u32 nEnt = u[59] + 1u;
-                u32 nScan = bink->NumFrames;
-                if (nEnt && nEnt <= nScan) nScan = nEnt - 1u;
-                if (bink->FrameOffsets) {
-                    for (u32 k = 0; k < nScan; k++) {
-                        u32 fsz = (bink->FrameOffsets[k + 1] & ~1u) -
-                                  (bink->FrameOffsets[k] & ~1u);
-                        if (fsz > need) need = fsz;
-                    }
-                }
-                u32 stsz = (lfs > need) ? lfs : need;
+                // orig hexrays :14677 — sub_10007D50(v11 + 260, *(v11 + 232)),
+                // i.e. the block is sized by hdr.LF (u[58] = LargestFrame)
+                // ALONE: no scan of the frame index, no max() against the
+                // frame deltas. So a corrupt index whose delta exceeds LF
+                // overruns the staging block in orig too (div_0001/0013:
+                // LF=22440 vs delta 27736/45492) — the overrun is the
+                // behaviour we must reproduce, not defend against.
+                u32 stsz = u[58];
                 if (stsz) {
-                    u8* st = (u8*)bink_malloc(stsz);
+                    u8* st = bink_stage_alloc(stsz);
                     u[65] = (u32)(uintptr_t)st;
                 }
                 void* ring = bink_malloc(u[120]);
@@ -2736,7 +2920,7 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
                 if (!ring) u[120] = 0;
                 // readAhead: orig passes +40+8 = hdr.Size+8 = our FileSize.
                 bink->io.setup(&bink->io, ring, u[120], bink->FileSize, (int)speed);
-                if (lfs && !u[65])
+                if (stsz && !u[65])
                     bink->io.eofFlag = 1;   // orig staging==NULL -> reads fail
             }
         }
@@ -2779,6 +2963,7 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
     if (!((u32*)bink)[64]) {
         ((u32*)bink)[149] = 0;
         BinkClose(bink);
+        BinkSetError("Out of memory.");
         return NULL;
     }
     return bink;
@@ -2832,7 +3017,11 @@ void __stdcall BinkClose(HBINK bink) { LOG_ORD(16);
         u8* blk = (u8*)(uintptr_t)((u32*)bink)[0xBC / 4];
         u32 padW = ((u32*)bink)[51];   // +0xCC header-based padded width
         u32 padH = ((u32*)bink)[52];   // +0xD0 header-based padded height
-        u8* bend = blk + padW * padH + 2u * ((padW >> 1) * (padH >> 1));
+        // Bound by what open actually made usable, not the nominal plane:
+        // a wrapped pool request can leave the block smaller (div_0015).
+        u32 pb = bink->PlaneBlockBytes;
+        if (!pb) pb = bink_plane_bytes(padW, padH);
+        u8* bend = blk + pb;
         if (bink->VideoDecoder) {
             BINKVIDEODECODER* d = (BINKVIDEODECODER*)bink->VideoDecoder;
             if (d->pubY >= blk && d->pubY < bend) d->pubY = NULL;
@@ -2880,6 +3069,10 @@ void __stdcall BinkClose(HBINK bink) { LOG_ORD(16);
         BINKDEV* dev = (BINKDEV*)((u8*)bink + BINK_DEV_OFFSET);
         if (raw[492/4] != -1 && dev->close) dev->close(dev);
     }
+
+    // +260 staging (bink_stage_alloc, VirtualAlloc) is released inside
+    // bink_container_close — it runs above and is the one place that knows
+    // whether u[65] is our own region or an interior +264 pointer.
 
     memset(bink, 0, 0x3A0);
     bink_free(bink);
@@ -3091,7 +3284,7 @@ static BINK_NOINLINE void bink_realtime_rings_snapshot(HBINK bink, u32 t0) {
     rr[6] = (u32*)(uintptr_t)u[158]; vals[6] = u[82];
     for (i = 0; i < 7; i++) {
         if (!rr[i]) continue;
-        memcpy(rr[i] + 1, rr[i], u[151]);
+        memmove(rr[i] + 1, rr[i], u[151]);
         rr[i][0] = vals[i];
     }
 }
@@ -3163,7 +3356,7 @@ static s32 bink_do_frame_impl(HBINK bink) {
             u32* u = (u32*)bink;
             u8* m = (u8*)(uintptr_t)u[55];
             if (u[141] && !u[217] && m)
-                memset(m, 1, (u[51] >> 4) * (u[52] >> 4));
+                memset(m, 1, bink_dirty_map_bytes(bink));
             u[45] = 0xFFFFFFFF;   // orig :15812 — GetRects count cache
         }
         bink->LastDecoded = (s32)bink->FrameNum;
@@ -3205,7 +3398,17 @@ static s32 bink_do_frame_impl(HBINK bink) {
                     ? (bink->FrameOffsets[bink->FrameNum + 1] & 0xFFFFFFFE) + bink->HandleBaseOffset
                     : bink->FileSize;
                 u32 frameSize = frameEnd - absOffset;
-                if (frameSize > 0 && frameSize < 1024 * 1024) {
+                // orig sub_10009BC0 consumes the +260 staged buffer with NO
+                // frameSize range check at all (the range guard only protects
+                // our own malloc+read fallback below); a corrupt index (d25:
+                // absOffset past FileSize -> frameSize underflow) must still
+                // reach the throttle wait + decode exactly like orig, or the
+                // doC window collapses and the bg thread never gets to
+                // prefetch-read the bogus position.
+                int stagedHit = ((u32*)bink)[65] &&
+                                bink->stagedFrame == (s32)bink->FrameNum;
+                if (stagedHit ||
+                    (frameSize > 0 && frameSize < 1024 * 1024)) {
                     u32 preload = ((u32*)bink)[66];
                     u8* frameBuf;
                     int frameOwned = 1;
@@ -3279,7 +3482,12 @@ static s32 bink_do_frame_impl(HBINK bink) {
                                 BINK_LOG( "  frame=%u audioSize=%u videoSize=%u\n", bink->FrameNum, audioSize, videoSize);
                                 BINK_FFLUSH();
                             }
-                            // Decode audio track from global state
+                            // Decode audio track from global state.
+                            // Lazy per-track setup: orig's BinkOpen only
+                            // prepares the selected track, so create this
+                            // track's decoder/buffer on first use.
+                            if (audioSize >= 8)
+                                audio_state_ensure_track(si, bink, t);
                             if (g_audioState[si].decoders && g_audioState[si].decoders[t]) {
                                 BINKAUDIO* audio = (BINKAUDIO*)g_audioState[si].decoders[t];
                                 if (g_binkLog && audioSize > 0 && bink->FrameNum < 20) {
@@ -3391,10 +3599,13 @@ static s32 bink_do_frame_impl(HBINK bink) {
                         // clear. u[55]=map, u[56]=stride (cells/row).
                         u8* dmap = (u8*)(uintptr_t)u[55];
                         if (u[141] && !u[217] && dmap)
-                            memset(dmap, 0, (u[51] >> 4) * (u[52] >> 4));
+                            memset(dmap, 0, bink_dirty_map_bytes(bink));
                         dec->dirtyMap = (u[141] && dmap) ? dmap : NULL;
                         dec->dirtyStride = (int)u[56];
-                        dec->dirtyRows = (int)(u[52] >> 4);
+                        // Bound marking by the map allocation, not by the
+                        // header height: a wrapped u32 map is smaller than
+                        // (u[52]>>4) rows (see bink_dirty_map_rows).
+                        dec->dirtyRows = bink_dirty_map_rows_i(bink);
                         // origref BinkDoFrame :9F61-9FA0 — pacing wait: one
                         // Sleep(1) when threaded IO left the ring under 75%
                         // full ((unread+1)*100/(available+1) < 75), yielding
@@ -3469,7 +3680,7 @@ static s32 bink_do_frame_impl(HBINK bink) {
             u32* u = (u32*)bink;
             u8* m = (u8*)(uintptr_t)u[55];
             if (u[141] && !u[217] && m)
-                memset(m, 1, (u[51] >> 4) * (u[52] >> 4));
+                memset(m, 1, bink_dirty_map_bytes(bink));
         }
         bink->LastDecoded = (s32)bink->FrameNum;
         ((u32*)bink)[143] += (u32)RADTimerRead() - t0;
@@ -3485,6 +3696,34 @@ static s32 bink_do_frame_impl(HBINK bink) {
         if (dev->service) {
             if (g_dsDev) { audio_cs_enter(); dev->service(dev); audio_cs_leave(); }
             else         { dev->service(dev); }
+        }
+    }
+    // orig 10009D6C-10009F0E (BinkDoFrame tail, immediately after the
+    // 10008BB0 device-service call above): on the success path orig reloads
+    // the staged-frame pointer from +260 (u[65], loaded UNCHECKED at
+    // 10009D72) and walks the per-track audio size list for NumTracks steps
+    // — every step reads a u32 at [esi] (10009DB0) and advances 4+size
+    // (10009DB8 + 10009F00) with NO bounds check whatsoever. Our own audio
+    // loop above consumes the same bytes but IS guarded (videoSize checks,
+    // the 1MB frame guard), so corrupt inputs never fault there: this
+    // guard-free read is exactly the orig AV on div_0018 (wild u[65] from a
+    // corrupt preload delta). Pure parity read — the loaded sizes feed
+    // nothing here because the real audio work already happened above.
+    // The bound test is orig's `test ecx,ecx / jle` at 10009DA5 — SIGNED,
+    // so a corrupt NT with bit31 set (div_0015 NT=0x84000001) skips the
+    // walk entirely instead of running 2.2G steps off the block.
+    if ((s32)bink->NumTracks > 0) {
+        u32* u = (u32*)bink;
+        u32 ptr = u[65];
+        if (ptr) {
+            volatile u32 sink = 0;
+            s32 t;
+            for (t = 0; t < (s32)bink->NumTracks; t++) {
+                u32 sz = *(const u32*)(uintptr_t)ptr;
+                sink += sz;
+                ptr += 4u + sz;
+            }
+            (void)sink;
         }
     }
     if (bink->LastDecoded == (s32)bink->FrameNum) bink_do_frame_stats(bink, t0);
@@ -3856,7 +4095,11 @@ s32 __stdcall BinkGetRects(HBINK bink, s32 flags) {
     int work[8][4], outA[8][4], outB[8][4], score[8];
     if (map) {
         int stride = (int)u[56];
-        int in[4] = { 0, 0, (int)u[51], (int)u[52] };
+        // The trim loop walks map rows, so its height must come from the
+        // allocation's row count. u[52] alone overruns a wrapped dirty map
+        // (h17: 166M rows vs 5.6M actually allocated). rows*16 stays in int
+        // because rows_i caps at 0x07FFFFFF.
+        int in[4] = { 0, 0, (int)u[51], bink_dirty_map_rows_i(bink) << 4 };
         count = bink_rects_trim(map, stride, in, work[0]);
         // orig :16296 — subdivision: greedy max-score split, capped at 8
         // rects (orig breaks when the pre-increment count was 7). Flag

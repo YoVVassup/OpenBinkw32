@@ -43,7 +43,7 @@ static void CreateMinimalBik(const char* path, u32 width, u32 height) {
     fclose(f);
 }
 
-// The dirty map (u[55], stride u[56], size u[57]) is all-zero after a
+// The dirty map (u[55], stride u[56], bytes u[57]) is all-zero after a
 // dataless DoFrame — no block was decoded, so nothing was marked. Orig
 // CopyToBuffer's mask gate (Hex-Rays :15206-15210) then blits NOTHING: any
 // zero byte in the map means "clean cells exist" -> mask path -> every cell
@@ -53,7 +53,9 @@ static void CreateMinimalBik(const char* path, u32 width, u32 height) {
 static void MarkAllDirty(HBINK b) {
     u32* u = (u32*)b;
     u8* map = (u8*)(uintptr_t)u[55];
-    if (map) memset(map, 1, (u[51] >> 4) * (u[52] >> 4));
+    // u[57] is the allocation's byte count (bink_dirty_map_bytes), which is
+    // the safe bound for every geometry, wrapped heights included.
+    if (map) memset(map, 1, u[57]);
 }
 
 // ============================================================================
@@ -1221,7 +1223,7 @@ TEST(BinkBlit, Avx2RowMatchesScalarOnRandomData) {
 static void ForceRbinvert(int on) {
     BINKSTRUCT b;
     u8 ypl[4 * 2], upl[2], vpl[2];
-    static u8 buf[64];
+    static u8 buf[64 * 2];   // pitch 64 x 2 rows
 
     memset(&b, 0, sizeof(b));
     memset(ypl, 88, sizeof(ypl));

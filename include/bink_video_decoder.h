@@ -99,7 +99,7 @@ typedef struct {
 // ============================================================================
 
 extern const uint8_t bink_scan[64];
-extern const uint8_t bink_patterns[16][64];
+extern const uint8_t bink_patterns[17][64];
 
 // ============================================================================
 // Video decoder context
@@ -163,6 +163,14 @@ typedef struct {
 
     // Bundle data storage
     uint8_t* bundleData;
+    // Pool layout. Orig allocates BINKSTRUCT(0x3A0) | bundle records (bump) |
+    // frame index as ONE block, so the frame-offset table sits at exactly
+    // bundlePoolBump into the pool (div_0025: handle+0x3A0+19056 =
+    // handle+0x4E10 = fo, RUN data at handle+0x40D0 = pool+15664). BinkOpen
+    // parks FrameOffsets there so a runaway RUN fill overruns into it the
+    // same way orig's does.
+    unsigned bundlePoolBump;    // bytes of records before the pool tail
+    unsigned bundlePoolTotal;   // allocation size (bump + tail)
 
     // Color high nibble trees (16 trees for COLORS bundle)
     BinkTree colHigh[16];
@@ -180,6 +188,11 @@ typedef struct {
     uint8_t* dirtyMap;
     int dirtyStride;
     int dirtyRows;
+
+    // Plane buffers were allocated as one guarded reserve+commit region
+    // (bink_plane_alloc with no RADSetMemory hook set) rather than via the
+    // CRT heap — free them with VirtualFree (bink_video_decoder_free).
+    int planesGuarded;
 } BINKVIDEODECODER;
 
 // ============================================================================

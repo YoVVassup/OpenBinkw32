@@ -4,6 +4,8 @@
 
 #include <gtest/gtest.h>
 #include <windows.h>
+#include <mmsystem.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #include <string>
@@ -19,12 +21,22 @@ u32 BinkCRC32(const char* name);
 void bink_container_close(BINKSTRUCT* bink);
 void bink_log_init(void);
 
+// Dirty-map helpers (bink_container.c / binkw32.c). Not in any public header;
+// declared here so synthetic tests can exercise the unified formula without
+// opening a file (and without the 108 MB allocation the huge-height case needs).
+u32 bink_dirty_map_bytes(const BINKSTRUCT* bink);
+int bink_dirty_map_rows_i(const BINKSTRUCT* bink);
+
 // Sound-system plumbing (binkw32.c:3424/3045, exported). The DirectSound
 // factory and its g_ds* globals are static inside binkw32.c, so they are
 // driven here through the exported BinkOpenDirectSound/BinkSetSoundSystem
 // entry points instead of reaching for the internals.
 extern s32 __stdcall BinkSetSoundSystem(void* func, s32 param);
 extern void* __stdcall BinkOpenDirectSound(void* param);
+
+// Static-build probe (binkw32.c): exposes the process-wide waveOut DEVOPEN
+// pointer so this binary can prove a failed DEVOPEN clears it.
+BINKDEV* bink_test_wo_dev(void);
 }
 
 // ============================================================================
@@ -723,6 +735,102 @@ TEST(BinkContainer, OpenTrackInfoReadFails) {
 
     HBINK b = BinkOpen(path, 0);
     EXPECT_EQ(b, (HBINK)NULL);
+    DeleteFileA(path);
+}
+
+TEST(BinkContainer, WrappedNumTracksKeepsOrigOpenBehaviour) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_wrapped_nt.bik");
+
+    // div_0015 shape: a mutated NumTracks whose 4*nt wraps u32 (there
+    // 0x84000001 -> 0x10000004) and a file that carries none of the block.
+    // Orig ignores the short track reads and the short index read that the
+    // bogus block causes, parses the zero-filled pool columns and opens — so
+    // the short-read guard must not fire here. 0x40000001 wraps 4*nt to 4,
+    // which walks the same path without asking for 768MB of columns.
+    FILE* f = fopen(path, "wb");
+    ASSERT_NE(f, (FILE*)NULL);
+    u8 marker[4] = {0x42, 0x49, 0x4B, 0x69};
+    fwrite(marker, 1, 4, f);
+    u32 fileSize = 40, numFrames = 1, largest = 1024;
+    u32 w = 64, h = 64, fr = 30, frd = 1, flags = 0, numTracks = 0x40000001u;
+    fwrite(&fileSize, 4, 1, f);
+    fwrite(&numFrames, 4, 1, f);
+    fwrite(&largest, 4, 1, f);
+    fwrite(&numFrames, 4, 1, f);
+    fwrite(&w, 4, 1, f);
+    fwrite(&h, 4, 1, f);
+    fwrite(&fr, 4, 1, f);
+    fwrite(&frd, 4, 1, f);
+    fwrite(&flags, 4, 1, f);
+    fwrite(&numTracks, 4, 1, f);
+    // Neither the wrapped track block nor the (1+1)*4 index follows.
+    fclose(f);
+
+    HBINK b = BinkOpen(path, 0);
+    ASSERT_NE(b, (HBINK)NULL) << BinkGetErrorString();
+    EXPECT_EQ(((BINKSTRUCT*)b)->NumTracks, numTracks)
+        << "the header count survives, only its columns are zeros";
+    BinkClose(b);
+    DeleteFileA(path);
+}
+
+// ============================================================================
+// Giant header Heights (fuzz div_0015/div_0017 shapes). The plane block is
+// sized with u32 arithmetic like orig, so padW*padH can wrap to a small
+// request while the nominal plane still claims gigabytes. Opening must match
+// orig (open succeeds, Height preserved) and must never memset past the
+// block that bink_malloc actually returned.
+// ============================================================================
+
+TEST(BinkContainer, HugeHeightPlaneBlockDoesNotOverrunAllocation) {
+#ifdef BINK_ASAN
+    // ASan reserves shadow for every byte and a 32-bit process cannot map the
+    // multi-GB request this case needs; the non-ASan build covers it.
+    GTEST_SKIP() << "huge allocation is not mappable under ASan";
+#endif
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_hugeheight_plane.bik");
+
+    // 320 * 0x00CD00F0 leaves 0x412C00 after the u32 wrap; the doubled pool
+    // request wraps again to 0x00C38620 (12.8MB) while planeFb is 2.15GB.
+    CreateMinimalBik(path, 320, 0x00CD00F0u, 30);
+
+    HBINK b = BinkOpen(path, 0);
+    ASSERT_NE(b, (HBINK)NULL) << BinkGetErrorString();
+    BINKSUMMARY summary;
+    BinkGetSummary(b, &summary);
+    EXPECT_EQ(summary.Width, 320u);
+    EXPECT_EQ(summary.Height, 0x00CD00F0u);
+    BinkClose(b);
+    DeleteFileA(path);
+}
+
+TEST(BinkContainer, HugeHeightDirtyMapDoesNotOverflow) {
+#ifdef BINK_ASAN
+    GTEST_SKIP() << "huge allocation is not mappable under ASan";
+#endif
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_hugeheight_map.bik");
+
+    // 0x9F0000F0 near 4GB: orig builds the dirty map as (u[56] * paddedH)>>4
+    // in u32 (wraps to ~114MB). Shifting paddedH first instead asks for 3.3GB
+    // and fails the open with "Out of memory.".
+    CreateMinimalBik(path, 320, 0x9F0000F0u, 30);
+
+    HBINK b = BinkOpen(path, 0);
+    ASSERT_NE(b, (HBINK)NULL) << BinkGetErrorString();
+    BINKSUMMARY summary;
+    BinkGetSummary(b, &summary);
+    EXPECT_EQ(summary.Width, 320u);
+    EXPECT_EQ(summary.Height, 0x9F0000F0u);
+    // The map is ~108MB, but u[52]>>4 rows would address ~3.3GB of it.
+    // GetRects must walk the allocation-bounded row count and see it empty.
+    EXPECT_EQ(BinkGetRects(b, 0), 0);
+    BinkClose(b);
     DeleteFileA(path);
 }
 
@@ -1928,22 +2036,185 @@ TEST(BinkContainer, HandleModeParsesRealBikAndRecordsBaseOffset) {
 
 // ============================================================================
 // Track-info and frame-index allocation failures inside the container parser
-// (bink_container.c:230-236 and 286-296) — reached with a targeted failing
-// allocator: nt*12 bytes for the track record, align16((numFrames+1)*4)+992
-// for the frame index (orig's sub_10007D50 pool block plus its 32-byte-grid
-// pad, which is what sub_10008EF0's highest-1-second walk indexes into).
+// (the track-column and frame-index blocks of bink_container_open) — reached
+// with a targeted failing allocator: the parser keeps the three track columns
+// column-major, so a single-track file asks for three 4*NumTracks == 4 byte
+// columns (not one 12-byte record), and align16((numFrames+1)*4)+992 for the
+// frame index (orig's sub_10007D50 pool block plus its 32-byte-grid pad, which
+// is what sub_10008EF0's highest-1-second walk indexes into).
 // ============================================================================
 
-static void* fail_12_bytes(unsigned int size) { if (size == 12) return NULL; return malloc(size); }
-static unsigned int frame_index_alloc_size(unsigned int numFrames) {
-    unsigned int indexSize = (numFrames + 1) * 4u;
-    return ((indexSize + 15u) & ~15u) + 992u;
+// The three track columns are three separate 4*NumTracks allocations, so the
+// hook records every 4-byte request: the test then asserts all three were made
+// (and failed), which rules out tripping some unrelated 4-byte alloc instead.
+// ----------------------------------------------------------------------------
+// Open-time allocation tests share this ledger.
+//
+// RADSetMemory routes every bink_malloc/bink_free through the hooks below, so
+// a failed open must return the ledger to zero: no half-built handle, decoder,
+// track column or read buffer may survive. The size-matched failure keeps the
+// injection on the intended site instead of whichever malloc happens to be
+// N-th.
+// ----------------------------------------------------------------------------
+
+#define ALLOC_LEDGER_SLOTS 1024
+static void* g_alloc_ledger[ALLOC_LEDGER_SLOTS];
+static int g_alloc_live = 0;
+static unsigned g_alloc_fail_size = 0;
+static int g_alloc_fail_at = 0;       // 0-based match index; -1 = every match
+static int g_alloc_fail_all = 0;
+static int g_alloc_matches = 0;
+static int g_alloc_failed = 0;
+
+static void alloc_ledger_clear(void) {
+    memset(g_alloc_ledger, 0, sizeof(g_alloc_ledger));
+    g_alloc_live = 0;
 }
-static void* fail_index_bytes(unsigned int size) {
-    if (size == frame_index_alloc_size(10)) return NULL;
-    return malloc(size);
+
+static void alloc_ledger_reset(unsigned failSize, int failAt, int failAll) {
+    alloc_ledger_clear();
+    g_alloc_fail_size = failSize;
+    g_alloc_fail_at = failAt;
+    g_alloc_fail_all = failAll;
+    g_alloc_matches = 0;
+    g_alloc_failed = 0;
 }
-static void plain_malloc_free(void* p) { free(p); }
+
+static void alloc_ledger_add(void* p) {
+    for (int i = 0; i < ALLOC_LEDGER_SLOTS; i++) {
+        if (!g_alloc_ledger[i]) { g_alloc_ledger[i] = p; g_alloc_live++; return; }
+    }
+    ADD_FAILURE() << "allocation ledger overflow";
+}
+
+static void alloc_ledger_remove(void* p) {
+    for (int i = 0; i < ALLOC_LEDGER_SLOTS; i++) {
+        if (g_alloc_ledger[i] == p) { g_alloc_ledger[i] = NULL; g_alloc_live--; return; }
+    }
+}
+
+static void* ledger_malloc(unsigned int size) {
+    int fail = 0;
+    if (size == g_alloc_fail_size) {
+        if (g_alloc_fail_all) fail = 1;
+        else if (g_alloc_matches == g_alloc_fail_at) fail = 1;
+        g_alloc_matches++;
+    }
+    if (fail) { g_alloc_failed = 1; return NULL; }
+    void* p = malloc(size);
+    if (p) alloc_ledger_add(p);
+    return p;
+}
+
+static void ledger_free(void* p) {
+    if (!p) return;
+    alloc_ledger_remove(p);
+    free(p);
+}
+
+// IAT slot an imported function resolves through inside the current module.
+static void** FindOwnIatSlot(const char* moduleName, const char* funcName) {
+    HMODULE mod = LoadLibraryA(moduleName);
+    if (!mod) return NULL;
+    FARPROC target = GetProcAddress(mod, funcName);
+    if (!target) return NULL;
+
+    uint8_t* base = (uint8_t*)GetModuleHandleA(NULL);
+    IMAGE_DOS_HEADER* dos = (IMAGE_DOS_HEADER*)base;
+    IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + dos->e_lfanew);
+    IMAGE_DATA_DIRECTORY dir =
+        nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (!dir.VirtualAddress) return NULL;
+    IMAGE_IMPORT_DESCRIPTOR* imp =
+        (IMAGE_IMPORT_DESCRIPTOR*)(base + dir.VirtualAddress);
+    for (; imp->Name; ++imp) {
+        IMAGE_THUNK_DATA* ft = (IMAGE_THUNK_DATA*)(base + imp->FirstThunk);
+        for (size_t i = 0; ft[i].u1.Function; i++) {
+            if ((FARPROC)ft[i].u1.Function == target)
+                return (void**)&ft[i].u1.Function;
+        }
+    }
+    return NULL;
+}
+
+static bool SwapIatSlot(void** slot, void* replacement, void** previous) {
+    DWORD protect = 0;
+    if (!VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &protect))
+        return false;
+    if (previous) *previous = *slot;
+    *slot = replacement;
+    VirtualProtect(slot, sizeof(void*), protect, &protect);
+    return true;
+}
+
+struct ScopedIatSwap {
+    void** slot;
+    void* previous;
+    bool ok;
+    ScopedIatSwap(void** s, void* replacement)
+        : slot(s), previous(NULL),
+          ok(s && SwapIatSlot(s, replacement, &previous)) {}
+    ~ScopedIatSwap() {
+        if (ok) SwapIatSlot(slot, previous, NULL);
+    }
+};
+
+// Index-addressed sweep: fail the Nth allocation call in execution order.
+// bink_malloc and bink_stage_alloc's VirtualAlloc reserve/commit share the
+// same counter. -1 is the baseline/counting mode.
+static int g_sweep_fail_at = -1;
+static int g_sweep_calls = 0;
+static int g_sweep_hit = 0;
+static int g_sweep_virtual_calls = 0;
+static int g_sweep_virtual_failed = 0;
+
+typedef LPVOID (WINAPI* RealVirtualAllocFn)(LPVOID, SIZE_T, DWORD, DWORD);
+typedef BOOL (WINAPI* RealVirtualFreeFn)(LPVOID, SIZE_T, DWORD);
+static RealVirtualAllocFn g_realVirtualAlloc = NULL;
+static RealVirtualFreeFn g_realVirtualFree = NULL;
+
+// One shared allocation-order counter for bink_malloc and VirtualAlloc.
+static bool sweep_take_failure(void) {
+    if (g_sweep_calls++ != g_sweep_fail_at) return false;
+    g_sweep_hit = 1;
+    return true;
+}
+
+static LPVOID WINAPI SweepVirtualAlloc(LPVOID address, SIZE_T size,
+                                      DWORD allocationType, DWORD protect) {
+    g_sweep_virtual_calls++;
+    if (sweep_take_failure()) {
+        g_sweep_virtual_failed = 1;
+        return NULL;
+    }
+    LPVOID p = g_realVirtualAlloc(address, size, allocationType, protect);
+    if (p && (allocationType & MEM_RESERVE))
+        alloc_ledger_add(p);
+    return p;
+}
+
+static BOOL WINAPI SweepVirtualFree(LPVOID address, SIZE_T size, DWORD freeType) {
+    BOOL ok = g_realVirtualFree(address, size, freeType);
+    if (ok && address && (freeType & MEM_RELEASE))
+        alloc_ledger_remove(address);
+    return ok;
+}
+
+static void sweep_ledger_reset(int failAt) {
+    alloc_ledger_clear();
+    g_sweep_fail_at = failAt;
+    g_sweep_calls = 0;
+    g_sweep_hit = 0;
+    g_sweep_virtual_calls = 0;
+    g_sweep_virtual_failed = 0;
+}
+
+static void* sweep_malloc(unsigned int size) {
+    if (sweep_take_failure()) return NULL;
+    void* p = malloc(size);
+    if (p) alloc_ledger_add(p);
+    return p;
+}
 
 TEST(BinkContainer, TrackInfoAllocFailureFailsOpen) {
     char path[MAX_PATH];
@@ -1951,10 +2222,16 @@ TEST(BinkContainer, TrackInfoAllocFailureFailsOpen) {
     strcat_s(path, "test_fail_trackinfo.bik");
     CreateBikWithTrack(path, 8, 8, 2, 0x8000);
 
-    RADSetMemory((void*)fail_12_bytes, (void*)plain_malloc_free);
+    // All three track columns are 4*NumTracks == 4 bytes; fail all of them.
+    alloc_ledger_reset(4, 0, 1);
+    RADSetMemory((void*)ledger_malloc, (void*)ledger_free);
     HBINK b = BinkOpen(path, 0);
     RADSetMemory(NULL, NULL);
     EXPECT_EQ(b, (HBINK)NULL);
+    EXPECT_STREQ(BinkGetErrorString(), "Out of memory.");
+    EXPECT_EQ(g_alloc_matches, 3) << "max/rate/id column allocs, not an unrelated 4-byte one";
+    EXPECT_EQ(g_alloc_failed, 1);
+    EXPECT_EQ(g_alloc_live, 0) << "partial column allocations must be freed";
     DeleteFileA(path);
 }
 
@@ -1964,11 +2241,256 @@ TEST(BinkContainer, FrameIndexAllocFailureFailsOpen) {
     strcat_s(path, "test_fail_index.bik");
     CreateMinimalBik(path, 8, 8, 10);       // index = align16(11*4)+992 = 1040
 
-    RADSetMemory((void*)fail_index_bytes, (void*)plain_malloc_free);
+    alloc_ledger_reset(bink_index_cap(10), 0, 0);
+    RADSetMemory((void*)ledger_malloc, (void*)ledger_free);
     HBINK b = BinkOpen(path, 0);
     RADSetMemory(NULL, NULL);
     EXPECT_EQ(b, (HBINK)NULL);
+    EXPECT_EQ(g_alloc_live, 0) << "failed frame-index open must free the handle";
     DeleteFileA(path);
+}
+
+// The Y|U|V block asks for the pool-padded 2*fb used by binkw32.c:2593-2598
+// (no alpha, and a zero-filled index is not all-odd).
+static u32 alloc_pool_push(u32 tot, u32 size) {
+    u32 a = (size + 15u) & ~15u;
+    a += (((tot >> 5) - ((a >> 5) & 31u) + 1u) & 31u) << 5;
+    return tot + a;
+}
+static u32 yuv_block_request(u32 w, u32 h) {
+    u32 padW = (w + 15u) & ~15u;
+    u32 padH = (h + 15u) & ~15u;
+    u32 fb = padW * padH + 2u * ((padW >> 1) * (padH >> 1));
+    return alloc_pool_push(0, fb) + fb;
+}
+
+TEST(BinkOpenAlloc, YuvPlaneBlockFailureFailsOpenWithoutLeaking) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_alloc_yuv.bik");
+    CreateMinimalBik(path, 32, 32, 4);
+
+    alloc_ledger_reset(yuv_block_request(32, 32), 0, 0);
+    RADSetMemory((void*)ledger_malloc, (void*)ledger_free);
+    HBINK b = BinkOpen(path, 0);
+    RADSetMemory(NULL, NULL);          // restore before any assertion
+
+    EXPECT_EQ(b, (HBINK)NULL);
+    EXPECT_EQ(g_alloc_failed, 1) << "the Y|U|V block request was hit";
+    EXPECT_STREQ(BinkGetErrorString(), "Out of memory.");
+    EXPECT_EQ(g_alloc_live, 0) << "decoder/index/struct allocations must be undone";
+    DeleteFileA(path);
+}
+
+TEST(BinkOpenAlloc, RingReadBufferFailureLeavesSafeHandle) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_alloc_ring.bik");
+    CreateMinimalBik(path, 8, 8, 4000);   // file too large for the preload branch
+
+    BinkSetIOSize(0x2AAA);                // io.align rounds to 12288
+    alloc_ledger_reset(12288, 0, 0);
+    RADSetMemory((void*)ledger_malloc, (void*)ledger_free);
+    HBINK b = BinkOpen(path, 0x1000000u);
+    u32 ringPtr = b ? ((u32*)b)[119] : 0xFFFFFFFFu;
+    s32 df = -1;
+    u32 readError = 0, eof = 0, lastDecoded = 0;
+    int armed = 0;
+    if (b && b->FrameOffsets) {
+        // Arm a frame read that runs past EOF after the open. With the ring
+        // gone, read_block falls back to a direct read; the short result must
+        // latch eof/ReadError and make the next DoFrame report the error
+        // instead of decoding or crashing.
+        u32 bad = b->FileSize - 52u;
+        b->FrameOffsets[0] = bad;
+        b->FrameOffsets[1] = bad + 64u;
+        b->stagedFrame = -1;
+        b->io.eofFlag = 0;
+        b->ReadError = 0;
+
+        df = BinkDoFrame(b);
+        readError = b->ReadError;
+        eof = b->io.eofFlag;
+        lastDecoded = (u32)b->LastDecoded;
+        armed = 1;
+    }
+    if (b) BinkClose(b);                  // keep the ledger hook for the close
+    RADSetMemory(NULL, NULL);
+    BinkSetIOSize(-1);                    // no residue if the open failed early
+
+    // Orig keeps the handle: the ring is not an open-failure site; the failed
+    // read path latches EOF and DoFrame reports it instead of crashing.
+    ASSERT_NE(b, (HBINK)NULL);
+    ASSERT_EQ(armed, 1) << "frame index must be present to arm the error path";
+    EXPECT_EQ(g_alloc_failed, 1) << "streaming ring request was hit";
+    EXPECT_EQ(ringPtr, 0u) << "+476 ring pointer stays clear";
+    EXPECT_EQ(df, 1) << "post-open short read must report ReadError";
+    EXPECT_EQ(readError, 1u);
+    EXPECT_EQ(eof, 1u);
+    EXPECT_EQ(lastDecoded, 0xFFFFFFFFu) << "the truncated frame must not decode";
+    EXPECT_EQ(g_alloc_live, 0) << "BinkClose must release the half-open handle";
+    DeleteFileA(path);
+}
+
+TEST(BinkOpenAlloc, TrackSizesFailureFreesAlreadyAllocatedColumns) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_alloc_tracksizes.bik");
+    CreateBikWithTrack(path, 32, 32, 4, 0x8000);
+
+    // The three columns are 4*NumTracks == 4 bytes each, allocated in the
+    // order max, rate (TrackSizes), id. Fail only the second one: the first
+    // and third must be freed by the OOM cleanup.
+    alloc_ledger_reset(4, 1, 0);
+    RADSetMemory((void*)ledger_malloc, (void*)ledger_free);
+    HBINK b = BinkOpen(path, 0);
+    RADSetMemory(NULL, NULL);
+
+    EXPECT_EQ(b, (HBINK)NULL);
+    EXPECT_EQ(g_alloc_matches, 3) << "max/rate/id columns, not an unrelated 4-byte alloc";
+    EXPECT_EQ(g_alloc_failed, 1);
+    EXPECT_STREQ(BinkGetErrorString(), "Out of memory.");
+    EXPECT_EQ(g_alloc_live, 0) << "TrackMaxSizes/TrackIDs must not leak on the failed open";
+    DeleteFileA(path);
+}
+
+TEST(BinkOpenAlloc, AudioStateBufferFailureLeavesSafeHandle) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_alloc_audiostate.bik");
+    CreateBikWithTrack(path, 32, 32, 4, 0x8000);
+
+    // decoders/buffers are the two void* arrays (8 bytes at NumTracks==1).
+    // Audio is optional: both failing must leave a usable video handle whose
+    // slots stay NULL, not crash in the memsets at binkw32.c:2462-2470.
+    alloc_ledger_reset(8, 0, 1);
+    RADSetMemory((void*)ledger_malloc, (void*)ledger_free);
+    HBINK b = BinkOpen(path, 0);
+    if (b) BinkClose(b);
+    RADSetMemory(NULL, NULL);
+
+    ASSERT_NE(b, (HBINK)NULL);
+    EXPECT_EQ(g_alloc_failed, 1) << "audio decoders/buffers arrays were hit";
+    EXPECT_EQ(g_alloc_live, 0) << "audio_state_remove must free the surviving arrays";
+    DeleteFileA(path);
+}
+
+TEST(BinkOpenAlloc, FailedWaveOutDevopenClearsProcessDevicePointer) {
+    if (waveOutGetNumDevs() == 0)
+        GTEST_SKIP() << "no waveOut device on this host";
+
+    typedef s32 (__stdcall* BinkDevOpen6)(void*, u32, u32, u32, u32, void*);
+    BinkDevOpen6 devopen = (BinkDevOpen6)BinkOpenWaveOut(NULL);
+    ASSERT_NE(devopen, (BinkDevOpen6)NULL);
+    EXPECT_EQ(bink_test_wo_dev(), (BINKDEV*)NULL)
+        << "no device should be registered before the failed open";
+
+    BINKDEV dev;
+    memset(&dev, 0, sizeof(dev));
+    // Fail the second mono buffer: the first must be freed and unprepare'd
+    // during cleanup, and g_woDev must not keep pointing at this stack frame.
+    alloc_ledger_reset(1920u * 1u * sizeof(s16), 1, 0);
+    RADSetMemory((void*)ledger_malloc, (void*)ledger_free);
+    s32 ok = devopen(&dev, 22050, 16, 1, 0, NULL);
+    BINKDEV* registered = bink_test_wo_dev();
+    RADSetMemory(NULL, NULL);
+
+    EXPECT_EQ(ok, 0) << "buffer OOM must fail DEVOPEN";
+    EXPECT_EQ(registered, (BINKDEV*)NULL) << "failed DEVOPEN left g_woDev dangling";
+    EXPECT_EQ(g_alloc_live, 0) << "the first prepared buffer must be released";
+}
+
+// Sweep every open-time allocation on representative files. bink_malloc and
+// bink_stage_alloc's VirtualAlloc reserve/commit share one execution-order
+// counter. The baseline run counts the calls; each subsequent run fails exactly
+// one index. A failed allocation may legitimately leave a usable video-only
+// handle (audio/ring/staging resources are optional), so both outcomes are
+// accepted — but a NULL open must carry an error string and every run must
+// return the ledger (malloc and VirtualAlloc regions) to zero.
+TEST(BinkOpenAllocSweep, EveryOpenTimeAllocation) {
+    char minimal[MAX_PATH];
+    GetTempPathA(MAX_PATH, minimal);
+    strcat_s(minimal, "test_sweep_minimal.bik");
+    CreateMinimalBik(minimal, 32, 32, 10);
+
+    char track[MAX_PATH];
+    GetTempPathA(MAX_PATH, track);
+    strcat_s(track, "test_sweep_track_alpha.bik");
+    CreateBikWithTrack(track, 64, 64, 5, 0x8000, 0x100000);
+
+    struct SweepCase { const char* name; const char* path; };
+    SweepCase cases[3];
+    int caseCount = 0;
+    cases[caseCount++] = {"minimal", minimal};
+    cases[caseCount++] = {"audio+alpha track", track};
+
+    char fixture[MAX_PATH];
+    snprintf(fixture, sizeof(fixture), "%s/bik_gray_flag.bik", BINK_TEST_FIXTURE_DIR);
+    if (GetFileAttributesA(fixture) != INVALID_FILE_ATTRIBUTES)
+        cases[caseCount++] = {"gray fixture", fixture};
+
+    void** virtualAllocSlot = FindOwnIatSlot("kernel32.dll", "VirtualAlloc");
+    void** virtualFreeSlot = FindOwnIatSlot("kernel32.dll", "VirtualFree");
+    ASSERT_NE(virtualAllocSlot, (void**)NULL) << "VirtualAlloc not imported here";
+    ASSERT_NE(virtualFreeSlot, (void**)NULL) << "VirtualFree not imported here";
+
+    ScopedIatSwap virtualAllocSwap(virtualAllocSlot, (void*)SweepVirtualAlloc);
+    ScopedIatSwap virtualFreeSwap(virtualFreeSlot, (void*)SweepVirtualFree);
+    ASSERT_TRUE(virtualAllocSwap.ok) << "VirtualAlloc IAT swap failed";
+    ASSERT_TRUE(virtualFreeSwap.ok) << "VirtualFree IAT swap failed";
+    g_realVirtualAlloc = (RealVirtualAllocFn)virtualAllocSwap.previous;
+    g_realVirtualFree = (RealVirtualFreeFn)virtualFreeSwap.previous;
+    ASSERT_NE(g_realVirtualAlloc, (RealVirtualAllocFn)NULL);
+    ASSERT_NE(g_realVirtualFree, (RealVirtualFreeFn)NULL);
+
+    bool sawVirtualCall = false;
+    bool sawVirtualFailure = false;
+
+    for (int ci = 0; ci < caseCount; ci++) {
+        SCOPED_TRACE(cases[ci].name);
+
+        sweep_ledger_reset(-1);
+        RADSetMemory((void*)sweep_malloc, (void*)ledger_free);
+        HBINK baseline = BinkOpen(cases[ci].path, 0);
+        int total = g_sweep_calls;
+        int virtualCalls = g_sweep_virtual_calls;
+        if (virtualCalls > 0) {
+            sawVirtualCall = true;
+            EXPECT_EQ(virtualCalls, 2)
+                << "staging reserve and commit must both be in the sequence";
+        }
+        if (baseline) BinkClose(baseline);
+        RADSetMemory(NULL, NULL);
+
+        ASSERT_NE(baseline, (HBINK)NULL) << "baseline open failed";
+        ASSERT_EQ(g_alloc_live, 0) << "baseline close leaked";
+        ASSERT_GT(total, 0) << "baseline made no allocations";
+
+        for (int n = 0; n < total; n++) {
+            SCOPED_TRACE(testing::Message() << "fail allocation " << n << "/" << total);
+
+            sweep_ledger_reset(n);
+            BinkSetError(NULL);
+            RADSetMemory((void*)sweep_malloc, (void*)ledger_free);
+            HBINK b = BinkOpen(cases[ci].path, 0);
+            int hit = g_sweep_hit;
+            int virtualFailure = g_sweep_virtual_failed;
+            std::string error = BinkGetErrorString() ? BinkGetErrorString() : "";
+            if (b) BinkClose(b);
+            RADSetMemory(NULL, NULL);
+
+            ASSERT_EQ(hit, 1) << "allocation index was never reached";
+            ASSERT_EQ(g_alloc_live, 0) << "failed open leaked allocations";
+            if (virtualFailure) sawVirtualFailure = true;
+            if (!b)
+                EXPECT_FALSE(error.empty()) << "NULL open did not set an error";
+        }
+    }
+
+    DeleteFileA(minimal);
+    DeleteFileA(track);
+    EXPECT_TRUE(sawVirtualCall) << "VirtualAlloc staging was not exercised";
+    EXPECT_TRUE(sawVirtualFailure) << "VirtualAlloc staging failure was not swept";
 }
 
 // ============================================================================
@@ -2191,12 +2713,6 @@ TEST(BinkStats, GetRealtimeZeroBackReadRingReportsZeroDelta) {
 // — no degrade to direct reads.
 // ============================================================================
 
-static unsigned g_oomTailSize;
-static void* fail_tail_malloc(unsigned int size) {
-    if (g_oomTailSize && size == g_oomTailSize) return NULL;
-    return malloc(size);
-}
-
 TEST(BinkOpenAlloc, PreloadOomFailsOpenLikeOrig) {
     char path[MAX_PATH];
     GetTempPathA(MAX_PATH, path);
@@ -2212,13 +2728,15 @@ TEST(BinkOpenAlloc, PreloadOomFailsOpenLikeOrig) {
     ASSERT_GT(tail, 0u);
     BinkClose(probe);
 
-    g_oomTailSize = tail;
-    RADSetMemory((void*)fail_tail_malloc, (void*)plain_free);
+    alloc_ledger_reset(tail, 0, 0);
+    RADSetMemory((void*)ledger_malloc, (void*)ledger_free);
     HBINK b = BinkOpen(path, 0x2000);
     RADSetMemory(NULL, NULL);          // restore before any assertion
-    g_oomTailSize = 0;
 
     EXPECT_EQ(b, (HBINK)NULL) << "orig LABEL_76 OOM hard-fails the open";
+    EXPECT_EQ(g_alloc_failed, 1) << "preload read buffer (tail) request was hit";
+    EXPECT_STREQ(BinkGetErrorString(), "Out of memory.");
+    EXPECT_EQ(g_alloc_live, 0) << "BinkClose on the preload failure must free the handle";
     DeleteFileA(path);
 }
 
@@ -2236,41 +2754,6 @@ static DWORD WINAPI FailCreateThread(LPSECURITY_ATTRIBUTES sa, SIZE_T st,
                                      DWORD flags, LPDWORD tid) {
     (void)sa; (void)st; (void)fn; (void)arg; (void)flags; (void)tid;
     return 0;
-}
-
-// IAT slot an imported function resolves through inside the current module.
-static void** FindOwnIatSlot(const char* moduleName, const char* funcName) {
-    HMODULE mod = LoadLibraryA(moduleName);
-    if (!mod) return NULL;
-    FARPROC target = GetProcAddress(mod, funcName);
-    if (!target) return NULL;
-
-    uint8_t* base = (uint8_t*)GetModuleHandleA(NULL);
-    IMAGE_DOS_HEADER* dos = (IMAGE_DOS_HEADER*)base;
-    IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + dos->e_lfanew);
-    IMAGE_DATA_DIRECTORY dir =
-        nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
-    if (!dir.VirtualAddress) return NULL;
-    IMAGE_IMPORT_DESCRIPTOR* imp =
-        (IMAGE_IMPORT_DESCRIPTOR*)(base + dir.VirtualAddress);
-    for (; imp->Name; ++imp) {
-        IMAGE_THUNK_DATA* ft = (IMAGE_THUNK_DATA*)(base + imp->FirstThunk);
-        for (size_t i = 0; ft[i].u1.Function; i++) {
-            if ((FARPROC)ft[i].u1.Function == target)
-                return (void**)&ft[i].u1.Function;
-        }
-    }
-    return NULL;
-}
-
-static bool SwapIatSlot(void** slot, void* replacement, void** previous) {
-    DWORD protect = 0;
-    if (!VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &protect))
-        return false;
-    if (previous) *previous = *slot;
-    *slot = replacement;
-    VirtualProtect(slot, sizeof(void*), protect, &protect);
-    return true;
 }
 
 TEST(BinkOpenAlloc, ThreadSpawnFailureUnwindsThroughClose) {
@@ -2605,4 +3088,62 @@ TEST(BinkDirectSound, DirectSoundCreateFailureFailsFactoryProbe) {
     void* devopen = BinkOpenDirectSound(NULL);
     patch.Restore();
     EXPECT_EQ(devopen, (void*)NULL) << "create failure must fail the probe (1075-1077, 1338)";
+}
+
+// ============================================================================
+// Cheap (no file, no allocation) coverage of the unified dirty-map formula
+// and bink_dirty_map_rows_i's int clamp. The helpers read only u[52] (padded
+// height) and u[56] (cw/8 stride), so a zeroed BINKSTRUCT with those slots
+// patched covers the formula without opening a .bik or allocating the 108 MB
+// the huge-height case needs.
+// ============================================================================
+
+TEST(BinkContainer, DirtyMapRowsFormulaAndIntClamp) {
+    // bytes = (u56 * u52) >> 4 with the u32 product wrapping, rows = bytes/u56,
+    // capped at 0x07FFFFFF so rows*16 still fits an int. All values below are
+    // worked out by hand, not by repeating the helper's arithmetic.
+    struct Case { u32 u52; u32 u56; u32 bytes; int rows; };
+    const Case cases[] = {
+        { 240u, 20u, 300u, 15 },                      // ordinary geometry
+        { 0x9F0000F0u, 20u, 0x06C0012Cu, 5662325 },   // div_0017 height: product wraps
+        { 0xFFFFFFFFu, 1u, 0x0FFFFFFFu, 0x07FFFFFF }, // clamp: 1 byte left over
+        { 0xFFFFFFFFu, 2u, 0x0FFFFFFFu, 0x07FFFFFF }, // rows land exactly on the cap
+        { 100u, 0u, 0u, 0 },                          // zero stride: no rows
+    };
+
+    for (const Case& c : cases) {
+        BINKSTRUCT b = {};
+        u32* u = (u32*)&b;
+        u[52] = c.u52;
+        u[56] = c.u56;
+
+        EXPECT_EQ(bink_dirty_map_bytes(&b), c.bytes)
+            << "u52=" << c.u52 << " u56=" << c.u56;
+
+        int rows = bink_dirty_map_rows_i(&b);
+        EXPECT_EQ(rows, c.rows) << "u52=" << c.u52 << " u56=" << c.u56;
+
+        // The rows never address past the allocation, and the pixel-space
+        // height GetRects feeds to the trim stays a valid int.
+        EXPECT_LE((unsigned long long)rows * c.u56,
+                  (unsigned long long)c.bytes);
+        EXPECT_LE((long long)rows * 16, (long long)INT_MAX);
+    }
+}
+
+// Tiny (cheap) open: u[57] must be the unified byte count on a real handle.
+TEST(BinkContainer, DirtyMapU57MatchesUnifiedFormula) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_dirty_u57.bik");
+    CreateMinimalBik(path, 64, 64, 3);
+
+    HBINK b = BinkOpen(path, 0);
+    ASSERT_NE(b, (HBINK)NULL);
+    u32* u = (u32*)b;
+    EXPECT_EQ(u[57], bink_dirty_map_bytes(b));
+    EXPECT_LE((unsigned long long)bink_dirty_map_rows_i(b) * u[56],
+              (unsigned long long)u[57]);
+    BinkClose(b);
+    DeleteFileA(path);
 }

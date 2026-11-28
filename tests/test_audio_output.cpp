@@ -21,6 +21,7 @@
 #include <mmsystem.h>
 #include <stdio.h>
 #include <string.h>
+#include <algorithm>
 #include <vector>
 #include "../include/binkw32.h"
 #include "fake_mss32.h"
@@ -49,6 +50,7 @@ typedef s32 (__stdcall* pfn_gettrackdata)(void*, void*);
 typedef void (__stdcall* pfn_closetrack)(void*);
 typedef s32 (__stdcall* pfn_goto)(HBINK, s32, s32);
 typedef void (__stdcall* pfn_nextframe)(HBINK);
+typedef void (__stdcall* pfn_radsetmemory)(void*, void*);
 
 HMODULE LoadBinkDll() {
     static HMODULE h = LoadLibraryA("binkw32.dll");
@@ -769,12 +771,21 @@ TEST(AudioOutput, RealFileDecodePushesPcmIntoWaveOut) {
     closeTrack(track);
 
     EXPECT_EQ(Dev(b)->open, 1u);
-    Sleep(50);                                 // let the device drain a block
+    // The first queued block is ~66 ms of PCM (1470 samples at 22050 Hz), so a
+    // fixed 50 ms sleep can sample the device before it reports any progress.
+    // Poll for up to 2 s instead; the assertion still requires real PCM.
     MMTIME mt;
-    memset(&mt, 0, sizeof(mt));
-    mt.wType = TIME_SAMPLES;
     HWAVEOUT hw = (HWAVEOUT)(uintptr_t)Dev(b)->hwave;
-    EXPECT_EQ(waveOutGetPosition(hw, &mt, sizeof(mt)), (MMRESULT)MMSYSERR_NOERROR);
+    MMRESULT posRes = MMSYSERR_ERROR;
+    DWORD deadline = GetTickCount() + 2000;
+    do {
+        memset(&mt, 0, sizeof(mt));
+        mt.wType = TIME_SAMPLES;
+        posRes = waveOutGetPosition(hw, &mt, sizeof(mt));
+        if (posRes != MMSYSERR_NOERROR || mt.u.sample > 0) break;
+        Sleep(20);
+    } while (GetTickCount() < deadline);
+    EXPECT_EQ(posRes, (MMRESULT)MMSYSERR_NOERROR);
     EXPECT_GT(mt.u.sample, 0u) << "no PCM reached the waveOut device";
 
     // Arm blockCount: the write threshold (binkw32.c:658, half a second of
@@ -1070,6 +1081,73 @@ TEST(AudioOutput, RealFileDurationClampTruncatesThenStopsOutput) {
 
     Resolve<pfn_closetrack>("_BinkCloseTrack@4")(track);
     CloseAndDelete(b, path);
+}
+
+// ============================================================================
+// waveOut buffer OOM (binkw32.c:114-126): the four WAVEHDR buffers are a
+// device-open resource, not an open-failure site. A failed malloc must unwind
+// the prepared headers and close the device instead of memset(NULL); BinkOpen
+// keeps the video handle with no sound track.
+// ============================================================================
+
+static std::vector<void*> g_wave_alloc_live;
+static unsigned g_wave_fail_size = 0;
+static int g_wave_fail_at = 0;
+static int g_wave_fail_matches = 0;
+static int g_wave_fail_armed = 0;
+static int g_wave_fail_hit = 0;
+
+static void* wave_ledger_malloc(unsigned int size) {
+    if (g_wave_fail_armed && size == g_wave_fail_size) {
+        int hit = (g_wave_fail_matches++ == g_wave_fail_at);
+        if (hit) {
+            g_wave_fail_hit = 1;
+            return NULL;
+        }
+    }
+    void* p = malloc(size);
+    if (p) g_wave_alloc_live.push_back(p);
+    return p;
+}
+
+static void wave_ledger_free(void* p) {
+    if (!p) return;
+    std::vector<void*>::iterator it =
+        std::find(g_wave_alloc_live.begin(), g_wave_alloc_live.end(), p);
+    if (it != g_wave_alloc_live.end()) g_wave_alloc_live.erase(it);
+    free(p);
+}
+
+TEST(AudioOutput, WaveOutBufferAllocFailureFailsDeviceOpenWithoutCrash) {
+    REQUIRE_WAVEOUT();
+    ASSERT_EQ(RegisterWaveOut(), 1);
+
+    char path[MAX_PATH];
+    BikPath(path, "test_wave_buffer_oom.bik");
+    CreateBikWithTrack(path, 0x8000, 22050);   // mono -> 1920*1*2 bytes/buffer
+
+    pfn_radsetmemory radSet = Resolve<pfn_radsetmemory>("_RADSetMemory@8");
+    ASSERT_NE(radSet, (pfn_radsetmemory)NULL);
+
+    g_wave_alloc_live.clear();
+    g_wave_fail_size = 1920u * 1u * sizeof(s16);
+    g_wave_fail_at = 1;              // second buffer: exercise partial cleanup
+    g_wave_fail_matches = 0;
+    g_wave_fail_armed = 1;
+    g_wave_fail_hit = 0;
+    radSet((void*)wave_ledger_malloc, (void*)wave_ledger_free);
+
+    HBINK b = OpenBik(path);
+    u32 playing = b ? PlayingTracks(b) : 1u;
+    if (b) Resolve<pfn_BinkClose>("_BinkClose@4")(b);
+    radSet(NULL, NULL);
+    g_wave_fail_armed = 0;
+
+    ASSERT_NE(b, (HBINK)NULL);
+    EXPECT_EQ(g_wave_fail_hit, 1) << "the waveOut buffer request was hit";
+    EXPECT_EQ(playing, 0u) << "DEVOPEN must fail instead of using NULL buffers";
+    EXPECT_TRUE(g_wave_alloc_live.empty()) << "partial device buffers leaked";
+    DeleteFileA(path);
 }
 
 // ============================================================================

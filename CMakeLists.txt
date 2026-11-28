@@ -20,6 +20,46 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 option(USE_FFMPEG "Enable FFmpeg decoder for non-Bink formats" OFF)
 set(FFMPEG_DIR "" CACHE PATH "Path to FFmpeg installation (contains bin/, include/, lib/)")
 
+# AddressSanitizer build: instruments memory accesses to catch OOB/use-after-free/UB.
+# ASan is incompatible with /GL (whole-program optimization) and /LTCG, so those
+# are dropped automatically when this is ON. Intended for test/debug builds only.
+option(ENABLE_ASAN "Enable AddressSanitizer (MSVC /fsanitize=address)" OFF)
+
+if(ENABLE_ASAN)
+    # Global instrumentation for all targets (DLL, tests, tools).
+    add_compile_options(/fsanitize=address /Zi)
+    # ASan runtime is linked automatically from instrumented objects; passing
+    # /fsanitize=address to the linker is not a recognized MSVC link option.
+    add_link_options(/DEBUG)
+    # Instrumented test/tool binaries use the dynamic CRT (gtest already does);
+    # the shipped DLL keeps its own /MT property below.
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+
+    # The instrumented binaries load clang_rt.asan_dynamic-<arch>.dll from the
+    # compiler's bin directory. Copy it next to every test/tool executable so
+    # CTest and direct runs work without touching PATH.
+    get_filename_component(_asan_bin "${CMAKE_C_COMPILER}" DIRECTORY)
+    if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+        set(BINK_ASAN_RUNTIME "${_asan_bin}/clang_rt.asan_dynamic-x86_64.dll")
+    else()
+        set(BINK_ASAN_RUNTIME "${_asan_bin}/clang_rt.asan_dynamic-i386.dll")
+    endif()
+    if(NOT EXISTS "${BINK_ASAN_RUNTIME}")
+        message(WARNING "ASan runtime not found: ${BINK_ASAN_RUNTIME}")
+    endif()
+endif()
+
+function(bink_copy_asan_runtime target)
+    if(ENABLE_ASAN AND EXISTS "${BINK_ASAN_RUNTIME}")
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${BINK_ASAN_RUNTIME}"
+                "$<TARGET_FILE_DIR:${target}>/"
+            COMMENT "Copying ASan runtime next to ${target}"
+        )
+    endif()
+endfunction()
+
 set(SOURCES
     src/binkw32.c
     src/bink_container.c
@@ -51,11 +91,16 @@ target_compile_definitions(openbinkw32 PRIVATE
     OPENBINKW32_EXPORTS
     BINK_STATIC_BUILD
 )
-target_compile_options(openbinkw32 PRIVATE /W3 /WX- /GL)
-# LTO: lets MSVC inline the cross-TU hot chain
-# GET_HUFF -> bink_vlc_decode -> bink_bs_read_bit (called millions of times
-# per frame on bit-bound bundle/DCT reads).
-target_link_options(openbinkw32 PRIVATE /LTCG)
+if(ENABLE_ASAN)
+    target_compile_options(openbinkw32 PRIVATE /W3 /WX- /fsanitize=address /Zi)
+    target_link_options(openbinkw32 PRIVATE /DEBUG)
+else()
+    target_compile_options(openbinkw32 PRIVATE /W3 /WX- /GL)
+    # LTO: lets MSVC inline the cross-TU hot chain
+    # GET_HUFF -> bink_vlc_decode -> bink_bs_read_bit (called millions of times
+    # per frame on bit-bound bundle/DCT reads).
+    target_link_options(openbinkw32 PRIVATE /LTCG)
+endif()
 # Audio must match orig's x87 float semantics (binkw32 1.0q era). MSVC's
 # default for Win32 is /arch:SSE2, which rounds every float operation to
 # single precision, while orig kept 80-bit intermediates and rounded only

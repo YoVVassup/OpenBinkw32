@@ -59,6 +59,7 @@ target_include_directories(openbinkw32_tests PRIVATE ${CMAKE_SOURCE_DIR}/include
 target_compile_definitions(openbinkw32_tests PRIVATE
     _CRT_SECURE_NO_WARNINGS
     BINK_STATIC_BUILD
+    $<$<BOOL:${ENABLE_ASAN}>:BINK_ASAN=1>
     # Container/media fixtures used by the FFmpeg backend tests (both the
     # decodable ones and the deliberately-unopenable ones). Baked in at
     # configure time so tests don't hardcode a drive letter.
@@ -85,6 +86,7 @@ if(USE_FFMPEG AND FFMPEG_DIR)
     )
 endif()
 
+bink_copy_asan_runtime(openbinkw32_tests)
 add_test(NAME openbinkw32_tests COMMAND openbinkw32_tests)
 
 # =============================================================================
@@ -116,6 +118,7 @@ target_compile_definitions(openbinkw32_apitests PRIVATE
 # waveOutGetPosition / waveOutGetNumDevs.
 target_link_libraries(openbinkw32_apitests PRIVATE GTest::gtest_main openbinkw32 kernel32 user32 winmm)
 
+bink_copy_asan_runtime(openbinkw32_apitests)
 add_test(NAME openbinkw32_apitests COMMAND openbinkw32_apitests)
 
 # Copy DLL to API test directory so LoadLibraryA("binkw32.dll") works.
@@ -172,6 +175,7 @@ target_compile_definitions(openbinkw32_realtests PRIVATE
 # device degrades to a skip instead of a load failure.
 target_link_libraries(openbinkw32_realtests PRIVATE GTest::gtest_main openbinkw32 kernel32 user32 gdi32)
 
+bink_copy_asan_runtime(openbinkw32_realtests)
 add_test(NAME openbinkw32_realtests COMMAND openbinkw32_realtests)
 
 # Same DLL+PDB placement as the API tests, for the same coverage reason.
@@ -226,6 +230,7 @@ target_compile_definitions(fake_mss32_nolat PRIVATE FAKE_MSS_NO_LATENCY)
 target_compile_options(fake_mss32_nolat PRIVATE /W3 /WX-)
 add_dependencies(openbinkw32_nolat fake_mss32_nolat)
 
+bink_copy_asan_runtime(openbinkw32_nolat)
 add_test(NAME openbinkw32_nolat COMMAND openbinkw32_nolat)
 
 # =============================================================================
@@ -262,4 +267,5 @@ add_custom_command(TARGET openbinkw32_csrace POST_BUILD
     COMMENT "Copying binkw32.dll (+pdb) to CS-race test directory"
 )
 
+bink_copy_asan_runtime(openbinkw32_csrace)
 add_test(NAME openbinkw32_csrace COMMAND openbinkw32_csrace)

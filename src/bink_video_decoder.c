@@ -36,6 +36,8 @@
 extern void bink_log_init(void);
 extern void* bink_malloc(unsigned int size);
 extern void bink_free(void* ptr);
+extern void* bink_plane_alloc(unsigned int size, int* guarded);
+extern void bink_plane_free(void* ptr, int guarded);
 #include <math.h>
 
 // These three are single-/few-call-site statics that MSVC /O2 always inlines;
@@ -70,7 +72,7 @@ const uint8_t bink_scan[64] = {
 // Pattern tables for run-length block decoding (from FFmpeg binkdata.h)
 // ============================================================================
 
-const uint8_t bink_patterns[16][64] = {
+const uint8_t bink_patterns[17][64] = {
     {
         0x00, 0x08, 0x10, 0x18, 0x20, 0x28, 0x30, 0x38,
         0x39, 0x31, 0x29, 0x21, 0x19, 0x11, 0x09, 0x01,
@@ -230,7 +232,10 @@ const uint8_t bink_patterns[16][64] = {
         0x24, 0x25, 0x2C, 0x2D, 0x34, 0x35, 0x3C, 0x3D,
         0x3E, 0x3F, 0x36, 0x37, 0x2E, 0x2F, 0x26, 0x27,
         0x1E, 0x1F, 0x16, 0x17, 0x0E, 0x0F, 0x06, 0x07,
-    }
+    },
+    /* row 16: BINK_RUN overshoot past pattern 15 reads zeros here — matches
+       orig, whose bink_patterns is followed by 8 zero bytes in .rdata */
+    { 0 },
 };
 
 // ============================================================================
@@ -583,6 +588,9 @@ static BINK_NOINLINE int bink_log2(int v) {
 // merge_lists — merge two sub-lists based on bitstream decisions
 // (matches FFmpeg's merge() function)
 // ============================================================================
+
+static inline int bs_getbit(BINKBITSTREAM* bs);
+static inline uint32_t bs_getbits(BINKBITSTREAM* bs, int count);
 
 static BINK_NOINLINE void merge_lists(BINKBITSTREAM* bs, uint8_t* dst, uint8_t* src, int size) {
     uint8_t* src2 = src + size;
@@ -1005,7 +1013,9 @@ static BINK_NOINLINE int read_runs(BINKBITSTREAM* bs, BinkBundle* b) {
     b->cur_dec = b->data;
     dec_end = b->cur_dec + t;
     if (dec_end > b->data_end) {
-        BINK_LOG( "  [run-reason] A dec_end>data_end t=%d pos=%d (orig: continue)\n", t, bink_bs_bits_read(bs));
+        BINK_LOG( "  [run-reason] A dec_end>data_end t=%d pos=%d cur=%p end=%p bdata=%p bend=%p (orig: continue)\n",
+                  t, bink_bs_bits_read(bs), (const void*)b->cur_dec, (const void*)dec_end,
+                  (const void*)b->data, (const void*)b->data_end);
         BINK_FFLUSH();
     }
     if (bink_bs_bits_left(bs) < 1) {
@@ -1020,6 +1030,7 @@ static BINK_NOINLINE int read_runs(BINKBITSTREAM* bs, BinkBundle* b) {
         while (b->cur_dec < dec_end)
             *b->cur_dec++ = GET_HUFF(bs, b->tree);
     }
+    BINK_FFLUSH();
     return 0;
 }
 
@@ -2001,8 +2012,6 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                        int stride, int planeW, int planeH, int isChroma, BINKBITSTREAM* bs) {
     int blk, ret;
     int i, j, bx, by;
-    uint8_t* ref_start;
-    uint8_t* ref_end;
     int v, col[2];
     const uint8_t* scan;
     int16_t block[64];
@@ -2028,9 +2037,6 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
             return ret;
         }
     }
-
-    ref_start = prev ? prev : dst;
-    ref_end   = ref_start + 8 * bw - 1 + stride * (8 * bh - 1);
 
     for (i = 0; i < 64; i++)
         coordmap[i] = (i & 7) + (i >> 3) * stride;
@@ -2167,14 +2173,13 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                 row_prev += 8;
                 break;
             case BINK_MOTION: {
-                int _xo = -999, _yo = -999, _bnd = -1;
                 if (prev) {
-                    _xo = get_value(dec, BINK_SRC_X_OFF);
-                    _yo = get_value(dec, BINK_SRC_Y_OFF);
+                    int _xo = get_value(dec, BINK_SRC_X_OFF);
+                    int _yo = get_value(dec, BINK_SRC_Y_OFF);
                     uint8_t* ref = row_prev + _xo + _yo * stride;
-                    _bnd = (ref >= ref_start && ref + 7 * stride + 7 <= ref_end) ? 1 : 0;
-                    if (_bnd)
-                        copy_block8(row_dst, ref, stride);
+                    // orig sub_10002860 (MOTION/RESIDUE/INTER, e.g. 0x317E)
+                    // never bounds-checks ref — copy_block8 reads it raw.
+                    copy_block8(row_dst, ref, stride);
                 }
                 break;
             }
@@ -2199,14 +2204,11 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                 break;
             }
             case BINK_RESIDUE: {
-                int _xo = -999, _yo = -999, _bnd = -1;
                 if (prev) {
-                    _xo = get_value(dec, BINK_SRC_X_OFF);
-                    _yo = get_value(dec, BINK_SRC_Y_OFF);
+                    int _xo = get_value(dec, BINK_SRC_X_OFF);
+                    int _yo = get_value(dec, BINK_SRC_Y_OFF);
                     uint8_t* ref = row_prev + _xo + _yo * stride;
-                    _bnd = (ref >= ref_start && ref + 7 * stride + 7 <= ref_end) ? 1 : 0;
-                    if (_bnd)
-                        copy_block8(row_dst, ref, stride);
+                    copy_block8(row_dst, ref, stride);
                 }
                 memset(block, 0, sizeof(block));
                 v = bs_getbits(bs, 7);
@@ -2231,14 +2233,11 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                     memset(row_dst + i * stride, v, 8);
                 break;
             case BINK_INTER: {
-                int _xo = -999, _yo = -999, _bnd = -1;
                 if (prev) {
-                    _xo = get_value(dec, BINK_SRC_X_OFF);
-                    _yo = get_value(dec, BINK_SRC_Y_OFF);
+                    int _xo = get_value(dec, BINK_SRC_X_OFF);
+                    int _yo = get_value(dec, BINK_SRC_Y_OFF);
                     uint8_t* ref = row_prev + _xo + _yo * stride;
-                    _bnd = (ref >= ref_start && ref + 7 * stride + 7 <= ref_end) ? 1 : 0;
-                    if (_bnd)
-                        copy_block8(row_dst, ref, stride);
+                    copy_block8(row_dst, ref, stride);
                 }
                 memset(dctblock, 0, sizeof(dctblock));
                 dctblock[0] = get_value(dec, BINK_SRC_INTER_DC);
@@ -2325,13 +2324,17 @@ int bink_video_decoder_init(BINKVIDEODECODER* dec, int width, int height, int fp
     int ySize = dec->yStride * yRows + 4096;
     int uvSize = dec->uvStride * uvBH + 4096;
 
-    dec->yPlane = (uint8_t*)bink_malloc(ySize);
-    dec->uPlane = (uint8_t*)bink_malloc(uvSize);
-    dec->vPlane = (uint8_t*)bink_malloc(uvSize);
+    {
+        int g1, g2, g3, g4, g5, g6;
+        dec->yPlane = (uint8_t*)bink_plane_alloc(ySize, &g1);
+        dec->uPlane = (uint8_t*)bink_plane_alloc(uvSize, &g2);
+        dec->vPlane = (uint8_t*)bink_plane_alloc(uvSize, &g3);
+        dec->refY = (uint8_t*)bink_plane_alloc(ySize, &g4);
+        dec->refU = (uint8_t*)bink_plane_alloc(uvSize, &g5);
+        dec->refV = (uint8_t*)bink_plane_alloc(uvSize, &g6);
+        dec->planesGuarded = g1;
+    }
     dec->aPlane = NULL;
-    dec->refY = (uint8_t*)bink_malloc(ySize);
-    dec->refU = (uint8_t*)bink_malloc(uvSize);
-    dec->refV = (uint8_t*)bink_malloc(uvSize);
     dec->refA = NULL;
     if (!dec->yPlane || !dec->uPlane || !dec->vPlane ||
         !dec->refY || !dec->refU || !dec->refV) {
@@ -2339,8 +2342,11 @@ int bink_video_decoder_init(BINKVIDEODECODER* dec, int width, int height, int fp
         return 0;
     }
     // Y alloc init = black (0); chroma = 128 (neutral → Y=0/U=V=128 = RGB
-    // black). Keyframe path still gray-fills ref before swap, so F0 target
-    // is gray; F1 target (never keyframe-filled) keeps this alloc init.
+    // black). Keyframe path black-fills ref before swap, so unwritten
+    // target cells stay Y=0 — div_0026 liveY dump proves orig's unwritten
+    // Y cells are uniformly 0 (gray fill made ours 128 → 27602 px diff,
+    // plus 62 motion-predicted px at +128). Chroma keeps 128: orig's RGB
+    // =0000 at Y-unwritten pixels only holds for U=V=128.
     // div_0002 F1 type13 cells show Y=0 on orig (no-write per `ja 10002F66`,
     // so init shows through); div_0053 F2 target reuses F0's buffer and
     // shows F0 content at type13 cells — both match with no-write + black Y.
@@ -2413,15 +2419,27 @@ int bink_video_decoder_init(BINKVIDEODECODER* dec, int width, int height, int fp
             bump += R + 32u * ((((bump >> 5) - ((R >> 5) & 31u) + 1u) & 31u));
         }
 
-        /* slack tail absorbs fill overruns the way orig's heap tail did */
-        total = bump + 8192;
-        tmp = (uint8_t*)bink_malloc(total);
+        /* slack tail absorbs fill overruns the way orig's heap tail did.
+         * Guarded like the planes when no RADSetMemory hook is set: orig's
+         * bundle records sit in the SAME combined pool as the staging block,
+         * so a runaway bundle cursor (div_0021: corrupted RUN counts ->
+         * main-RUN path B literal reads @0x2DCC) walks the pool tail and
+         * faults at its end; CRT malloc would swallow the same overrun
+         * silently. Tail = one page: orig's observed fault at div_0021 bounds
+         * the pool tail so that the frame0 literal runaway (RUN abs 27483)
+         * crosses the region end (pageRound(19056+4096)=24576) while the
+         * legit excursion (<= bump 19056) and div_0002's overrun (20903)
+         * stay inside. */
+        total = bump + 4096;
+        tmp = (uint8_t*)bink_plane_alloc(total, &dec->planesGuarded);
         if (!tmp) {
             bink_video_decoder_free(dec);
             return 0;
         }
         memset(tmp, 0, total);
         dec->bundleData = tmp;
+        dec->bundlePoolBump = bump;
+        dec->bundlePoolTotal = total;
         for (i = 0; i < BINK_NB_SRC; i++) {
             dec->bundle[i].data     = tmp + offs[i];
             dec->bundle[i].data_end = tmp + offs[i] + sizes[i];
@@ -2432,7 +2450,7 @@ int bink_video_decoder_init(BINKVIDEODECODER* dec, int width, int height, int fp
             BINK_LOG("  bundle layout: wB=%u hB=%u v9=%u bump0=%u total=%u\n", wB, hB, v9, recSizes[0], total);
             for (i = 0; i < BINK_NB_SRC; i++)
                 BINK_LOG("    bundle %d offs=%u size=%u end=%u\n", i, offs[i], sizes[i],
-                         (i + 1 < BINK_NB_SRC) ? offs[i + 1] : total - 8192u);
+                         (i + 1 < BINK_NB_SRC) ? offs[i + 1] : bump);
             BINK_FFLUSH();
         }
     }
@@ -2470,7 +2488,7 @@ int bink_video_decoder_decode_frame(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, in
 
     // On keyframe, clear reference buffers to prevent stale data in MOTION/SKIP blocks
     if (keyframe) {
-        memset(dec->refY, 128, dec->yStride * dec->height);
+        memset(dec->refY, 0, dec->yStride * dec->height);
         memset(dec->refU, 128, dec->uvStride * (dec->height / 2));
         memset(dec->refV, 128, dec->uvStride * (dec->height / 2));
         if (dec->hasAlpha && dec->refA) {
@@ -2592,6 +2610,18 @@ int bink_video_decoder_decode_frame(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, in
         }
 
         BINK_LOG( "  Plane %d done at pos=%d bits, left=%d\n", plane_idx, bink_bs_bits_read(bs), bink_bs_bits_left(bs));
+        if (g_binkLog) {
+            int bi;
+            for (bi = 0; bi < BINK_NB_SRC; bi++) {
+                if (dec->bundle[bi].data && dec->bundle[bi].cur_ptr) {
+                    int exc = (int)(dec->bundle[bi].cur_ptr - dec->bundle[bi].data);
+                    int sz  = (int)(dec->bundle[bi].data_end - dec->bundle[bi].data);
+                    BINK_LOG( "    [cursor] bundle %d exc=%d size=%d over=%d\n",
+                            bi, exc, sz, exc - sz);
+                }
+            }
+            BINK_FFLUSH();
+        }
 
         // Between planes (except after last plane):
         //  - Y->U: orig (ExpandBink, !(flags&0x8000)) jumps to video_start + y_size
@@ -2638,17 +2668,17 @@ int bink_video_decoder_decode_frame(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, in
 
 void bink_video_decoder_free(BINKVIDEODECODER* dec) {
     if (!dec) return;
-    bink_free(dec->yPlane);
-    bink_free(dec->uPlane);
-    bink_free(dec->vPlane);
+    bink_plane_free(dec->yPlane, dec->planesGuarded);
+    bink_plane_free(dec->uPlane, dec->planesGuarded);
+    bink_plane_free(dec->vPlane, dec->planesGuarded);
     bink_free(dec->aPlane);
-    bink_free(dec->refY);
-    bink_free(dec->refU);
-    bink_free(dec->refV);
+    bink_plane_free(dec->refY, dec->planesGuarded);
+    bink_plane_free(dec->refU, dec->planesGuarded);
+    bink_plane_free(dec->refV, dec->planesGuarded);
     bink_free(dec->refA);
     bink_free(dec->pubY);
     bink_free(dec->pubU);
     bink_free(dec->pubV);
-    bink_free(dec->bundleData);
+    bink_plane_free(dec->bundleData, dec->planesGuarded);
     memset(dec, 0, sizeof(BINKVIDEODECODER));
 }

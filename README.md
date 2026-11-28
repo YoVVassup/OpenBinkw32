@@ -46,6 +46,32 @@ cd build
 ctest -C Release --output-on-failure
 ```
 
+### AddressSanitizer
+
+Отдельная сборка с MSVC ASan (`/fsanitize=address`) ловит выходы за границы,
+use-after-free и перекрывающиеся `memcpy`. ASan несовместим с `/GL`/`/LTCG`
+(в этой сборке они отключаются); рантайм ASan копируется рядом с тестовыми
+бинарниками автоматически:
+
+```powershell
+cmake -B build-asan -G "Visual Studio 18 2026" -A Win32 -DENABLE_ASAN=ON
+cmake --build build-asan --config Release
+cd build-asan
+ctest -C Release --output-on-failure -R "^(openbinkw32_tests|openbinkw32_apitests)$"
+```
+
+Два теста `HugeHeight*` пропускаются под ASan: 32-битный процесс не может
+зарезервировать shadow-память под их многогигабайтные запросы.
+
+Обычный прогон `tools\ci.ps1` теперь выполняет обе фазы — Release + полный
+ctest и ASan + unit/API-тесты, — поэтому регрессии памяти ловятся автоматически:
+
+```powershell
+.\tools\ci.ps1            # Release-тесты + ASan-гейт
+.\tools\ci.ps1 -SkipAsan  # только Release (быстрый локальный прогон)
+.\tools\ci.ps1 -Asan      # только ASan-гейт
+```
+
 Или по отдельности (из `build\tests\Release\`):
 
 ```powershell

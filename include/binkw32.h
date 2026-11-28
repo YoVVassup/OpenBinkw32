@@ -290,7 +290,7 @@ typedef struct BINK {
 
     // ======================================================================
     // Private tail PAST the orig 0x3A0-byte handle image. malloc uses
-    // sizeof(BINKSTRUCT) = 0x418; the reported handle size stays 928:
+    // sizeof(BINKSTRUCT) = 0x41C; the reported handle size stays 928:
     // u[142] (HighestMemAmount) and bink_compute_mem's site1 both use the
     // raw 0x3A0 like orig. These 29 fields used to live at +0x34..+0xAF;
     // the rects moved into that window, and the vacated 724..868 span is
@@ -350,18 +350,21 @@ typedef struct BINK {
 
     // Frame data pointer
     u8* FrameData;
-    u32 FrameDataSize;       // tail ends at +1048 (0x418)
+    u32 FrameDataSize;
+    // Usable extent of the +0xBC Y|U|V block: min(planeFb, malloc request)
+    // from BinkOpen, so BinkClose bounds the block by what was allocated.
+    u32 PlaneBlockBytes;     // tail ends at +1052 (0x41C)
 } BINKSTRUCT;
 
 // The orig_x.dll BinkOpen copies exactly 0x3A0 bytes into the handle
 // (push 3A0h / rep movs with ecx=0E8h at 10008393-100083C0): that image
 // ends at LastDecoded and must stay byte-stable — rects, dev window and
 // orig-raw slots all live inside it. Our private fields sit in the tail
-// right after (malloc 0x418; reported handle size stays 0x3A0).
+// right after (malloc 0x41C; reported handle size stays 0x3A0).
 static_assert(offsetof(BINKSTRUCT, BackgroundThread) == 0x3A0,
               "orig handle image must end at 0x3A0; private tail starts right after");
-static_assert(sizeof(BINKSTRUCT) == 0x418,
-              "BINKSTRUCT = orig 928-byte image + 120-byte private tail");
+static_assert(sizeof(BINKSTRUCT) == 0x41C,
+              "BINKSTRUCT = orig 928-byte image + 124-byte private tail");
 
 /* 16bpp blit surface field layout (555/655/664/5551/4444); shared with the
    unit tests that verify the blit_row_16_* kernels. */
@@ -389,6 +392,15 @@ static inline u32 bink_native_w(const BINKSTRUCT* b) {
 static inline u32 bink_native_h(const BINKSTRUCT* b) {
     u32 m = bink_scale_open_mode(b->OpenFlags);
     return (m == 1u || m == 2u || m == 4u || m == 5u) ? (b->Height / 2u) : b->Height;
+}
+
+// Frame-index record capacity: align16((NumFrames2+1)*4) plus the 0..992 byte
+// 32-grid pad orig's sub_10007D50 record appends. One formula, two users:
+// bink_container_open() allocates the table with it and BinkOpen() re-derives
+// it when moving the table into the bundle pool.
+static inline u32 bink_index_cap(u32 numFrames2) {
+    u32 indexSize = (numFrames2 + 1u) * 4u;
+    return ((indexSize + 15u) & ~15u) + 992u;
 }
 
 // ============================================================================

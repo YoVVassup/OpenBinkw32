@@ -1,8 +1,14 @@
 # =============================================================================
 # CI: configure + build + test + optional byte-exact comparison vs orig 1.0q.
 #
+# A plain run now performs BOTH phases:
+#   1. normal Release build + full ctest
+#   2. AddressSanitizer build + unit/API tests (memory-regression gate)
+#
 # Usage:
-#   .\tools\ci.ps1                       # build + ctest (cmp8 skipped if no orig)
+#   .\tools\ci.ps1                       # normal + ASan phases
+#   .\tools\ci.ps1 -SkipAsan             # normal only (fast local run)
+#   .\tools\ci.ps1 -Asan                 # ASan only (debugging the gate)
 #   .\tools\ci.ps1 -Cmp8                 # also run cmp8 (needs BINK_ORIG_DLL)
 #   .\tools\ci.ps1 -Cmp8 -OrigDll E:\path\binkw32_1.0q.dll
 #
@@ -13,6 +19,8 @@
 # =============================================================================
 param(
     [switch]$Cmp8,
+    [switch]$Asan,
+    [switch]$SkipAsan,
     [string]$OrigDll = $env:BINK_ORIG_DLL,
     [string]$Config = "Release",
     [string]$Generator = "Visual Studio 18 2026"
@@ -21,45 +29,98 @@ param(
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $build = Join-Path $root "build"
+$buildAsan = Join-Path $root "build-asan"
 
 function Fail($msg) { Write-Host "CI FAIL: $msg" -ForegroundColor Red; exit 1 }
+
+if ($Asan -and $SkipAsan) { Fail "-Asan and -SkipAsan are mutually exclusive" }
 
 # --- Locate CMake (VS-bundled) ---
 $cmake = "cmake"
 $vsCmake = "C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
 if (Test-Path $vsCmake) { $cmake = $vsCmake }
-
-Write-Host "== Configure ==" -ForegroundColor Cyan
-& $cmake -B $build -G $Generator -A Win32
-if ($LASTEXITCODE -ne 0) { Fail "cmake configure" }
-
-Write-Host "== Build ($Config) ==" -ForegroundColor Cyan
-& $cmake --build $build --config $Config
-if ($LASTEXITCODE -ne 0) { Fail "cmake build" }
-
-Write-Host "== ctest ==" -ForegroundColor Cyan
-Push-Location $build
-& $cmake --build . --config $Config --target ALL_BUILD | Out-Null
 $ctest = Join-Path (Split-Path -Parent $cmake) "ctest.exe"
 if (-not (Test-Path $ctest)) { $ctest = "ctest" }
-& $ctest -C $Config --output-on-failure
-$ctestCode = $LASTEXITCODE
-Pop-Location
-if ($ctestCode -ne 0) { Fail "ctest ($ctestCode failed)" }
+
+function Invoke-Phase {
+    param(
+        [string]$Label,
+        [string]$Dir,
+        [bool]$IsAsan,
+        [string[]]$Targets = @()
+    )
+
+    Write-Host "== Configure ($Label) ==" -ForegroundColor Cyan
+    $configureArgs = @("-B", $Dir, "-G", $Generator, "-A", "Win32")
+    if ($IsAsan) { $configureArgs += "-DENABLE_ASAN=ON" }
+    & $cmake @configureArgs
+    if ($LASTEXITCODE -ne 0) { Fail "cmake configure ($Label)" }
+
+    Write-Host "== Build ($Label, $Config) ==" -ForegroundColor Cyan
+    $buildArgs = @("--build", $Dir, "--config", $Config)
+    if ($Targets.Count -gt 0) {
+        $buildArgs += "--target"
+        $buildArgs += $Targets
+    }
+    & $cmake @buildArgs
+    if ($LASTEXITCODE -ne 0) { Fail "cmake build ($Label)" }
+
+    Write-Host "== ctest ($Label) ==" -ForegroundColor Cyan
+    Push-Location $Dir
+    try {
+        if ($IsAsan) {
+            # ASan aborts on huge allocations by default; the two HugeHeight
+            # unit tests skip themselves under BINK_ASAN, and this option turns
+            # any other oversized request into a NULL instead of an abort.
+            $hadAsanOptions = Test-Path Env:\ASAN_OPTIONS
+            $oldAsanOptions = $env:ASAN_OPTIONS
+            $env:ASAN_OPTIONS = "allocator_may_return_null=1:quarantine_size_mb=64"
+            # test_bink_player/test_dll_api/realtests are long-running or
+            # device-bound and add no sanitizer signal beyond these two.
+            & $ctest -C $Config --output-on-failure `
+                -R "^(openbinkw32_tests|openbinkw32_apitests)$"
+            $code = $LASTEXITCODE
+            if ($hadAsanOptions) { $env:ASAN_OPTIONS = $oldAsanOptions }
+            else { Remove-Item Env:\ASAN_OPTIONS -ErrorAction SilentlyContinue }
+        } else {
+            & $ctest -C $Config --output-on-failure
+            $code = $LASTEXITCODE
+        }
+    } finally {
+        Pop-Location
+    }
+    if ($code -ne 0) { Fail "ctest ($Label, $code failed)" }
+}
+
+$ranNormal = $false
+if (-not $Asan) {
+    Invoke-Phase -Label "normal" -Dir $build -IsAsan $false
+    $ranNormal = $true
+}
+if (-not $SkipAsan) {
+    # Build only what the ASan gate runs; the player/realtests targets add
+    # minutes of instrumented compile time for no extra coverage here.
+    Invoke-Phase -Label "ASan" -Dir $buildAsan -IsAsan $true `
+        -Targets @("openbinkw32_tests", "openbinkw32_apitests")
+}
 
 # --- Optional byte-exact comparison vs orig ---
 if ($Cmp8) {
-    Write-Host "== cmp8 (byte-exact vs orig) ==" -ForegroundColor Cyan
-    if (-not $OrigDll) { $OrigDll = "E:\Git\Proxy_Bink32w\Real\binkw32_1.0q.dll" }
-    if (-not (Test-Path $OrigDll)) { Fail "orig DLL not found: $OrigDll (set BINK_ORIG_DLL or pass -OrigDll)" }
-    $ourDll = Join-Path $build "bin\$Config\binkw32.dll"
-    if (-not (Test-Path $ourDll)) { Fail "our DLL not built: $ourDll" }
-    $bik = Join-Path $root "third-party\ra2mdre00.bik"
-    if (-not (Test-Path $bik)) { Fail "test .bik missing: $bik" }
-    $cmp8exe = Join-Path $build "$Config\cmp8.exe"
-    if (-not (Test-Path $cmp8exe)) { Fail "cmp8 not built: $cmp8exe" }
-    & $cmp8exe $ourDll $bik $OrigDll
-    if ($LASTEXITCODE -ne 0) { Fail "cmp8 reported $LASTEXITCODE failing combo(s)" }
+    if (-not $ranNormal) {
+        Write-Host "cmp8 skipped: -Asan mode has no normal build" -ForegroundColor Yellow
+    } else {
+        Write-Host "== cmp8 (byte-exact vs orig) ==" -ForegroundColor Cyan
+        if (-not $OrigDll) { $OrigDll = "E:\Git\Proxy_Bink32w\Real\binkw32_1.0q.dll" }
+        if (-not (Test-Path $OrigDll)) { Fail "orig DLL not found: $OrigDll (set BINK_ORIG_DLL or pass -OrigDll)" }
+        $ourDll = Join-Path $build "bin\$Config\binkw32.dll"
+        if (-not (Test-Path $ourDll)) { Fail "our DLL not built: $ourDll" }
+        $bik = Join-Path $root "third-party\ra2mdre00.bik"
+        if (-not (Test-Path $bik)) { Fail "test .bik missing: $bik" }
+        $cmp8exe = Join-Path $build "$Config\cmp8.exe"
+        if (-not (Test-Path $cmp8exe)) { Fail "cmp8 not built: $cmp8exe" }
+        & $cmp8exe $ourDll $bik $OrigDll
+        if ($LASTEXITCODE -ne 0) { Fail "cmp8 reported $LASTEXITCODE failing combo(s)" }
+    }
 }
 
 Write-Host "== CI OK ==" -ForegroundColor Green
