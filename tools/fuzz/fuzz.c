@@ -40,6 +40,26 @@ typedef int    (__stdcall *PFN_GetError)(void);
 static HANDLE g_res = INVALID_HANDLE_VALUE;
 static char   g_line[2048];
 static int    g_len = 0;
+static int    g_steps = 0;   /* BINK_FUZZ_STEPS=1: emit ">step" markers */
+
+#define STEP(m) do { if (g_steps) emit(" >" m); } while (0)
+
+/* module+rva of an address (empty if not in an image) */
+static void imgloc(void* addr, char* out, int outSz) {
+    HMODULE hm = NULL;
+    out[0] = 0;
+    if (addr && GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                   GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                   (LPCSTR)addr, &hm)) {
+        char pth[MAX_PATH];
+        const char* nm;
+        GetModuleFileNameA(hm, pth, sizeof(pth));
+        nm = strrchr(pth, '\\');
+        _snprintf(out, outSz, "%s+0x%llX", nm ? nm + 1 : pth,
+                  (unsigned long long)((ULONG_PTR)addr - (ULONG_PTR)hm));
+        out[outSz - 1] = 0;
+    }
+}
 
 static void emit(const char* fmt, ...) {
     va_list ap;
@@ -65,6 +85,25 @@ static void finish(unsigned exc) {
 }
 
 static LONG WINAPI on_exception(EXCEPTION_POINTERS* ep) {
+    if (g_steps) {
+        char w[96];
+        imgloc(ep->ExceptionRecord->ExceptionAddress, w, sizeof(w));
+        emit(" ip=%s", w[0] ? w : "?");
+        if (ep->ExceptionRecord->NumberParameters >= 2)
+            emit(" rw=%u da=%p", (unsigned)ep->ExceptionRecord->ExceptionInformation[0],
+                 (void*)ep->ExceptionRecord->ExceptionInformation[1]);
+        /* return addresses on the stack that live in images */
+        {
+            unsigned* sp = (unsigned*)ep->ContextRecord->Esp;
+            int i;
+            emit(" stk=");
+            for (i = 0; i < 48; i++) {
+                char s[96];
+                imgloc((void*)(ULONG_PTR)sp[i], s, sizeof(s));
+                if (s[0]) { emit("%s,", s); if (g_len > 1900) break; }
+            }
+        }
+    }
     finish((unsigned)ep->ExceptionRecord->ExceptionCode);
     ExitProcess(0);
     return EXCEPTION_EXECUTE_HANDLER;
@@ -104,7 +143,17 @@ static int child_main(const char* dllPath, const char* bikPath, const char* resP
                         FILE_ATTRIBUTE_NORMAL, NULL);
     if (g_res == INVALID_HANDLE_VALUE) return 2;
 
-    lib = LoadLibraryA(dllPath);
+    {   /* orig BINKW32.DLL has a FIXED image base 0x10000000 (no DYNAMICBASE):
+         * loading there splits the big free VA region (015F0000..63BEFFFF) and
+         * orig's ~1344MB contiguous arena malloc fails ("Out of memory") since
+         * apphelp.dll seals the top of the gap. Pin the preferred base, load
+         * (orig relocates via its relocs), then release the pin so the full
+         * region is contiguous. Both sides pin identically: env parity holds. */
+        void* pin = VirtualAlloc((void*)0x10000000UL, 0x60000UL,
+                                 MEM_RESERVE | MEM_COMMIT, PAGE_READONLY);
+        lib = LoadLibraryA(dllPath);
+        if (pin) VirtualFree(pin, 0, MEM_RELEASE);
+    }
     if (!lib) { emit("open=dllfail err=%u", GetLastError()); finish(0); return 0; }
 
     pOpen    = (PFN_Open)   GetProcAddress(lib, "_BinkOpen@8");
@@ -140,11 +189,16 @@ static int child_main(const char* dllPath, const char* bikPath, const char* resP
         DWORD n = GetEnvironmentVariableA("BINK_FUZZ_DELAY_MS", dbuf, sizeof(dbuf));
         if (n && n < sizeof(dbuf)) Sleep((DWORD)atoi(dbuf));
     }
+    {   char sbuf[4];
+        g_steps = GetEnvironmentVariableA("BINK_FUZZ_STEPS", sbuf, sizeof(sbuf)) ? 1 : 0;
+    }
 
-    do1 = pDo(b);
-    pNext(b);
-    pGoto(b, 1, 0);  doA = pDo(b);
-    pGoto(b, 3, 0);  doB = pDo(b);
+    STEP("do1");   do1 = pDo(b);
+    STEP("next");  pNext(b);
+    STEP("goto1"); pGoto(b, 1, 0);
+    STEP("doA");   doA = pDo(b);
+    STEP("goto3"); pGoto(b, 3, 0);
+    STEP("doB");   doB = pDo(b);
 
     if (w >= 1 && h >= 1 && w <= 4096 && h <= 4096) {
         int pitch = (int)(w * 2 + 64);
@@ -154,8 +208,26 @@ static int child_main(const char* dllPath, const char* bikPath, const char* resP
             copyR = -2;
         } else {
             memset(buf, 0xAB, sz);
+            STEP("copy");
             copyR = pCopy(b, buf, pitch, (int)h, 0, 0, 10);
             fnv = fnv1a(buf, sz);
+            {   /* BINK_FUZZ_DUMP=<path>: raw copy buffer (parity debugging).
+                 * Also always write <res>.dump so parity diffs can be taken
+                 * WITHOUT touching the environment (env block content leaks
+                 * into the copy buffer, so setting a var perturbs fnv). */
+                char dp[264];
+                if (GetEnvironmentVariableA("BINK_FUZZ_DUMP", dp, sizeof(dp))) {
+                    FILE* df = fopen(dp, "wb");
+                    if (df) { fwrite(buf, 1, sz, df); fclose(df); }
+                }
+                if (strlen(resPath) + 6 < sizeof(dp)) {
+                    FILE* df;
+                    strcpy(dp, resPath);
+                    strcat(dp, ".dump");
+                    df = fopen(dp, "wb");
+                    if (df) { fwrite(buf, 1, sz, df); fclose(df); }
+                }
+            }
             free(buf);
         }
     } else {
@@ -163,9 +235,10 @@ static int child_main(const char* dllPath, const char* bikPath, const char* resP
     }
     emit(" copy=%d fnv=%016llX", copyR, fnv);
 
-    pGoto(b, 100, 0); doC = pDo(b);
-    rects = pRects(b, 0);
-    closeR = pClose(b);
+    STEP("goto100"); pGoto(b, 100, 0);
+    STEP("doC");     doC = pDo(b);
+    STEP("rects");   rects = pRects(b, 0);
+    STEP("close");   closeR = pClose(b);
     emit(" do1=%d doA=%d doB=%d doC=%d rects=%d close=%d",
          do1, doA, doB, doC, rects, closeR);
     {   /* last error string (DLL-global), empty when none */
