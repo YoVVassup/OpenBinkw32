@@ -124,14 +124,17 @@ add_test(NAME openbinkw32_apitests COMMAND openbinkw32_apitests)
 
 # Copy DLL to API test directory so LoadLibraryA("binkw32.dll") works.
 # The PDB travels with it: OpenCppCoverage (and any debugger) can only map
-# DLL lines back to sources when binkw32.pdb sits next to binkw32.dll.
+# DLL lines back to sources when binkw32.pdb sits next to binkw32.dll. It is
+# copied through copy_if_exists.cmake because only configurations with debug
+# info have one (Release links without it).
 add_custom_command(TARGET openbinkw32_apitests POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         $<TARGET_FILE:openbinkw32>
         $<TARGET_FILE_DIR:openbinkw32_apitests>/binkw32.dll
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        $<TARGET_PDB_FILE:openbinkw32>
-        $<TARGET_FILE_DIR:openbinkw32_apitests>/binkw32.pdb
+    COMMAND ${CMAKE_COMMAND}
+        "-DSRC=$<TARGET_PDB_FILE:openbinkw32>"
+        "-DDST=$<TARGET_FILE_DIR:openbinkw32_apitests>/binkw32.pdb"
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/copy_if_exists.cmake
     COMMENT "Copying binkw32.dll (+pdb) to API test directory"
 )
 
@@ -184,9 +187,10 @@ add_custom_command(TARGET openbinkw32_realtests POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         $<TARGET_FILE:openbinkw32>
         $<TARGET_FILE_DIR:openbinkw32_realtests>/binkw32.dll
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        $<TARGET_PDB_FILE:openbinkw32>
-        $<TARGET_FILE_DIR:openbinkw32_realtests>/binkw32.pdb
+    COMMAND ${CMAKE_COMMAND}
+        "-DSRC=$<TARGET_PDB_FILE:openbinkw32>"
+        "-DDST=$<TARGET_FILE_DIR:openbinkw32_realtests>/binkw32.pdb"
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/copy_if_exists.cmake
     COMMENT "Copying binkw32.dll (+pdb) to real-device test directory"
 )
 
@@ -215,9 +219,10 @@ add_custom_command(TARGET openbinkw32_nolat POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         $<TARGET_FILE:openbinkw32>
         $<TARGET_FILE_DIR:openbinkw32_nolat>/binkw32.dll
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        $<TARGET_PDB_FILE:openbinkw32>
-        $<TARGET_FILE_DIR:openbinkw32_nolat>/binkw32.pdb
+    COMMAND ${CMAKE_COMMAND}
+        "-DSRC=$<TARGET_PDB_FILE:openbinkw32>"
+        "-DDST=$<TARGET_FILE_DIR:openbinkw32_nolat>/binkw32.pdb"
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/copy_if_exists.cmake
     COMMENT "Copying binkw32.dll (+pdb) to no-latency test directory"
 )
 
@@ -262,9 +267,10 @@ add_custom_command(TARGET openbinkw32_csrace POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         $<TARGET_FILE:openbinkw32>
         $<TARGET_FILE_DIR:openbinkw32_csrace>/binkw32.dll
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        $<TARGET_PDB_FILE:openbinkw32>
-        $<TARGET_FILE_DIR:openbinkw32_csrace>/binkw32.pdb
+    COMMAND ${CMAKE_COMMAND}
+        "-DSRC=$<TARGET_PDB_FILE:openbinkw32>"
+        "-DDST=$<TARGET_FILE_DIR:openbinkw32_csrace>/binkw32.pdb"
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/copy_if_exists.cmake
     COMMENT "Copying binkw32.dll (+pdb) to CS-race test directory"
 )
 
