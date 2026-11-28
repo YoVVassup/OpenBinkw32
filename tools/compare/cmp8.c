@@ -24,6 +24,21 @@ static const char* modename(int v) {
     return n[v & 7];
 }
 
+/* Default orig DLL: the sibling Proxy_Bink32w checkout has lived on E: and now
+   on I: - first candidate that exists wins. Falls back to the first entry when
+   neither does, so the LoadLibrary failure below names a path, not NULL. */
+static const char* default_orig_dll(void) {
+    static const char* const cands[] = {
+        "E:\\Git\\Proxy_Bink32w\\Real\\binkw32_1.0q.dll",
+        "I:\\Git\\Proxy_Bink32w\\Real\\binkw32_1.0q.dll",
+        NULL
+    };
+    const char* const* p;
+    for (p = cands; *p; p++)
+        if (GetFileAttributesA(*p) != INVALID_FILE_ATTRIBUTES) return *p;
+    return cands[0];
+}
+
 int main(int argc, char** argv) {
     HMODULE ho, hm;
     unsigned W, H;
@@ -35,7 +50,7 @@ int main(int argc, char** argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc < 3) { printf("usage: cmp8 <our dll> <file> [orig dll]\n"); return 2; }
     origPath = (argc > 3) ? argv[3] : getenv("BINK_ORIG_DLL");
-    if (!origPath) origPath = "E:\\Git\\Proxy_Bink32w\\Real\\binkw32_1.0q.dll";
+    if (!origPath || !*origPath) origPath = default_orig_dll();
     ho = LoadLibraryA(origPath);
     hm = LoadLibraryA(argv[1]);
     if (!ho || !hm) { printf("LoadLibrary failed orig=%p (%s) ours=%p\n", (void*)ho, origPath, (void*)hm); return 1; }
