@@ -1116,6 +1116,27 @@ TEST(BinkContainer, DDSurfaceTypeClassifiesPixelFormats) {
 TEST(BinkContainer, StubExportsAreCallable) {
     EXPECT_EQ(BinkDX8SurfaceType(NULL), 0);
     EXPECT_EQ(BinkDX9SurfaceType(NULL), 0);
+    // A NULL window falls back to the desktop, so this open acquires a real
+    // primary surface and runs dd_is_software_cursor, which samples the desktop
+    // pixel under the pointer. Whether its hide/restore bookkeeping
+    // (binkw32.c:6037-6040) is reported covered follows the show count it finds:
+    // covered at 0, lost when negative. Pin the count to exactly 0 (shown,
+    // nothing pending) and put back what was found, so a session whose cursor
+    // was hidden stays hidden. test_real_device.cpp drives the same probe with
+    // the cursor hidden.
+    struct CursorAtZero {
+        int was;        // show count as found; the destructor restores it
+        CursorAtZero() : was(0) {
+            was = ShowCursor(TRUE) - 1;   // this canceling pair reads the count
+            ShowCursor(FALSE);
+            for (int c = 0; c < was; c++) ShowCursor(FALSE);
+            for (int c = 0; c > was; c--) ShowCursor(TRUE);
+        }
+        ~CursorAtZero() {
+            for (int c = 0; c < was; c++) ShowCursor(TRUE);
+            for (int c = 0; c > was; c--) ShowCursor(FALSE);
+        }
+    } atZero;
     s32 openRet = BinkBufferOpen(NULL, 4, 4, 0);
     ASSERT_NE(openRet, 0);
     BinkBufferClose((void*)openRet);

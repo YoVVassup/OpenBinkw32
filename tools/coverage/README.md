@@ -1,6 +1,6 @@
 # src/ coverage audit
 
-Reproduces the line-coverage numbers in `Agent.md` (`## Coverage audit - union 90.27%`).
+Reproduces the line-coverage numbers in `Agent.md` (`## Coverage audit - union 90.24%`).
 
 Requirements: [OpenCppCoverage](https://github.com/OpenCppCoverage/OpenCppCoverage) installed
 (default `C:\Program Files\OpenCppCoverage\OpenCppCoverage.exe`, pass `--occ` to change) and a
@@ -56,14 +56,22 @@ DDRAW reports `DDCAPS_OVERLAY = 0` / `CreateSurface` returns `DDERR_NOOVERLAYHW`
   buckets (and misnames a function), never into or out of the zero set, so the percentage does not
   depend on it.
 
-Reference result on the 2026-11-28 sources: **6605/7317 = 90.27%**, 712 zeros =
-668 unattributed + 44 unexecuted (`blit_scatter_region`). Three clean batches on 2026-11-29 gave
-identical zero-line sets. What used to move was the DirectDraw cursor block: `dd_restore_cursor`
-and the swcursor arms of `BinkBufferLock`/`BinkBufferUnlock` only run when the open-time probe
-reports a software cursor, and that probe reads the live desktop under the pointer. The real-device
-harness now drives those arms through a fake surface vtable (`BufferSwCursorArmsThroughFakeSurface`),
-so they no longer depend on the pointer. Residual noise: a branch of `dd_is_software_cursor` still
-follows the probe (about +/-2 lines on another desktop), and the three-leg `plain` slice moves by
-one `binkw32.c` line between `unit` runs, so read it as 5768-5769/7317 (78.83-78.84%).
+Reference result on the 2026-11-29 sources: **6603/7317 = 90.24%**, 714 zeros =
+670 unattributed + 44 unexecuted (`blit_scatter_region`). Eight clean batches on 2026-11-29 (the
+last two on the tree that ships these notes) gave identical zero-line sets. What used to move was
+the DirectDraw cursor block: `dd_restore_cursor` and the swcursor arms of
+`BinkBufferLock`/`BinkBufferUnlock` only run when the open-time probe reports a software cursor,
+and that probe reads the live desktop under the pointer. `BufferSwCursorArmsThroughFakeSurface`
+covers those arms through a fake surface vtable, and the two opens that reach the probe pin its
+inputs: `BufferPrimaryModeDrivesSurfaceLockAndBlit` pushes the show count to -1, so the composited
+cursor cannot sit over the sample pixel, and the stub-exports open in
+`tests/test_bink_container.cpp` pins it to 0, the state in which the hide/restore bookkeeping
+(`binkw32.c` 6037-6040) is reported covered. Both guards put the count back exactly as they found
+it, so a hidden cursor stays hidden and no leg's leftover moves the next one (the count is shared
+per desktop). Each entrance takes `result = 1` (6029). What no test can pin is the marker-pixel
+comparison itself: the `SetPixel` arm (6026-6028) runs only when the live desktop lets the marker
+write show through the probe's 32x32 window, and when it does those 3 lines add themselves and the
+union reads 6606 instead of 6603. Residual noise: that arm, plus one `bink_video.c` line in the
+three-leg `plain` slice, which reads 5766-5767/7317 (78.80-78.82%).
 
 XMLs land in `build/coverage/` (gitignored); the tools only read the sources.

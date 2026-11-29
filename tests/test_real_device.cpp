@@ -945,6 +945,20 @@ TEST(RealDirectDraw, BufferPrimaryModeDrivesSurfaceLockAndBlit) {
     pfn_bufclear clear = Resolve<pfn_bufclear>("_BinkBufferClear@8");
     pfn_bufwinpos winpos = Resolve<pfn_bufwinpos>("_BinkBufferCheckWinPos@12");
 
+    // The open runs dd_is_software_cursor, which samples the desktop pixel
+    // under the pointer to tell a software-drawn cursor from a hardware one.
+    // The whole open therefore happens with the cursor's show count pushed
+    // below zero, so the composited cursor can never sit over the sample;
+    // the guard puts the count back exactly when the test leaves (open
+    // failure included). The probe's marker-pixel branch (binkw32.c:6026-6029)
+    // still follows the desktop itself - see the cursor note in
+    // tools/coverage/README.md.
+    struct CursorHidden {
+        int hides;
+        CursorHidden() : hides(0) { while (ShowCursor(FALSE) >= 0) hides++; }
+        ~CursorHidden() { while (hides-- > 0) ShowCursor(TRUE); }
+    } hidden;
+
     s32 buf = open(hwnd, 320, 240, T_MODE_PRIMARY);
     if (!buf) {
         DestroyWindow(hwnd);
