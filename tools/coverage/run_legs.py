@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Run the OpenCppCoverage legs behind the src/ coverage audit.
 
-One XML per leg: unit/api/player x {plain, BINK_LOG=1, BINK_QDBG=1} plus real,
-nolat and csrace. The fresh DLL+PDB are copied next to every harness first
+One XML per leg: unit/api/player x {plain, BINK_LOG=1, BINK_QDBG=1}, the player
+again under a binkw32.ini `simd=off` cap, plus real, nolat and csrace. The
+fresh DLL+PDB are copied next to every harness first
 (--no-sync-symbols to skip): without a PDB beside the loaded module
 OpenCppCoverage writes an empty 248-byte XML. See tools/coverage/README.md.
 
@@ -29,10 +30,18 @@ LEGS = {
     "player": ("{cfg}/test_bink_player.exe", None, ["{bik}", "{frames}"]),
     "player_log": ("{cfg}/test_bink_player.exe", "BINK_LOG", ["{bik}", "{frames}"]),
     "player_qdbg": ("{cfg}/test_bink_player.exe", "BINK_QDBG", ["{bik}", "{frames}"]),
+    "player_scalar": ("{cfg}/test_bink_player.exe", None, ["{bik}", "{frames}"]),
     "real": ("tests/{cfg}/openbinkw32_realtests.exe", None, []),
     "nolat": ("tests/nolat/openbinkw32_nolat.exe", None, []),
     "csrace": ("tests/{cfg}/openbinkw32_csrace.exe", None, []),
 }
+
+# Legs that also need a binkw32.ini beside the loaded DLL. `simd=off` caps
+# bink_simd_allows(), so the scalar C body behind each SSE2/AVX2 dispatch runs
+# as well; the SIMD bodies stay covered by the other legs and the union counts
+# either. The unit legs cannot use this: they compile src/*.c into the exe and
+# never reach DllMain, which is the only place the ini is read.
+LEG_INI = {"player_scalar": "simd=off"}
 
 
 def sync_symbols(build, cfg):
@@ -51,6 +60,20 @@ def sync_symbols(build, cfg):
             if f.is_file():
                 shutil.copy2(f, dest / f.name)
         print("symbols -> %s" % dest)
+
+
+def write_leg_ini(exe, text):
+    """Generate a temporary binkw32.ini beside the DLL; return its undo."""
+    path = exe.parent / "binkw32.ini"
+    saved = path.read_bytes() if path.is_file() else None
+    path.write_text("[openbinkw32]\n%s\n" % text, encoding="ascii")
+
+    def restore():
+        if saved is None:
+            path.unlink()
+        else:
+            path.write_bytes(saved)
+    return restore
 
 
 def main():
@@ -111,7 +134,12 @@ def main():
         cmd = [str(occ), "--quiet", "--sources", str(src), "--optimized_build",
                "--export_type", "cobertura:%s" % xml, "--working_dir", str(root),
                "--", str(exe)] + [a.format(**fmt) for a in extra]
-        proc = subprocess.run(cmd, env=env, capture_output=True, text=True)
+        restore = write_leg_ini(exe, LEG_INI[name]) if name in LEG_INI else None
+        try:
+            proc = subprocess.run(cmd, env=env, capture_output=True, text=True)
+        finally:
+            if restore:
+                restore()
         size = xml.stat().st_size if xml.is_file() else 0
         ok = proc.returncode == 0 and size > 1000  # a run that measured nothing = 248 bytes
         print("%-12s rc=%d xml=%d%s" % (name, proc.returncode, size,

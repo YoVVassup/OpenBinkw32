@@ -1,6 +1,6 @@
 # src/ coverage audit
 
-Reproduces the line-coverage numbers in `Agent.md` (`## Coverage audit - union 81.9%`).
+Reproduces the line-coverage numbers in `Agent.md` (`## Coverage audit - union 88.38%`).
 
 Requirements: [OpenCppCoverage](https://github.com/OpenCppCoverage/OpenCppCoverage) installed
 (default `C:\Program Files\OpenCppCoverage\OpenCppCoverage.exe`, pass `--occ` to change) and a
@@ -15,7 +15,7 @@ Release build with symbols — the DLL and the test binaries both need them:
 From the repo root:
 
 ```bash
-python tools/coverage/run_legs.py                     # 12 legs -> build/coverage/cov_<leg>.xml
+python tools/coverage/run_legs.py                     # 13 legs -> build/coverage/cov_<leg>.xml
 python tools/coverage/union.py --dir build/coverage   # union + per-file table
 python tools/coverage/classify.py --src src --dir build/coverage
 ```
@@ -30,8 +30,13 @@ OpenCppCoverage emits a 248-byte "No source files were selected" XML, so keep th
 you know the symbols are already in place (`--no-sync-symbols` disables it).
 
 Legs are `unit`, `api`, `player` x `{plain, _log, _qdbg}` (`BINK_LOG=1` / `BINK_QDBG=1`) plus
-`real`, `nolat`, `csrace`; pick a subset with `--legs unit,nolat`. The player leg runs
-`test_bink_player.exe third-party/ra2mdre00.bik 5` (`--bik`, `--frames`).
+`real`, `nolat` and `csrace`; pick a subset with `--legs unit,nolat`. `player_scalar` runs
+the same player under a temporary `binkw32.ini` (`simd=off`) beside the DLL: `bink_simd_allows()`
+caps every SIMD tier, so the scalar C bodies behind the SSE2/AVX2 dispatches run as well, and the
+file is removed afterwards (an existing one is restored verbatim). Only the DLL legs can be
+capped - the unit tests compile `src/*.c` into the exe and never run `DllMain`, the one place the
+ini is read. The player legs run `test_bink_player.exe third-party/ra2mdre00.bik 5` (`--bik`,
+`--frames`).
 
 ## What the numbers mean
 
@@ -49,9 +54,9 @@ Legs are `unit`, `api`, `player` x `{plain, _log, _qdbg}` (`BINK_LOG=1` / `BINK_
   buckets (and misnames a function), never into or out of the zero set, so the percentage does not
   depend on it.
 
-Reference result on the 2026-11-28 sources: **5991/7317 = 81.88%**, 1326 zeros =
+Reference result on the 2026-11-28 sources: **6467/7317 = 88.38%**, 850 zeros =
 88 unexecuted (44 `blit_scatter_region`, 24 `dd_create_offscreen`, 15 `dd_create_overlay`,
-5 `dd_restore_cursor`) + 1238 unattributed. The nine- and twelve-leg
+5 `dd_restore_cursor`) + 762 unattributed. The nine- and thirteen-leg
 unions are stable; the three-leg `plain` slice can move by one `binkw32.c` line between
 `unit` runs, so read it as 5768-5769/7317 (78.83-78.84%).
 
