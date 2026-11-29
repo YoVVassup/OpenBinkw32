@@ -21,7 +21,8 @@ python tools/coverage/classify.py --src src --dir build/coverage
 ```
 
 Both readers also take XML paths instead of `--dir`; a parse failure is reported as
-`skipped`, and an XML with no source lines is reported as `empty` and left out of the union.
+`skipped`. On top of that `union.py` prints `empty:` and leaves out an XML with no source
+lines (the 248-byte case below); `classify.py` simply reads no lines from it.
 
 `run_legs.py` also copies `build/bin/Release/{binkw32.dll,binkw32.pdb}` next to every harness
 (`build/Release`, `build/tests/Release`, `build/tests/nolat`). Without a PDB beside the module
@@ -34,8 +35,9 @@ Legs are `unit`, `api`, `player` x `{plain, _log, _qdbg}` (`BINK_LOG=1` / `BINK_
 
 ## What the numbers mean
 
-- **union** — a line is covered if at least one leg hit it. `union.py` prints three slices:
-  `plain` (unit+api+player), `audit` (the nine-run set) and `all` legs.
+- **union** — a line is covered if at least one leg hit it. `union.py` prints up to three
+  slices: `plain` (unit+api+player), `audit` (the nine-run set) and `all` legs; the first two
+  appear only when their legs are among the input XMLs.
 - **zeros** — line-table entries with 0 hits everywhere. `classify.py` splits them into
   *unattributed* (the enclosing function ran, so OpenCppCoverage + `/O2` dropped the lines) and
   *unexecuted* (the function has no hits anywhere — only a new test can close it). Function
