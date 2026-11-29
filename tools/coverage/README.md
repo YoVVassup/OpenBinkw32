@@ -1,6 +1,6 @@
 # src/ coverage audit
 
-Reproduces the line-coverage numbers in `Agent.md` (`## Coverage audit - union 88.38%`).
+Reproduces the line-coverage numbers in `Agent.md` (`## Coverage audit - union 90.27%`).
 
 Requirements: [OpenCppCoverage](https://github.com/OpenCppCoverage/OpenCppCoverage) installed
 (default `C:\Program Files\OpenCppCoverage\OpenCppCoverage.exe`, pass `--occ` to change) and a
@@ -36,7 +36,9 @@ caps every SIMD tier, so the scalar C bodies behind the SSE2/AVX2 dispatches run
 file is removed afterwards (an existing one is restored verbatim). Only the DLL legs can be
 capped - the unit tests compile `src/*.c` into the exe and never run `DllMain`, the one place the
 ini is read. The player legs run `test_bink_player.exe third-party/ra2mdre00.bik 5` (`--bik`,
-`--frames`).
+`--frames`). `real` is the DirectDraw/DirectSound harness (`tests/test_real_device.cpp`): it opens a real
+primary surface and the five off-screen modes, and skips the two overlay cases on machines where
+DDRAW reports `DDCAPS_OVERLAY = 0` / `CreateSurface` returns `DDERR_NOOVERLAYHW`.
 
 ## What the numbers mean
 
@@ -54,10 +56,14 @@ ini is read. The player legs run `test_bink_player.exe third-party/ra2mdre00.bik
   buckets (and misnames a function), never into or out of the zero set, so the percentage does not
   depend on it.
 
-Reference result on the 2026-11-28 sources: **6467/7317 = 88.38%**, 850 zeros =
-88 unexecuted (44 `blit_scatter_region`, 24 `dd_create_offscreen`, 15 `dd_create_overlay`,
-5 `dd_restore_cursor`) + 762 unattributed. The nine- and thirteen-leg
-unions are stable; the three-leg `plain` slice can move by one `binkw32.c` line between
-`unit` runs, so read it as 5768-5769/7317 (78.83-78.84%).
+Reference result on the 2026-11-28 sources: **6605/7317 = 90.27%**, 712 zeros =
+668 unattributed + 44 unexecuted (`blit_scatter_region`). Three clean batches on 2026-11-29 gave
+identical zero-line sets. What used to move was the DirectDraw cursor block: `dd_restore_cursor`
+and the swcursor arms of `BinkBufferLock`/`BinkBufferUnlock` only run when the open-time probe
+reports a software cursor, and that probe reads the live desktop under the pointer. The real-device
+harness now drives those arms through a fake surface vtable (`BufferSwCursorArmsThroughFakeSurface`),
+so they no longer depend on the pointer. Residual noise: a branch of `dd_is_software_cursor` still
+follows the probe (about +/-2 lines on another desktop), and the three-leg `plain` slice moves by
+one `binkw32.c` line between `unit` runs, so read it as 5768-5769/7317 (78.83-78.84%).
 
 XMLs land in `build/coverage/` (gitignored); the tools only read the sources.

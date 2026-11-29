@@ -79,7 +79,10 @@ T Resolve(const char* name) {
     return fn;
 }
 
-// BinkBuffer flags, mirrored from src/binkw32.c:4851-4865.
+// BinkBuffer flags, mirrored from src/binkw32.c:4851-4865. The high byte is
+// T_REQMASK (required surface caps), not a bpp: BinkBufferOpen gates every
+// primary/overlay/off-screen retry on it, so a non-zero value that no caps
+// mask contains sends the whole chain to kNoBlitStyle. Leave it 0.
 #define T_MODEMASK  0x1F
 #define T_EXCL      0x800000
 #define T_REQMASK   0xFF000000
@@ -88,6 +91,11 @@ T Resolve(const char* name) {
 #define T_MODE_OV_YV12  3
 #define T_MODE_OV_YUY2  4
 #define T_MODE_OV_UYVY  5
+#define T_MODE_OFF_YV12 6
+#define T_MODE_OFF_YUY2 7
+#define T_MODE_OFF_UYVY 8
+#define T_MODE_OFF_RGB  9
+#define T_MODE_OFF_SYS  10
 
 #define BINKSOUND   0x00000100u
 
@@ -935,8 +943,9 @@ TEST(RealDirectDraw, BufferPrimaryModeDrivesSurfaceLockAndBlit) {
     pfn_bufblit blit = Resolve<pfn_bufblit>("_BinkBufferBlit@12");
     pfn_bufdesc desc = Resolve<pfn_bufdesc>("_BinkBufferGetDescription@4");
     pfn_bufclear clear = Resolve<pfn_bufclear>("_BinkBufferClear@8");
+    pfn_bufwinpos winpos = Resolve<pfn_bufwinpos>("_BinkBufferCheckWinPos@12");
 
-    s32 buf = open(hwnd, 320, 240, T_MODE_PRIMARY | (16 << 24));
+    s32 buf = open(hwnd, 320, 240, T_MODE_PRIMARY);
     if (!buf) {
         DestroyWindow(hwnd);
         GTEST_SKIP() << "PRIMARY buffer unavailable: " << ErrText();
@@ -961,8 +970,102 @@ TEST(RealDirectDraw, BufferPrimaryModeDrivesSurfaceLockAndBlit) {
     blit(p, &r, 1);
     blit(p, NULL, 0);
 
+    // A primary-surface buffer is the only mode with b->clamp set, so this is
+    // what reaches the clamp branch of dd_check_winpos: past the right/bottom
+    // screen edge and far negative on both axes. The results stay in
+    // border-inclusive coordinates, so only the clamp itself is asserted.
+    s32 x = 30000, y = -30000;
+    winpos(p, &x, &y);
+    EXPECT_LE(x + 320, GetSystemMetrics(SM_CXSCREEN));
+    EXPECT_GT(y, -1000);
+    EXPECT_LT(y, 0) << "borderY offsets the clamped top edge";
+
     EXPECT_EQ(close(p), 1);
     DestroyWindow(hwnd);
+}
+
+// BinkRestoreCursor is its own export (not dd_restore_cursor), and dd_check_cursor
+// is otherwise reachable only through BinkBufferLock on a software cursor.
+TEST(RealDirectDraw, CursorExportsBalanceHideCount) {
+    typedef s32 (__stdcall* pfn_restorecursor)(s32);
+    typedef s32 (__stdcall* pfn_checkcursor)(void*, s32, s32, s32, s32);
+    pfn_restorecursor restore = Resolve<pfn_restorecursor>("_BinkRestoreCursor@4");
+    pfn_checkcursor check = Resolve<pfn_checkcursor>("_BinkCheckCursor@20");
+
+    EXPECT_EQ(restore(0), -1);
+    // One ShowCursor(TRUE) bump, undone on the next line: the loop runs and the
+    // desktop cursor's show count is back where it was even if this test fails.
+    restore(1);
+    ShowCursor(FALSE);
+
+    // A window is passed so dd_check_cursor also takes its ClientToScreen arm.
+    HWND hwnd = MakeHiddenWindow();
+    ASSERT_NE(hwnd, (HWND)NULL);
+    // A rect far from the pointer: dd_check_cursor must report "not over it".
+    EXPECT_EQ(check(hwnd, -100000, -100000, 1, 1), 0);
+    DestroyWindow(hwnd);
+}
+
+// BinkBufferLock/Unlock take their software-cursor arms only when the open-time
+// probe reported one, and that probe reads the live desktop under the pointer
+// (binkw32.c:5940) - so on a real surface dd_restore_cursor is covered for some
+// pointer positions and not for others, which made the audit total move by five
+// lines from run to run. This drives both arms through a fake surface vtable,
+// so the DD cursor lines are covered in every run regardless of the desktop.
+namespace {
+
+// COM object: [0] = vtable, so the DLL's *(void***)surface lands on `table`.
+struct FakeSurface {
+    void** vtbl;          // +0
+    HRESULT lockHr;       // +4
+    HRESULT restoreHr;    // +8
+    void* table[33];
+};
+
+HRESULT __stdcall FakeSurfaceLock(void* self, void*, void*, u32, void*) {
+    return ((FakeSurface*)self)->lockHr;
+}
+HRESULT __stdcall FakeSurfaceRestore(void* self) {
+    return ((FakeSurface*)self)->restoreHr;
+}
+void __stdcall FakeSurfaceUnlock(void*, void*) {}
+
+}
+
+TEST(RealDirectDraw, BufferSwCursorArmsThroughFakeSurface) {
+    pfn_buflock lock = Resolve<pfn_buflock>("_BinkBufferLock@4");
+    pfn_bufunlock unlock = Resolve<pfn_bufunlock>("_BinkBufferUnlock@4");
+    ASSERT_NE((void*)lock, (void*)NULL);
+    ASSERT_NE((void*)unlock, (void*)NULL);
+
+    FakeSurface surf;
+    memset(&surf, 0, sizeof(surf));
+    surf.vtbl = surf.table;
+    surf.lockHr = (HRESULT)0x887601C2;    // DDERR_SURFACELOST
+    surf.restoreHr = (HRESULT)0x887600FF; // DDERR_GENERIC: Restore fails
+    surf.table[25] = (void*)FakeSurfaceLock;    // +0x64 Lock
+    surf.table[27] = (void*)FakeSurfaceRestore; // +0x6C Restore
+    surf.table[32] = (void*)FakeSurfaceUnlock;  // +0x80 Unlock
+
+    // BINKBUFFER is 0xA4 bytes (binkw32.c:5555-5590); these two arms only read
+    // surface (+0x48), swcursor (+0x70), hideCount (+0x74) and, through
+    // dd_check_cursor, screenX/screenY/width/height. A zero-size rect keeps the
+    // pointer check false, so the desktop cursor is not hidden here.
+    u8 buf[0xA4];
+    memset(buf, 0, sizeof(buf));
+    *(void**)(buf + 0x48) = &surf;
+    *(s32*)(buf + 0x70) = 1;
+
+    // Lost surface whose Restore also fails: dd_check_cursor runs, the hid
+    // cursor is restored, and Lock reports failure (binkw32.c:6746-6758).
+    EXPECT_EQ(lock(buf), 0);
+
+    // A positive hideCount makes Unlock run dd_restore_cursor's ShowCursor loop;
+    // the one extra show is undone on the next line, before the assertion.
+    *(s32*)(buf + 0x74) = 1;
+    s32 ret = unlock(buf);
+    ShowCursor(FALSE);
+    EXPECT_EQ(ret, 1);
 }
 
 TEST(RealDirectDraw, BufferCheckWinPosAndSetters) {
@@ -1011,7 +1114,7 @@ TEST(RealDirectDraw, OverlayModeRunsUpdateOverlay) {
     pfn_bufdesc desc = Resolve<pfn_bufdesc>("_BinkBufferGetDescription@4");
     pfn_bufblit blit = Resolve<pfn_bufblit>("_BinkBufferBlit@12");
 
-    s32 buf = open(hwnd, 320, 240, T_MODE_OV_YV12 | (16 << 24));
+    s32 buf = open(hwnd, 320, 240, T_MODE_OV_YV12);
     if (!buf) {
         // Overlay is genuinely optional - fail soft so a machine without it
         // still runs the rest of the suite.
@@ -1026,6 +1129,102 @@ TEST(RealDirectDraw, OverlayModeRunsUpdateOverlay) {
     blit(p, &r, 1);
 
     EXPECT_EQ(close(p), 1);
+    DestroyWindow(hwnd);
+}
+
+// Off-screen surfaces are the backbuffer arm. Modes 6/7/8 ask for the YV12/
+// YUY2/UYVY FOURCC desc, 9 for DDSCAPS_VIDEOMEMORY|DDSCAPS_OFFSCREENPLAIN and
+// 10 for the SYSTEMMEMORY twin; all of them go through dd_create_offscreen +
+// dd_fill_buffer, and while the buffer lives every BinkBufferLock/Unlock/Blit
+// call takes the isBackbuffer arm (b->surface, DDBLT_WAIT, no GDI fallback).
+// The driver decides which of the five exists - this machine creates all of
+// them, but only overlays are refused (see the overlay tests).
+TEST(RealDirectDraw, BufferOffscreenModesLockAndBlit) {
+    if (!HaveDirectDraw()) GTEST_SKIP() << "no DDRAW.DLL / no device";
+
+    HWND hwnd = MakeHiddenWindow();
+    ASSERT_NE(hwnd, (HWND)NULL);
+
+    pfn_bufopen open = Resolve<pfn_bufopen>("_BinkBufferOpen@16");
+    pfn_bufclose close = Resolve<pfn_bufclose>("_BinkBufferClose@4");
+    pfn_buflock lock = Resolve<pfn_buflock>("_BinkBufferLock@4");
+    pfn_bufunlock unlock = Resolve<pfn_bufunlock>("_BinkBufferUnlock@4");
+    pfn_bufblit blit = Resolve<pfn_bufblit>("_BinkBufferBlit@12");
+    pfn_bufdesc desc = Resolve<pfn_bufdesc>("_BinkBufferGetDescription@4");
+    pfn_bufclear clear = Resolve<pfn_bufclear>("_BinkBufferClear@8");
+    pfn_bufsetoffset setoff = Resolve<pfn_bufsetoffset>("_BinkBufferSetOffset@12");
+
+    const s32 modes[5] = {T_MODE_OFF_YV12, T_MODE_OFF_YUY2, T_MODE_OFF_UYVY,
+                          T_MODE_OFF_RGB, T_MODE_OFF_SYS};
+    const char* why = "<no error>";
+    int live = 0;
+    for (int i = 0; i < 5; i++) {
+        s32 buf = open(hwnd, 320, 240, modes[i]);
+        if (!buf) {
+            why = ErrText();
+            continue;
+        }
+        live++;
+        void* p = (void*)buf;
+        EXPECT_NE(desc(p), 0);          // one of the kDescOff*/kDescVideoRGB strings
+        EXPECT_EQ(lock(p), 1);
+        EXPECT_EQ(unlock(p), 1);
+        EXPECT_EQ(clear(p, 0), 1);
+        RECT r;
+        r.left = 0; r.top = 0; r.right = 320; r.bottom = 240;
+        blit(p, &r, 1);
+        blit(p, NULL, 0);               // NULL rects -> count latched to 0
+        EXPECT_EQ(setoff(p, 0, 0), 1);
+        EXPECT_EQ(close(p), 1);
+    }
+    DestroyWindow(hwnd);
+    if (!live) GTEST_SKIP() << "no off-screen surface: " << why;
+}
+
+// Overlay modes 3/4/5: dd_create_overlay(YV12/YUY2/UYVY) plus the
+// UpdateOverlay call inside dd_update_overlay that every BinkBufferSetOffset /
+// Unlock / Blit goes through. IsWindowVisible gates the show arm, so the
+// window is shown (never activated) and both arms are driven: offset while
+// hidden, offset again once visible.
+TEST(RealDirectDraw, BufferOverlayModesShowHideAndBlit) {
+    if (!HaveDirectDraw()) GTEST_SKIP() << "no DDRAW.DLL / no device";
+
+    HWND hwnd = MakeHiddenWindow();
+    ASSERT_NE(hwnd, (HWND)NULL);
+
+    pfn_bufopen open = Resolve<pfn_bufopen>("_BinkBufferOpen@16");
+    pfn_bufclose close = Resolve<pfn_bufclose>("_BinkBufferClose@4");
+    pfn_buflock lock = Resolve<pfn_buflock>("_BinkBufferLock@4");
+    pfn_bufunlock unlock = Resolve<pfn_bufunlock>("_BinkBufferUnlock@4");
+    pfn_bufblit blit = Resolve<pfn_bufblit>("_BinkBufferBlit@12");
+    pfn_bufdesc desc = Resolve<pfn_bufdesc>("_BinkBufferGetDescription@4");
+    pfn_bufsetoffset setoff = Resolve<pfn_bufsetoffset>("_BinkBufferSetOffset@12");
+
+    const s32 modes[3] = {T_MODE_OV_YV12, T_MODE_OV_YUY2, T_MODE_OV_UYVY};
+    const char* why = "<no error>";
+    void* p = NULL;
+    for (int i = 0; i < 3 && !p; i++) {
+        s32 buf = open(hwnd, 320, 240, modes[i]);
+        if (buf) p = (void*)buf;
+        else why = ErrText();
+    }
+    if (!p) {
+        DestroyWindow(hwnd);
+        GTEST_SKIP() << "no overlay surface: " << why;
+    }
+
+    EXPECT_NE(desc(p), 0);
+    EXPECT_EQ(setoff(p, 0, 0), 1);      // hidden window -> hide arm
+    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    UpdateWindow(hwnd);
+    EXPECT_EQ(setoff(p, 8, 8), 1);      // visible -> UpdateOverlay show arm
+    RECT r;
+    r.left = 0; r.top = 0; r.right = 320; r.bottom = 240;
+    blit(p, &r, 1);
+    EXPECT_EQ(lock(p), 1);
+    EXPECT_EQ(unlock(p), 1);            // -> dd_update_overlay(b, 2)
+    EXPECT_EQ(close(p), 1);
+    ShowWindow(hwnd, SW_HIDE);
     DestroyWindow(hwnd);
 }
 
