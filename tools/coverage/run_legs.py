@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Run the OpenCppCoverage legs behind the src/ coverage audit.
+
+One XML per leg: unit/api/player x {plain, BINK_LOG=1, BINK_QDBG=1} plus real,
+nolat and csrace. The fresh DLL+PDB are copied next to every harness first
+(--no-sync-symbols to skip): without a PDB beside the loaded module
+OpenCppCoverage writes an empty 248-byte XML. See tools/coverage/README.md.
+
+Exit code 0 = every requested leg ran and produced a non-empty XML.
+"""
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+DEFAULT_OCC = r"C:\Program Files\OpenCppCoverage\OpenCppCoverage.exe"
+
+# name: (exe relative to the build dir, env var to set, extra arguments)
+LEGS = {
+    "unit": ("tests/{cfg}/openbinkw32_tests.exe", None, []),
+    "unit_log": ("tests/{cfg}/openbinkw32_tests.exe", "BINK_LOG", []),
+    "unit_qdbg": ("tests/{cfg}/openbinkw32_tests.exe", "BINK_QDBG", []),
+    "api": ("tests/{cfg}/openbinkw32_apitests.exe", None, []),
+    "api_log": ("tests/{cfg}/openbinkw32_apitests.exe", "BINK_LOG", []),
+    "api_qdbg": ("tests/{cfg}/openbinkw32_apitests.exe", "BINK_QDBG", []),
+    "player": ("{cfg}/test_bink_player.exe", None, ["{bik}", "{frames}"]),
+    "player_log": ("{cfg}/test_bink_player.exe", "BINK_LOG", ["{bik}", "{frames}"]),
+    "player_qdbg": ("{cfg}/test_bink_player.exe", "BINK_QDBG", ["{bik}", "{frames}"]),
+    "real": ("tests/{cfg}/openbinkw32_realtests.exe", None, []),
+    "nolat": ("tests/nolat/openbinkw32_nolat.exe", None, []),
+    "csrace": ("tests/{cfg}/openbinkw32_csrace.exe", None, []),
+}
+
+
+def sync_symbols(build, cfg):
+    """Copy the built DLL+PDB next to every harness that loads it."""
+    src_dir = build / "bin" / cfg
+    dll = src_dir / "binkw32.dll"
+    pdb = src_dir / "binkw32.pdb"
+    if not dll.is_file():
+        sys.exit("missing %s - build first: cmake --build %s --config %s" % (dll, build, cfg))
+    if not pdb.is_file():
+        print("warning: %s missing; api/player legs will emit empty XMLs" % pdb)
+    for dest in (build / cfg, build / "tests" / cfg, build / "tests" / "nolat"):
+        if not dest.is_dir():
+            continue
+        for f in (dll, pdb):
+            if f.is_file():
+                shutil.copy2(f, dest / f.name)
+        print("symbols -> %s" % dest)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--root", default=str(Path(__file__).resolve().parents[2]),
+                    help="repository root")
+    ap.add_argument("--build", default=None, help="build dir (default <root>/build)")
+    ap.add_argument("--config", default="Release", help="build configuration to measure")
+    ap.add_argument("--out", default=None, help="XML output dir (default <build>/coverage)")
+    ap.add_argument("--occ", default=DEFAULT_OCC, help="OpenCppCoverage.exe path")
+    ap.add_argument("--src", default=None, help="measured source dir (default <root>/src)")
+    ap.add_argument("--bik", default=None, help="video for test_bink_player")
+    ap.add_argument("--frames", default="5", help="frames for test_bink_player")
+    ap.add_argument("--legs", default="all",
+                    help="comma list or 'all': " + ",".join(LEGS))
+    ap.add_argument("--no-sync-symbols", action="store_true", help="do not copy DLL+PDB first")
+    args = ap.parse_args()
+
+    root = Path(args.root).resolve()
+    build = Path(args.build).resolve() if args.build else root / "build"
+    out = Path(args.out).resolve() if args.out else build / "coverage"
+    src = Path(args.src).resolve() if args.src else root / "src"
+    bik = Path(args.bik).resolve() if args.bik else root / "third-party" / "ra2mdre00.bik"
+    occ = Path(args.occ)
+
+    if not occ.is_file():
+        sys.exit("OpenCppCoverage not found: %s (pass --occ)" % occ)
+    if not src.is_dir():
+        sys.exit("measured source dir not found: %s" % src)
+    if not bik.is_file():
+        sys.exit("test video not found: %s (pass --bik)" % bik)
+
+    wanted = list(LEGS) if args.legs.strip().lower() == "all" else [
+        n.strip() for n in args.legs.split(",") if n.strip()]
+    unknown = [n for n in wanted if n not in LEGS]
+    if unknown:
+        sys.exit("unknown leg(s): %s (known: %s)" % (", ".join(unknown), ", ".join(LEGS)))
+
+    out.mkdir(parents=True, exist_ok=True)
+    if len(wanted) < len(LEGS):
+        print("partial set: union.py mixes these with any cov_*.xml already in %s" % out)
+    if not args.no_sync_symbols:
+        sync_symbols(build, args.config)
+
+    fmt = {"cfg": args.config, "bik": str(bik), "frames": args.frames}
+    failed = []
+    for name in wanted:
+        exe_rel, env_var, extra = LEGS[name]
+        exe = build / exe_rel.format(**fmt)
+        if not exe.is_file():
+            print("%-12s SKIP (missing %s)" % (name, exe))
+            failed.append(name)
+            continue
+        xml = out / ("cov_%s.xml" % name)
+        env = dict(os.environ)
+        if env_var:
+            env[env_var] = "1"
+        cmd = [str(occ), "--quiet", "--sources", str(src), "--optimized_build",
+               "--export_type", "cobertura:%s" % xml, "--working_dir", str(root),
+               "--", str(exe)] + [a.format(**fmt) for a in extra]
+        proc = subprocess.run(cmd, env=env, capture_output=True, text=True)
+        size = xml.stat().st_size if xml.is_file() else 0
+        ok = proc.returncode == 0 and size > 1000  # a run that measured nothing = 248 bytes
+        print("%-12s rc=%d xml=%d%s" % (name, proc.returncode, size,
+                                        "" if ok else "  <-- FAILED"))
+        if not ok:
+            failed.append(name)
+            for line in (proc.stderr or proc.stdout or "").strip().splitlines()[-3:]:
+                print("    " + line)
+
+    print("\n%d/%d legs ok, XMLs in %s" % (len(wanted) - len(failed), len(wanted), out))
+    if failed:
+        print("failed: " + ", ".join(failed))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

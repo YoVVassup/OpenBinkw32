@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Split the union's zero-hit lines into unattributed and unexecuted ones.
+
+unattributed: the enclosing function has hits on other lines, so the code ran
+              but OpenCppCoverage + /O2 did not attribute those lines
+unexecuted:   the enclosing function has no hits at all; only a new test can
+              close those lines
+
+Function boundaries are a heuristic: a line belongs to the nearest preceding
+<src>/<file> line that looks like a C definition (optional static/inline, a
+scalar or project return type, then `name(`).
+"""
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+import common
+
+DEF_RE = re.compile(r"^\s*(?:static\s+|inline\s+|__inline\s+)?"
+                    r"(?:const\s+)?(?:void|int|float|double|unsigned\s+\w+|"
+                    r"BINK\w*|__m128\w*|\w+_t)\s+\**(\w+)\s*\(")
+
+
+def definitions(text):
+    """[(line number, function name)] for definition-looking lines."""
+    defs = []
+    for lineno, line in enumerate(text.splitlines(), 1):
+        m = DEF_RE.match(line)
+        if m:
+            defs.append((lineno, m.group(1)))
+    return defs
+
+
+def classify(lines, defs):
+    """{function: (covered, zeros)} for one file's line table."""
+    per = {}
+    for n, hits in sorted(lines.items()):
+        fn = "<top>"
+        for lineno, name in defs:
+            if lineno > n:
+                break
+            fn = name
+        covered, zeros = per.get(fn, (0, 0))
+        per[fn] = (covered + (1 if hits else 0), zeros + (1 if hits == 0 else 0))
+    return per
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    common.add_xml_args(ap)
+    ap.add_argument("--src", default=str(Path(__file__).resolve().parents[2] / "src"),
+                    help="source dir (default <root>/src)")
+    ap.add_argument("--top", type=int, default=10,
+                    help="unexecuted functions listed per file")
+    args = ap.parse_args()
+
+    src = Path(args.src)
+    legs, skipped = common.load(common.xml_paths(ap, args))
+    for msg in skipped:
+        print("skipped %s" % msg)
+    union = common.merge(legs.values())
+
+    unattributed = unexecuted = 0
+    for fname in sorted(union):
+        try:
+            text = (src / fname).read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            print("%-22s SKIP (%s)" % (fname, exc))
+            continue
+        defs = definitions(text)
+        if not defs:
+            print("%-22s SKIP (no function definitions found)" % fname)
+            continue
+        per = classify(union[fname], defs)
+        partial = sum(z for c, z in per.values() if c > 0)
+        dead = sum(z for c, z in per.values() if c == 0)
+        unattributed += partial
+        unexecuted += dead
+        print("%-22s zeros %4d: unattributed %4d, unexecuted %4d"
+              % (fname, partial + dead, partial, dead))
+        nohit = sorted(((z, fn) for fn, (c, z) in per.items() if c == 0 and z > 0),
+                       reverse=True)
+        for z, fn in nohit[:args.top]:
+            print("    %-30s %4d zero lines, 0 hits" % (fn, z))
+        if len(nohit) > args.top:
+            print("    ... %d more unexecuted function(s)" % (len(nohit) - args.top))
+
+    print("\ntotal zeros %d: unattributed %d (enclosing function ran), unexecuted %d"
+          % (unattributed + unexecuted, unattributed, unexecuted))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

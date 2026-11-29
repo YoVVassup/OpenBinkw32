@@ -1,0 +1,49 @@
+# src/ coverage audit
+
+Reproduces the line-coverage numbers in `Agent.md` (`## Coverage audit - union 81.9%`).
+
+Requirements: [OpenCppCoverage](https://github.com/OpenCppCoverage/OpenCppCoverage) installed
+(default `C:\Program Files\OpenCppCoverage\OpenCppCoverage.exe`, pass `--occ` to change) and a
+Release build with symbols — the DLL and the test binaries both need them:
+
+```powershell
+.\tools\ci.ps1 -SkipAsan     # or: cmake --build build --config Release
+```
+
+## Run the audit
+
+From the repo root:
+
+```bash
+python tools/coverage/run_legs.py                     # 12 legs -> build/coverage/cov_<leg>.xml
+python tools/coverage/union.py --dir build/coverage   # union + per-file table
+python tools/coverage/classify.py --src src --dir build/coverage
+```
+
+Both readers also take XML paths instead of `--dir`; a parse failure is reported as
+`skipped`, and an XML with no source lines is reported as `empty` and left out of the union.
+
+`run_legs.py` also copies `build/bin/Release/{binkw32.dll,binkw32.pdb}` next to every harness
+(`build/Release`, `build/tests/Release`, `build/tests/nolat`). Without a PDB beside the module
+OpenCppCoverage emits a 248-byte "No source files were selected" XML, so keep that step unless
+you know the symbols are already in place (`--no-sync-symbols` disables it).
+
+Legs are `unit`, `api`, `player` x `{plain, _log, _qdbg}` (`BINK_LOG=1` / `BINK_QDBG=1`) plus
+`real`, `nolat`, `csrace`; pick a subset with `--legs unit,nolat`. The player leg runs
+`test_bink_player.exe third-party/ra2mdre00.bik 5` (`--bik`, `--frames`).
+
+## What the numbers mean
+
+- **union** — a line is covered if at least one leg hit it. `union.py` prints three slices:
+  `plain` (unit+api+player), `audit` (the nine-run set) and `all` legs.
+- **zeros** — line-table entries with 0 hits everywhere. `classify.py` splits them into
+  *unattributed* (the enclosing function ran, so OpenCppCoverage + `/O2` dropped the lines) and
+  *unexecuted* (the function has no hits anywhere — only a new test can close it). Function
+  boundaries are heuristic: a line belongs to the nearest preceding `type name(` line.
+
+Reference result on the 2026-11-28 sources: **5991/7317 = 81.88%**, 1326 zeros =
+44 unexecuted (`blit_scatter_region`) + 1282 unattributed. The nine- and twelve-leg
+unions are stable; the three-leg `plain` slice can move by one `binkw32.c` line between
+`unit` runs, so read it as 5768-5769/7317 (78.83-78.84%).
+
+XMLs land in `build/coverage/` (gitignored); the tools only read the sources.

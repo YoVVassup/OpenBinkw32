@@ -3,3 +3,4 @@ build/
 build-asan/
 ffmpeg-install/
 third-party/
+__pycache__/
