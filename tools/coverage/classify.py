@@ -7,8 +7,10 @@ unexecuted:   the enclosing function has no hits at all; only a new test can
               close those lines
 
 Function boundaries are a heuristic: a line belongs to the nearest preceding
-<src>/<file> line that looks like a C definition (optional static/inline, a
-scalar or project return type, then `name(`).
+<src>/<file> line that looks like a C definition (optional `static` or an
+inlining macro, a scalar/project/Win32 return type, an optional calling
+convention, then `name(`).  A line ending in `;` is a prototype, not a
+definition, and never starts a function.
 """
 
 import argparse
@@ -18,15 +20,31 @@ from pathlib import Path
 
 import common
 
-DEF_RE = re.compile(r"^\s*(?:static\s+|inline\s+|__inline\s+)?"
-                    r"(?:const\s+)?(?:void|int|float|double|unsigned\s+\w+|"
-                    r"BINK\w*|__m128\w*|\w+_t)\s+\**(\w+)\s*\(")
+# Leading qualifiers, in any order: a storage class, any inlining macro
+# (inline, __forceinline, BINK_NOINLINE, BINK_RDFT_INLINE - matched
+# case-insensitively, so a new BINK_*INLINE* spelling needs no edit here), or
+# the __declspec spelling those macros expand to.
+QUAL = r"(?:static|(?i:\w*inline\w*)|__declspec\s*\(\s*noinline\s*\))"
+# Return type: a keyword, a project scalar/typedef (s32, HBINK, uint32_t,
+# blit565_row_fn), a vector type, or a Win32 uppercase typedef (DWORD, HWND,
+# LRESULT, ...).
+TYPE = (r"(?:const\s+)?(?:void|int|float|double|char|unsigned\s+\w+|"
+        r"signed\s+\w+|\w*BINK\w*|__m\d+\w*|[su](?:8|16|32|64)|\w+_t|"
+        r"\w+_fn|[A-Z][A-Z0-9]+)")
+# Calling convention: __stdcall/__cdecl/__fastcall, WINAPI/APIENTRY/BINKAPI.
+CALL = r"(?:__\w+|\w*API\w*|CALLBACK)"
+# `%s\b` keeps the return type from backtracking into a shorter prefix of the
+# same word (BINK_LOG( must stay a call, not become a `BINK_LO G(` definition).
+DEF_RE = re.compile(r"^\s*(?:%s\s+)*%s\b\s*\**\s*(?:%s\s+)?\**(\w+)\s*\("
+                    % (QUAL, TYPE, CALL))
 
 
 def definitions(text):
     """[(line number, function name)] for definition-looking lines."""
     defs = []
     for lineno, line in enumerate(text.splitlines(), 1):
+        if line.rstrip().endswith(";"):
+            continue  # prototype: the body below it keeps its own owner
         m = DEF_RE.match(line)
         if m:
             defs.append((lineno, m.group(1)))

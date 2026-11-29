@@ -41,10 +41,17 @@ Legs are `unit`, `api`, `player` x `{plain, _log, _qdbg}` (`BINK_LOG=1` / `BINK_
 - **zeros** — line-table entries with 0 hits everywhere. `classify.py` splits them into
   *unattributed* (the enclosing function ran, so OpenCppCoverage + `/O2` dropped the lines) and
   *unexecuted* (the function has no hits anywhere — only a new test can close it). Function
-  boundaries are heuristic: a line belongs to the nearest preceding `type name(` line.
+  boundaries are heuristic: a line belongs to the nearest preceding definition-looking line
+  (optional `static` or inlining macro such as `inline`/`__forceinline`/`BINK_NOINLINE`/
+  `BINK_RDFT_INLINE`/`__declspec(noinline)`, a scalar, project or Win32 return type such as
+  `s32`/`HBINK`/`HWND`, an optional `__stdcall`/`WINAPI`/`APIENTRY`, then `name(`); a line ending
+  in `;` is a prototype and does not start a function. A misfire only moves lines between the two
+  buckets (and misnames a function), never into or out of the zero set, so the percentage does not
+  depend on it.
 
 Reference result on the 2026-11-28 sources: **5991/7317 = 81.88%**, 1326 zeros =
-44 unexecuted (`blit_scatter_region`) + 1282 unattributed. The nine- and twelve-leg
+88 unexecuted (44 `blit_scatter_region`, 24 `dd_create_offscreen`, 15 `dd_create_overlay`,
+5 `dd_restore_cursor`) + 1238 unattributed. The nine- and twelve-leg
 unions are stable; the three-leg `plain` slice can move by one `binkw32.c` line between
 `unit` runs, so read it as 5768-5769/7317 (78.83-78.84%).
 
