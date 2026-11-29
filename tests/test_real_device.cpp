@@ -1059,6 +1059,10 @@ TEST(RealDirectDraw, BufferSwCursorArmsThroughFakeSurface) {
     // Lost surface whose Restore also fails: dd_check_cursor runs, the hid
     // cursor is restored, and Lock reports failure (binkw32.c:6746-6758).
     EXPECT_EQ(lock(buf), 0);
+    // The zero-size rect kept dd_check_cursor's pointer test false, so nothing
+    // was hidden in the first place - and Lock restored whatever hideCount it
+    // had before failing. Either way the desktop cursor is untouched.
+    EXPECT_EQ(*(s32*)(buf + 0x74), 0) << "failed Lock must not leave the cursor hidden";
 
     // A positive hideCount makes Unlock run dd_restore_cursor's ShowCursor loop;
     // the one extra show is undone on the next line, before the assertion.
