@@ -14,12 +14,27 @@ def add_xml_args(ap):
 
 
 def xml_paths(ap, args):
+    """XML paths from the positional arguments plus `--dir`, or exit(2).
+
+    Every path is checked in one place, so the readers only see files; each
+    refusal names its own cause (missing --dir, --dir without XMLs, bad path).
+    """
     paths = list(args.xml)
     if args.dir:
-        paths += sorted(str(p) for p in Path(args.dir).glob("*.xml"))
+        d = Path(args.dir)
+        if not d.is_dir():
+            ap.error("--dir not found: %s" % d)
+        found = sorted(str(p) for p in d.glob("*.xml"))
+        if not found:
+            ap.error("--dir has no *.xml: %s" % d)
+        paths += found
     if not paths:
         ap.error("no XMLs given (pass files or --dir)")
-    return list(dict.fromkeys(paths))
+    paths = list(dict.fromkeys(paths))
+    for p in paths:
+        if not Path(p).is_file():
+            ap.error("XML not found: %s" % p)
+    return paths
 
 
 def load(paths):
