@@ -1325,7 +1325,12 @@ static BINK_NOINLINE int ds_pending_drain(void) {
             memcpy(p, src, bytes);
         dev->commit((BINKDEV*)dev, bytes);
         frames = bytes / frameBytes;
-        src += frames;
+        // The ring is interleaved s16, so a frame is g_waveChannels samples:
+        // advancing by `frames` alone re-read every later chunk from half the
+        // offset it belongs at, which repeats and skips audio whenever one
+        // drain fills more than one chunk (frame 0's burst primes all four
+        // prestart chunks in a single call).
+        src += frames * g_waveChannels;
         g_pendingAudioRead += frames;
         avail -= frames;
     }

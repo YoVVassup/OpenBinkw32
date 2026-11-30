@@ -745,6 +745,132 @@ TEST(RealDirectSound, HiddenWindowLetsSecondaryBufferActuallyPlay) {
     close(b);
 }
 
+// First byte where two PCM blocks differ; n when they are identical.
+static size_t FirstPcmDiff(const u8* got, const u8* want, size_t n) {
+    for (size_t i = 0; i < n; i++)
+        if (got[i] != want[i]) return i;
+    return n;
+}
+
+// Frame 0 carries ~0.78 s of audio (17 blocks, 17280 frames/ch), so one drain
+// primes all four prestart chunks in a single call. ds_pending_drain walks the
+// pending ring by interleaved samples, so a source advance of `frames` alone
+// copied chunks 2..4 from half the offset they belong at: the movie's first
+// half second repeated and skipped. Read the primed chunks back out of the live
+// secondary buffer and require the decoded PCM.
+//
+// The pending ring is process-wide, so the test empties it itself instead of
+// inheriting whatever an earlier suite left in it: closing a handle runs
+// ds_close -> bink_audio_pending_reset (binkw32.c:1096), which puts read and
+// write back at 0, so a failure can only come from the drain and not from a
+// dirty process.
+TEST(RealDirectSound, PrestartChunksHoldTheDecodedPcmInOrder) {
+    if (!HaveDirectSound()) GTEST_SKIP() << "no DSOUND.DLL / no device";
+    if (!HaveRealBik()) GTEST_SKIP() << "ra2mdre00.bik not present";
+
+    pfn_setsoundsystem set = Resolve<pfn_setsoundsystem>("_BinkSetSoundSystem@8");
+    pfn_BinkOpen open = Resolve<pfn_BinkOpen>("_BinkOpen@8");
+    pfn_BinkClose close = Resolve<pfn_BinkClose>("_BinkClose@4");
+    pfn_doframe doFrame = Resolve<pfn_doframe>("_BinkDoFrame@4");
+    pfn_copytobuffer copy = Resolve<pfn_copytobuffer>("_BinkCopyToBuffer@28");
+    pfn_opentrack openTrack = Resolve<pfn_opentrack>("_BinkOpenTrack@8");
+    pfn_gettrackdata getTrackData = Resolve<pfn_gettrackdata>("_BinkGetTrackData@8");
+    pfn_closetrack closeTrack = Resolve<pfn_closetrack>("_BinkCloseTrack@4");
+
+    set((void*)Resolve<pfn_devopen>("_BinkOpenDirectSound@4"), 0);
+
+    // Empty the pending ring before the handle under test exists, so its frame
+    // 0 writes start at ring offset 0 rather than after a leftover tail.
+    HBINK scratch = open(RealBikPath(), BINKSOUND);
+    ASSERT_NE(scratch, (HBINK)NULL);
+    const bool scratchSound = PlayingTracks(scratch) != 0;
+    close(scratch);
+    if (!scratchSound) GTEST_SKIP() << "track gate not set - DS path not entered";
+
+    HBINK b = open(RealBikPath(), BINKSOUND);
+    ASSERT_NE(b, (HBINK)NULL);
+    if (!PlayingTracks(b)) {
+        close(b);
+        GTEST_SKIP() << "track gate not set - DS path not entered";
+    }
+
+    u8* dev = (u8*)b + BINK_DEV_OFFSET;
+    IDirectSoundBuffer* dsb = *(IDirectSoundBuffer**)(dev + 0x3C);
+    ASSERT_NE(dsb, (IDirectSoundBuffer*)NULL);
+    const u32 chunkBytes = *(u32*)(dev + 0x48);
+    ASSERT_GT(chunkBytes, 0u);
+    const u32 bufferBytes = *(u32*)(dev + 0x40);
+    ASSERT_EQ(bufferBytes, 4u * chunkBytes) << "ring is not four chunks";
+    ASSERT_EQ(*(u32*)(dev + 0x44), 4u) << "numChunks";
+
+    // No prestartChunks/started/playChunk/lockChunk asserts here: the 10ms
+    // background tick (bink_audio_service -> ds_service) can already have run
+    // the prestart arm once, which moves prestartChunks 0 -> 1 and lockChunk
+    // -1 -> 0 without any PCM existing (started/playChunk only move on a
+    // commit, and commits come solely from the drain). Neither state changes
+    // where the PCM lands: the prestart walk hands out chunks strictly in
+    // order starting at 0, the drain fills whatever chunk the service just
+    // assigned, and it holds g_audioCS across the whole drain, so the tick
+    // cannot interleave. The four primed chunks are therefore always 0..3 and
+    // a ring left unprimed shows up as the PCM comparison failing below.
+
+    // The ring still holds DEVOPEN's silence (ds_prefill_silence), so any PCM
+    // read back afterwards is the drain's work.
+    {
+        void* p1 = NULL; DWORD s1 = 0; void* p2 = NULL; DWORD s2 = 0;
+        ASSERT_EQ(IDirectSoundBuffer_Lock(dsb, 0, bufferBytes, &p1, &s1, &p2,
+                                          &s2, 0), S_OK);
+        ASSERT_NE(p1, (void*)NULL);
+        const u8* ring = (const u8*)p1;
+        size_t first = 0;
+        while (first < s1 && ring[first] == 0) first++;
+        EXPECT_EQ(first, (size_t)s1)
+            << "ring already holds non-silence at byte " << first << " before "
+               "any decode, so the comparison below would not be this drain";
+        IDirectSoundBuffer_Unlock(dsb, p1, s1, p2, s2);
+    }
+
+    BINKSUMMARY summary;
+    memset(&summary, 0, sizeof(summary));
+    Resolve<pfn_getsummary>("_BinkGetSummary@8")(b, &summary);
+    const int pitch = (summary.Width * 2 + 15) & ~15;
+    void* buffer = VirtualAlloc(NULL, (SIZE_T)pitch * summary.Height,
+                               MEM_COMMIT, PAGE_READWRITE);
+    ASSERT_NE(buffer, (void*)NULL);
+
+    // Frame 0's PCM is exactly what the prestart chunks have to carry; the
+    // track buffer is only filled by the decode, so read it back afterwards.
+    void* track = openTrack(b, 0);
+    ASSERT_NE(track, (void*)NULL);
+    static u8 trackBuf[1u << 20];
+
+    doFrame(b);
+    ASSERT_EQ(b->LastDecoded, 0);
+    s32 n = getTrackData(track, trackBuf);
+    ASSERT_GT((u32)n, 4u * chunkBytes) << "frame 0 does not prime four chunks";
+    copy(b, buffer, pitch, summary.Height, 0, 0, BINKSURFACE565);
+
+    // The play cursor only reaches chunk 0 again after a full lap (~0.74 s), so
+    // the four primed chunks still hold what the drain wrote.
+    for (int k = 0; k < 4; k++) {
+        void* p1 = NULL; DWORD s1 = 0; void* p2 = NULL; DWORD s2 = 0;
+        ASSERT_EQ(IDirectSoundBuffer_Lock(dsb, (DWORD)k * chunkBytes, chunkBytes,
+                                          &p1, &s1, &p2, &s2, 0), S_OK);
+        ASSERT_NE(p1, (void*)NULL);
+        const size_t diff = FirstPcmDiff((const u8*)p1,
+                                         trackBuf + (size_t)k * chunkBytes,
+                                         chunkBytes);
+        EXPECT_EQ(diff, (size_t)chunkBytes)
+            << "prestarted chunk " << k << " is not the decoded PCM (first "
+               "diff at byte " << diff << ")";
+        IDirectSoundBuffer_Unlock(dsb, p1, s1, p2, s2);
+    }
+
+    closeTrack(track);
+    VirtualFree(buffer, 0, MEM_RELEASE);
+    close(b);
+}
+
 // ds_setPause's unpause arm (binkw32.c:1014-1015) only calls ds_play when the
 // device already crossed the prestart threshold; pausing before playback starts
 // takes the `if (dev->started)` false edge and leaves the buffer stopped. Run
