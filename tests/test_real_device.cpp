@@ -871,6 +871,140 @@ TEST(RealDirectSound, PrestartChunksHoldTheDecodedPcmInOrder) {
     close(b);
 }
 
+// Stage ra2mdre00.bik in memory with the 16-bit track flag (0x4000) cleared in
+// the rate|flags dword at offset 48 (track block = max size at 44, rate|flags at
+// 48, id at 52; bink_container.c:286-300) and hand it to BINKFROMMEMORY, so no
+// temp file is needed. Only the bit depth DEVOPEN is told changes: the stereo
+// bit, the sample rate and the payload stay as they are, so the decode is
+// byte-identical and the 8-bit reference is that s16 PCM's top byte.
+static u8* LoadEightBitImage(void) {
+    HANDLE f = CreateFileA(RealBikPath(), GENERIC_READ, FILE_SHARE_READ, NULL,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return NULL;
+    const DWORD size = GetFileSize(f, NULL);
+    u8* image = NULL;
+    DWORD got = 0;
+    if (size != INVALID_FILE_SIZE && size > 52) {
+        image = (u8*)VirtualAlloc(NULL, size, MEM_COMMIT, PAGE_READWRITE);
+        if (image && (!ReadFile(f, image, size, &got, NULL) || got != size)) {
+            VirtualFree(image, 0, MEM_RELEASE);
+            image = NULL;
+        }
+    }
+    CloseHandle(f);
+    if (!image) return NULL;
+    if (image[50] != 0x00 || image[51] != 0xE0) {   // fixture's track record moved
+        VirtualFree(image, 0, MEM_RELEASE);
+        return NULL;
+    }
+    image[51] &= (u8)~0x40;                         // 0xE000 -> 0xA000: 8-bit
+    return image;
+}
+
+// The pending ring is s16 no matter what the track says, but DEVOPEN opens the
+// secondary buffer with the TRACK's bit depth (binkw32.c:2756). An 8-bit track
+// therefore needs one converted u8 per ring sample; copying the ring raw wrote
+// twice the bytes, i.e. 16-bit data into an 8-bit buffer, and at half the
+// samples per chunk (the audible garble). Check the prestarted chunks carry the
+// scaled PCM and that the pre-decode ring holds 8-bit silence (0x80, not 0x00).
+TEST(RealDirectSound, EightBitDeviceGetsScaledPcm) {
+    if (!HaveDirectSound()) GTEST_SKIP() << "no DSOUND.DLL / no device";
+    if (!HaveRealBik()) GTEST_SKIP() << "ra2mdre00.bik not present";
+
+    pfn_setsoundsystem set = Resolve<pfn_setsoundsystem>("_BinkSetSoundSystem@8");
+    pfn_BinkOpen open = Resolve<pfn_BinkOpen>("_BinkOpen@8");
+    pfn_BinkClose close = Resolve<pfn_BinkClose>("_BinkClose@4");
+    pfn_doframe doFrame = Resolve<pfn_doframe>("_BinkDoFrame@4");
+    pfn_copytobuffer copy = Resolve<pfn_copytobuffer>("_BinkCopyToBuffer@28");
+    pfn_opentrack openTrack = Resolve<pfn_opentrack>("_BinkOpenTrack@8");
+    pfn_gettrackdata getTrackData = Resolve<pfn_gettrackdata>("_BinkGetTrackData@8");
+    pfn_closetrack closeTrack = Resolve<pfn_closetrack>("_BinkCloseTrack@4");
+
+    u8* image = LoadEightBitImage();
+    ASSERT_NE(image, (u8*)NULL)
+        << "could not stage an in-memory 8-bit copy of the fixture";
+
+    set((void*)Resolve<pfn_devopen>("_BinkOpenDirectSound@4"), 0);
+
+    HBINK b = open((const char*)image, BINKSOUND | 0x04000000u);  // BINKFROMMEMORY
+    if (!b) {
+        VirtualFree(image, 0, MEM_RELEASE);
+        FAIL() << "8-bit image did not open";
+    }
+    if (!PlayingTracks(b)) {
+        close(b);
+        VirtualFree(image, 0, MEM_RELEASE);
+        GTEST_SKIP() << "track gate not set - DS path not entered";
+    }
+
+    u8* dev = (u8*)b + BINK_DEV_OFFSET;
+    IDirectSoundBuffer* dsb = *(IDirectSoundBuffer**)(dev + 0x3C);
+    ASSERT_NE(dsb, (IDirectSoundBuffer*)NULL);
+    ASSERT_EQ(*(u32*)(dev + 0x34), 8u) << "device did not open at 8 bits";
+    ASSERT_EQ(*(u32*)(dev + 0x38), 2u) << "stereo bit must survive the edit";
+    const u32 chunkBytes = *(u32*)(dev + 0x48);
+    ASSERT_GT(chunkBytes, 0u);
+    ASSERT_EQ(*(u32*)(dev + 0x40), 4u * chunkBytes) << "ring is not four chunks";
+
+    // DEVOPEN filled the whole ring with 8-bit silence; nothing has decoded yet.
+    {
+        void* p1 = NULL; DWORD s1 = 0; void* p2 = NULL; DWORD s2 = 0;
+        ASSERT_EQ(IDirectSoundBuffer_Lock(dsb, 0, 4u * chunkBytes, &p1, &s1, &p2,
+                                          &s2, 0), S_OK);
+        ASSERT_NE(p1, (void*)NULL);
+        const u8* ring = (const u8*)p1;
+        size_t first = 0;
+        while (first < s1 && ring[first] == 0x80) first++;
+        EXPECT_EQ(first, (size_t)s1)
+            << "8-bit silence is 0x80; ring byte " << first << " is "
+            << (u32)ring[first];
+        IDirectSoundBuffer_Unlock(dsb, p1, s1, p2, s2);
+    }
+
+    BINKSUMMARY summary;
+    memset(&summary, 0, sizeof(summary));
+    Resolve<pfn_getsummary>("_BinkGetSummary@8")(b, &summary);
+    const int pitch = (summary.Width * 2 + 15) & ~15;
+    void* buffer = VirtualAlloc(NULL, (SIZE_T)pitch * summary.Height,
+                               MEM_COMMIT, PAGE_READWRITE);
+    ASSERT_NE(buffer, (void*)NULL);
+
+    void* track = openTrack(b, 0);
+    ASSERT_NE(track, (void*)NULL);
+    static u8 trackBuf[1u << 20];
+
+    doFrame(b);
+    ASSERT_EQ(b->LastDecoded, 0);
+    const s32 n = getTrackData(track, trackBuf);
+    // 8-bit writes one destination byte per ring sample, so the four chunks
+    // need 4 * chunkBytes decoded samples.
+    ASSERT_GT(n, (s32)(4u * chunkBytes)) << "frame 0 does not prime four chunks";
+    copy(b, buffer, pitch, summary.Height, 0, 0, BINKSURFACE565);
+
+    const s16* pcm = (const s16*)trackBuf;
+    for (int k = 0; k < 4; k++) {
+        void* p1 = NULL; DWORD s1 = 0; void* p2 = NULL; DWORD s2 = 0;
+        ASSERT_EQ(IDirectSoundBuffer_Lock(dsb, (DWORD)k * chunkBytes, chunkBytes,
+                                          &p1, &s1, &p2, &s2, 0), S_OK);
+        ASSERT_NE(p1, (void*)NULL);
+        const u8* got = (const u8*)p1;
+        size_t diff = (size_t)chunkBytes;
+        for (size_t i = 0; i < chunkBytes; i++) {
+            const u8 want = (u8)((pcm[(size_t)k * chunkBytes + i] >> 8) + 128);
+            if (got[i] != want) { diff = i; break; }
+        }
+        EXPECT_EQ(diff, (size_t)chunkBytes)
+            << "8-bit chunk " << k << " is not the scaled s16 PCM (first "
+               "diff at byte " << diff << ")";
+        IDirectSoundBuffer_Unlock(dsb, p1, s1, p2, s2);
+    }
+
+    closeTrack(track);
+    VirtualFree(buffer, 0, MEM_RELEASE);
+    close(b);
+    VirtualFree(image, 0, MEM_RELEASE);
+}
+
 // ds_setPause's unpause arm (binkw32.c:1014-1015) only calls ds_play when the
 // device already crossed the prestart threshold; pausing before playback starts
 // takes the `if (dev->started)` false edge and leaves the buffer stopped. Run

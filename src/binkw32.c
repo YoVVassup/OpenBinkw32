@@ -1295,36 +1295,51 @@ static s32 __stdcall bink_ds_devopen(void* devv, u32 freq, u32 bits,
     return 1;
 }
 
+// s16 ring sample -> unsigned 8-bit PCM (0x80 == silence).
+static BINK_NOINLINE void ds_store_u8(u8* dst, const s16* src, int samples) {
+    int i;
+    for (i = 0; i < samples; i++)
+        dst[i] = (u8)((src[i] >> 8) + 128);
+}
+
 // Drain the pending ring into the live DS secondary buffer. Same non-blocking
 // contract as bink_audio_output_write: 1 = everything taken, 0 = defer the
 // remainder to the next flush. The pending ring counts FRAMES (samples per
-// channel); the DS slots speak BYTES. Called only under g_audioCS.
+// channel) and always holds s16, while the secondary buffer is opened with the
+// TRACK's format (DEVOPEN takes `bits` from the track flags), so an 8-bit track
+// needs one scaled u8 per ring sample rather than a raw byte copy. The DS slots
+// speak BYTES. Called only under g_audioCS.
 static BINK_NOINLINE int ds_pending_drain(void) {
     BINKDEV_DS* dev = g_dsDev;
     const s16* src;
-    int frameBytes, avail;
+    int outBytes, frameBytes, avail;
     if (!dev || !dev->dsb) return 1;
-    frameBytes = (int)dev->channels * 2;    // port path decodes 16-bit PCM,
-                                            // same assumption the wo path makes
+    outBytes = (dev->bits2 == 8) ? 1 : 2;
+    frameBytes = (int)dev->channels * outBytes;
     if (frameBytes <= 0) return 1;
     src = g_pendingAudio + g_pendingAudioRead * g_waveChannels;
     avail = g_pendingAudioWrite - g_pendingAudioRead;
     while (avail > 0) {
         void* p;
         s32 sz;
-        int bytes, frames;
+        int frames;
         if (!dev->service((BINKDEV*)dev)) break; // paused / nothing consumed / start
         if (!dev->getPos((BINKDEV*)dev, &p, &sz)) break;
         if (!p || sz <= 0) break;           // port: getPos ok can still mean failed Lock
-        bytes = avail * frameBytes;
-        if (bytes > sz) bytes = sz;
-        if (bytes <= 0) break;
+        // Clamp in whole frames: a chunk smaller than one frame writes nothing
+        // instead of splitting the frame across two commits.
+        frames = avail;
+        if ((unsigned __int64)(unsigned)frames * (unsigned)frameBytes >
+            (unsigned)sz)
+            frames = sz / frameBytes;
+        if (frames <= 0) break;
         if (!g_soundOnOff)
-            memset(p, 0, bytes);            // muted: zeros == silence at 16-bit
+            memset(p, ds_silence_byte(dev), frames * frameBytes);
+        else if (outBytes == 1)
+            ds_store_u8((u8*)p, src, frames * (int)dev->channels);
         else
-            memcpy(p, src, bytes);
-        dev->commit((BINKDEV*)dev, bytes);
-        frames = bytes / frameBytes;
+            memcpy(p, src, (size_t)(frames * frameBytes));
+        dev->commit((BINKDEV*)dev, frames * frameBytes);
         // The ring is interleaved s16, so a frame is g_waveChannels samples:
         // advancing by `frames` alone re-read every later chunk from half the
         // offset it belongs at, which repeats and skips audio whenever one
