@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Split the union's zero-hit lines into unattributed and unexecuted ones.
+"""Split the union's zero-hit lines into unattributed, unexecuted and ambient.
 
 unattributed: the enclosing function has hits on other lines, so the code ran
               but OpenCppCoverage + /O2 did not attribute those lines
 unexecuted:   the enclosing function has no hits at all; only a new test can
               close those lines
+ambient:      the lines declared in `reference.json`; whether they are reached
+              depends on the desktop, so they are counted in a bucket of their
+              own - neither covered nor an attribution artefact
 
 Function boundaries are a heuristic: a line belongs to the nearest preceding
 <src>/<file> line that looks like a C definition (optional `static` or an
@@ -75,10 +78,16 @@ def main():
     args = ap.parse_args()
 
     src = Path(args.src)
-    legs, skipped = common.load(common.xml_paths(ap, args))
-    for msg in skipped:
-        print("skipped %s" % msg)
-    union = common.merge(legs.values())
+    legs = common.load_legs(ap, args)
+
+    caps = common.load_capabilities(common.capabilities_dir(args))
+    summary = common.capabilities_summary(caps)
+    if summary:
+        print("capabilities: " + summary)
+
+    ref, union = common.reference_view(legs)
+    decidable = common.without(union, ref["ambient"])
+    ambient = common.ambient_count(ref["ambient"])
 
     unattributed = unexecuted = 0
     for fname in sorted(union):
@@ -91,7 +100,7 @@ def main():
         if not defs:
             print("%-22s SKIP (no function definitions found)" % fname)
             continue
-        per = classify(union[fname], defs)
+        per = classify(decidable.get(fname, {}), defs)
         partial = sum(z for c, z in per.values() if c > 0)
         dead = sum(z for c, z in per.values() if c == 0)
         unattributed += partial
@@ -105,9 +114,11 @@ def main():
         if len(nohit) > args.top:
             print("    ... %d more unexecuted function(s)" % (len(nohit) - args.top))
 
-    print("\ntotal zeros %d: unattributed %d (enclosing function ran), unexecuted %d"
-          % (unattributed + unexecuted, unattributed, unexecuted))
-    return 0
+    print("\ntotal zeros %d: unattributed %d (enclosing function ran), unexecuted %d, "
+          "ambient %d (desktop decides)"
+          % (unattributed + unexecuted + ambient, unattributed, unexecuted, ambient))
+    ok = common.zeros_verdict(ref, legs, unattributed, unexecuted, ambient, caps=caps)
+    return common.report(ok, union, ref)
 
 
 if __name__ == "__main__":

@@ -41,6 +41,7 @@
 #include <stdlib.h>
 #include <string>
 #include "../include/bink_ffmpeg.h"
+#include "../include/bink_memory.h"
 
 #ifndef BINK_TEST_FIXTURE_DIR
 #define BINK_TEST_FIXTURE_DIR ""
@@ -515,7 +516,8 @@ TEST(FfmpegBinkOpen, OpensNonBikVideoThroughTheBackend) {
 
     // FFmpeg branch of BinkDoFrame (1404-1427). Drop the open-time planes
     // first so the lazy allocation block (1406-1419) runs on this decode.
-    free(b->YPlane); free(b->UPlane); free(b->VPlane);
+    // Library-owned planes: BinkClose releases them through bink_free.
+    bink_free(b->YPlane); bink_free(b->UPlane); bink_free(b->VPlane);
     b->YPlane = b->UPlane = b->VPlane = NULL;
     EXPECT_EQ(BinkDoFrame(b), 0);
     EXPECT_EQ(b->LastDecoded, 0);

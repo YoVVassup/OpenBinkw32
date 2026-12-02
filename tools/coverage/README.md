@@ -1,6 +1,6 @@
 # src/ coverage audit
 
-Reproduces the line-coverage numbers in `Agent.md` (`## Coverage audit - union 90.24%`).
+Reproduces the line-coverage numbers in `Agent.md` (`## Coverage audit - union 90.23%`).
 
 Requirements: [OpenCppCoverage](https://github.com/OpenCppCoverage/OpenCppCoverage) installed
 (default `C:\Program Files\OpenCppCoverage\OpenCppCoverage.exe`, pass `--occ` to change) and a
@@ -20,9 +20,33 @@ python tools/coverage/union.py --dir build/coverage   # union + per-file table
 python tools/coverage/classify.py --src src --dir build/coverage
 ```
 
-Both readers also take XML paths instead of `--dir`; a parse failure is reported as
-`skipped`. On top of that `union.py` prints `empty:` and leaves out an XML with no source
-lines (the 248-byte case below); `classify.py` simply reads no lines from it.
+`union.py` takes `--per-file none` to drop the per-file table, which is useful when only the
+totals and the reference check matter. `classify.py` takes `--top N` (default 10) for how many
+unexecuted functions it lists per file, and `--src DIR` when the sources are not under
+`<root>/src`.
+
+Both readers also take XML paths instead of `--dir`, and both gate the batch through
+`common.load_legs()`: a parse failure is reported as `skipped`, an XML with no source lines (the
+248-byte case below) as `empty:` and dropped before the reference is consulted, so a batch of 12
+legs is not comparable in either reader. A directory left with no usable leg is refused (`no
+usable XMLs (all unreadable or empty)`, exit 2) instead of being read as a stale reference.
+
+`run_legs.py` keeps each leg's run log next to its XML (`log_<leg>.txt`) and writes
+`capabilities.json`: the tests gtest skipped, i.e. the capabilities the machine lacks (no
+DirectDraw device, no YV12 overlay). Both readers print `capabilities: N tests skipped (...)`
+when the logs show any. `reference.json` records the skip set its figures were pinned with, so a
+batch that skipped a different set prints `reference: not checked (capabilities differ)`, lists
+both sets and exits 0: the lines behind a skipped test are dark because the machine lacks the
+device, not because the code regressed. A headless CI agent, which skips every DirectDraw test,
+therefore reports `not checked` instead of a false `MISMATCH`; the full check needs an agent
+with a desktop.
+
+`run_legs.py` re-runs a leg once when it failed or when its skip set differs from the pin
+(`--retries 1`, the default; `--retries 0` disables). The DirectDraw probe has skipped two extra
+tests that way on a loaded machine (`Video mode not supported`, four skips instead of two), and
+without the retry one flaky leg turns the whole batch into `not checked`. The retry says why it
+ran (`retry: real skipped 4 test(s), the pin has 2`), and the last attempt is the one whose XML
+and `log_<leg>.txt` stay in the output directory.
 
 `run_legs.py` also copies `build/bin/Release/{binkw32.dll,binkw32.pdb}` next to every harness
 (`build/Release`, `build/tests/Release`, `build/tests/nolat`). Without a PDB beside the module
@@ -44,34 +68,59 @@ DDRAW reports `DDCAPS_OVERLAY = 0` / `CreateSurface` returns `DDERR_NOOVERLAYHW`
 
 - **union** — a line is covered if at least one leg hit it. `union.py` prints up to three
   slices: `plain` (unit+api+player), `audit` (the nine-run set) and `all` legs; the first two
-  appear only when their legs are among the input XMLs.
+  appear only when their legs are among the input XMLs. Slice lines print `raw zeros` to flag
+  that their zero count is raw: an ambient line a leg covered is still counted there, but not in
+  the canonical view the per-file table and the reference check use, so the two can differ by
+  exactly the ambient lines a batch covered.
 - **zeros** — line-table entries with 0 hits everywhere. `classify.py` splits them into
-  *unattributed* (the enclosing function ran, so OpenCppCoverage + `/O2` dropped the lines) and
-  *unexecuted* (the function has no hits anywhere — only a new test can close it). Function
-  boundaries are heuristic: a line belongs to the nearest preceding definition-looking line
-  (optional `static` or inlining macro such as `inline`/`__forceinline`/`BINK_NOINLINE`/
-  `BINK_RDFT_INLINE`/`__declspec(noinline)`, a scalar, project or Win32 return type such as
-  `s32`/`HBINK`/`HWND`, an optional `__stdcall`/`WINAPI`/`APIENTRY`, then `name(`); a line ending
-  in `;` is a prototype and does not start a function. A misfire only moves lines between the two
-  buckets (and misnames a function), never into or out of the zero set, so the percentage does not
-  depend on it.
+  *unattributed* (the enclosing function ran, so OpenCppCoverage + `/O2` dropped the lines),
+  *unexecuted* (the function has no hits anywhere — only a new test can close it) and *ambient*
+  (declared in `reference.json`: whether those lines are reached depends on the desktop, so they
+  get a bucket of their own and are counted neither as covered nor as a zero with a dead
+  function). Function boundaries are heuristic: a line belongs to the nearest preceding
+  definition-looking line (optional `static` or inlining macro such as
+  `inline`/`__forceinline`/`BINK_NOINLINE`/`BINK_RDFT_INLINE`/`__declspec(noinline)`, a scalar,
+  project or Win32 return type such as `s32`/`HBINK`/`HWND`, an optional
+  `__stdcall`/`WINAPI`/`APIENTRY`, then `name(`); a line ending in `;` is a prototype and does
+  not start a function. A misfire only moves lines between the first two buckets (and misnames a
+  function), never into or out of the zero set, so the percentage does not depend on it.
 
-Reference result on the 2026-11-29 sources: **6603/7317 = 90.24%**, 714 zeros =
-670 unattributed + 44 unexecuted (`blit_scatter_region`). Eight clean batches on 2026-11-29 (the
-last two on the tree that ships these notes) gave identical zero-line sets. What used to move was
-the DirectDraw cursor block: `dd_restore_cursor` and the swcursor arms of
+Reference result on the 2026-11-29 sources: **6602/7317 = 90.23%**, 715 zeros = 667 unattributed
++ 44 unexecuted + 4 ambient (`blit_scatter_region` holds the 44). That figure is pinned in
+`reference.json` beside these tools, and both readers check every batch against it: a full
+13-leg run ends with `reference 2026-11-29: 6602/7317 = 90.23% - match` (or a `MISMATCH` line
+carrying both figures), a subset of legs, or a batch that skipped a different set of tests, with
+`reference: not checked`. The exit status is 1 on a MISMATCH and 2 when the input is refused: a
+`reference.json` the line table no longer matches (`reference is stale: binkw32.c:6030 not in
+the line table (source moved? update reference.json)`), or a batch with no usable XMLs. A stale
+pin is refused by name instead of silently unpinning. Four batches on 2026-11-29, on the tree
+that ships these notes, canonicalise to it from a raw union of 6603-6606 (one to four ambient
+lines covered, nothing else differs). Only the all-legs union and the zero split are pinned;
+per-leg lines and slice lines (the latter marked `raw zeros`) print raw counts, while the
+per-file table and the reference check are the canonical view, so the table rows add up to the
+pinned total.
+
+What used to move was the DirectDraw cursor block: `dd_restore_cursor` and the swcursor arms of
 `BinkBufferLock`/`BinkBufferUnlock` only run when the open-time probe reports a software cursor,
-and that probe reads the live desktop under the pointer. `BufferSwCursorArmsThroughFakeSurface`
-covers those arms through a fake surface vtable, and the two opens that reach the probe pin its
-inputs: `BufferPrimaryModeDrivesSurfaceLockAndBlit` pushes the show count to -1, so the composited
-cursor cannot sit over the sample pixel, and the stub-exports open in
-`tests/test_bink_container.cpp` pins it to 0, the state in which the hide/restore bookkeeping
-(`binkw32.c` 6037-6040) is reported covered. Both guards put the count back exactly as they found
-it, so a hidden cursor stays hidden and no leg's leftover moves the next one (the count is shared
-per desktop). Each entrance takes `result = 1` (6029). What no test can pin is the marker-pixel
-comparison itself: the `SetPixel` arm (6026-6028) runs only when the live desktop lets the marker
-write show through the probe's 32x32 window, and when it does those 3 lines add themselves and the
-union reads 6606 instead of 6603. Residual noise: that arm, plus one `bink_video.c` line in the
-three-leg `plain` slice, which reads 5766-5767/7317 (78.80-78.82%).
+and that probe reads the live desktop under the pointer.
+`BufferSwCursorArmsThroughFakeSurface` covers those arms through a fake surface vtable, and the
+two opens that reach the probe pin its inputs: `BufferPrimaryModeDrivesSurfaceLockAndBlit` pushes
+the show count to -1, so the composited cursor cannot sit over the sample pixel, and the
+stub-exports open in `tests/test_bink_container.cpp` pins it to 0, the state in which the
+hide/restore bookkeeping (`binkw32.c` 6037-6040) is reported covered. Both guards put the count
+back exactly as they found it, so a hidden cursor stays hidden and no leg's leftover moves the
+next one (the count is shared per desktop).
 
-XMLs land in `build/coverage/` (gitignored); the tools only read the sources.
+The marker comparison (`binkw32.c` 6026-6029) is the one spot no caller can pin, so
+`reference.json` declares both of its arms ambient: the union totals count the four lines as
+uncovered, and the split gives them a bucket of their own (`without()` drops them, so there they
+are neither covered nor a zero line). It runs only when the desktop's own composition shows a
+write to the locked surface back through `GetPixel`: a write to the screen DC or to a fake
+surface never appears there (a `CS_PARENTDC` popup over the sample point reads the same pixel
+before and after), and the real primary surface shows it or not depending on when composition
+picks the write up. Across four batches on this machine the covered subset was `6026-6028`,
+`6029`, or both, so the raw union read 6603-6606/7317 with `binkw32.c` 2543-2546/2793, while the
+pinned 6602 came out every time, naming the lines it discounted in `counted as uncovered:`.
+
+XMLs, the per-leg logs and `capabilities.json` land in `build/coverage/` (gitignored); the tools
+only read the sources.

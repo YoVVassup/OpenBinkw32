@@ -3,7 +3,10 @@
 
 A line counts as covered when at least one leg hit it; zeros are line-table
 entries with 0 hits in every leg. Slices: `plain` (unit+api+player), `audit`
-(unit/api/player x plain,log,qdbg) and all legs given. See README.md.
+(unit/api/player x plain,log,qdbg) and all legs given; slice lines print raw
+zero counts (`raw zeros`). The per-file table and the reference check use the
+canonical view: the lines declared ambient in `reference.json` count as
+uncovered (see README.md).
 """
 
 import argparse
@@ -32,14 +35,15 @@ def main():
                     help="print the per-file table of the union (default all)")
     args = ap.parse_args()
 
-    legs, skipped = common.load(common.xml_paths(ap, args))
-    for msg in skipped:
-        print("skipped %s" % msg)
-    for name in [n for n, t in legs.items() if not t]:
-        del legs[name]
-        print("empty: %s (no source lines - missing PDB next to the DLL?)" % name)
-    if not legs:
-        sys.exit("no usable XMLs (all unreadable or empty)")
+    legs = common.load_legs(ap, args)
+
+    caps = common.load_capabilities(common.capabilities_dir(args))
+    summary = common.capabilities_summary(caps)
+    if summary:
+        print("capabilities: " + summary)
+
+    ref, union = common.reference_view(legs)
+    canon = common.canonical(union, ref["ambient"])
 
     print("runs:")
     for name in sorted(legs):
@@ -49,24 +53,29 @@ def main():
 
     slices = []
     if all(n in legs for n in PLAIN):
-        slices.append(("plain (unit+api+player)", PLAIN))
+        slices.append(("plain (unit+api+player)",
+                       common.merge(legs[n] for n in PLAIN), len(PLAIN)))
     if all(n in legs for n in AUDIT):
-        slices.append(("audit (unit/api/player x plain,log,qdbg)", AUDIT))
-    slices.append(("all legs", sorted(legs)))
-    for label, names in slices:
-        covered, total = totals(common.merge(legs[n] for n in names))
-        print("\nunion %s: %d/%d = %.2f%%  (%d leg%s, %d zeros)"
-              % (label, covered, total, 100.0 * covered / total, len(names),
-                 "" if len(names) == 1 else "s", total - covered))
+        slices.append(("audit (unit/api/player x plain,log,qdbg)",
+                       common.merge(legs[n] for n in AUDIT), len(AUDIT)))
+    slices.append(("all legs", union, len(legs)))
+    for label, table, count in slices:
+        covered, total = totals(table)
+        print("\nunion %s: %d/%d = %.2f%%  (%d leg%s, %d raw zeros)"
+              % (label, covered, total, 100.0 * covered / total, count,
+                 "" if count == 1 else "s", total - covered))
 
     if args.per_file == "all":
-        print("\nper file (union of all legs):")
+        print("\nper file (union of all legs, ambient lines as zeros):")
         print("  %-22s %11s %7s %6s" % ("file", "covered", "%", "zeros"))
-        for fname, lines in sorted(common.merge(legs.values()).items()):
+        for fname, lines in sorted(canon.items()):
             covered, total = common.counts(lines)
             print("  %-22s %5d/%5d %6.1f%% %6d"
                   % (fname, covered, total, 100.0 * covered / total, total - covered))
-    return 0
+
+    print()
+    ok = common.union_verdict(ref, legs, *totals(canon), caps=caps)
+    return common.report(ok, union, ref)
 
 
 if __name__ == "__main__":

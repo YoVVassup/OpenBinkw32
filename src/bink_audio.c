@@ -9,6 +9,7 @@
 #include "bink_bitstream.h"
 #include "bink_rdft.h"
 #include "bink_log.h"
+#include "bink_memory.h"
 
 #ifndef BINK_NOINLINE
 #if defined(_MSC_VER)
@@ -23,9 +24,6 @@
 #include <string.h>
 #include <math.h>
 
-// bink_malloc and bink_free are defined in binkw32.c
-extern void* bink_malloc(unsigned int size);
-extern void bink_free(void* ptr);
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
@@ -521,7 +519,9 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
                 const __m128 scale = _mm_set1_ps(1.0f / 32768.0f);
                 int x = 0;
                 for (; x + 1 < frameLen; x += 2) {
-                    __m128d prod = _mm_mul_pd(_mm_loadu_pd((const double*)(const void*)(outp + x)), root2);
+                    __m128 fload = _mm_loadu_ps(outp + x);
+                    __m128d d0 = _mm_cvtps_pd(fload);
+                    __m128d prod = _mm_mul_pd(d0, root2);
                     __m128i i32 = _mm_cvtpd_epi32(prod);
                     __m128i i16 = _mm_packs_epi32(i32, i32);
                     __m128i se = _mm_srai_epi32(_mm_unpacklo_epi16(i16, i16), 16);

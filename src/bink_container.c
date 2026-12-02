@@ -15,13 +15,11 @@
 #include "binkw32.h"
 #include "bink_log.h"
 #include "bink_video_decoder.h"
+#include "bink_memory.h"
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-extern void* bink_malloc(unsigned int size);
-extern void bink_free(void* ptr);
 
 // ============================================================================
 // File I/O helpers

@@ -74,13 +74,94 @@ inline u32 PlayingTracks(HBINK b) { return ((u32*)b)[560 / 4]; }
 
 bool HaveWaveOut() { return waveOutGetNumDevs() > 0; }
 
-// Packed (left << 16) | right that wo_apply_volume last handed the device.
-DWORD DeviceVolume(HBINK b) {
-    DWORD v = 0xDEADBEEFu;
-    MMRESULT r = waveOutGetVolume((HWAVEOUT)(uintptr_t)Dev(b)->hwave, &v);
-    EXPECT_EQ(r, (MMRESULT)MMSYSERR_NOERROR);
-    return v;
+// ----------------------------------------------------------------------------
+// waveOutSetVolume interception
+//
+// wo_apply_volume hands the packed (left<<16)|right pair to WINMM directly, so
+// reading it back with waveOutGetVolume makes the assertion depend on the
+// host's audio endpoint: some drivers do not round-trip a value exactly (this
+// machine returns 0x3FFF after being given 0x4000). Patch the DLL's WINMM
+// import slot for the duration of the test instead - the value observed is
+// still the exact pair wo_apply_volume produced, just with no driver in the
+// loop.
+typedef MMRESULT (__stdcall* pfn_waveOutSetVolume)(HWAVEOUT, DWORD);
+
+DWORD g_recordedDeviceVolume = 0xDEADBEEFu;
+int g_recordedDeviceVolumeCalls = 0;
+
+MMRESULT __stdcall RecordWaveOutSetVolume(HWAVEOUT, DWORD volume) {
+    g_recordedDeviceVolume = volume;
+    g_recordedDeviceVolumeCalls++;
+    return MMSYSERR_NOERROR;
 }
+
+// The slot holding the imported waveOutSetVolume pointer inside binkw32.dll,
+// or NULL when the import table cannot be walked.
+pfn_waveOutSetVolume* FindWaveOutSetVolumeIat() {
+    HMODULE dll = GetModuleHandleA("binkw32.dll");
+    if (!dll) return NULL;
+    u8* base = (u8*)dll;
+    IMAGE_DOS_HEADER* dos = (IMAGE_DOS_HEADER*)base;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return NULL;
+    IMAGE_NT_HEADERS32* nt = (IMAGE_NT_HEADERS32*)(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return NULL;
+    IMAGE_DATA_DIRECTORY dir =
+        nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (!dir.VirtualAddress) return NULL;
+    IMAGE_IMPORT_DESCRIPTOR* desc =
+        (IMAGE_IMPORT_DESCRIPTOR*)(base + dir.VirtualAddress);
+    for (; desc->Name; ++desc) {
+        if (_stricmp((const char*)(base + desc->Name), "WINMM.dll") != 0) continue;
+        IMAGE_THUNK_DATA32* names = (IMAGE_THUNK_DATA32*)(base +
+            (desc->OriginalFirstThunk ? desc->OriginalFirstThunk : desc->FirstThunk));
+        IMAGE_THUNK_DATA32* iat = (IMAGE_THUNK_DATA32*)(base + desc->FirstThunk);
+        for (; names->u1.AddressOfData; ++names, ++iat) {
+            if (names->u1.Ordinal & IMAGE_ORDINAL_FLAG32) continue;
+            IMAGE_IMPORT_BY_NAME* imp =
+                (IMAGE_IMPORT_BY_NAME*)(base + names->u1.AddressOfData);
+            if (strcmp((const char*)imp->Name, "waveOutSetVolume") == 0)
+                return (pfn_waveOutSetVolume*)&iat->u1.Function;
+        }
+    }
+    return NULL;
+}
+
+// RAII: swaps the import slot for RecordWaveOutSetVolume, restores it on scope
+// exit (including an ASSERT_* early return from the test body).
+class WaveOutVolumeHook {
+public:
+    WaveOutVolumeHook()
+        : slot_(FindWaveOutSetVolumeIat()), old_(NULL), oldProt_(0), ok_(false) {
+        if (!slot_) return;
+        old_ = *slot_;
+        if (!VirtualProtect(slot_, sizeof(*slot_), PAGE_READWRITE, &oldProt_)) return;
+        *slot_ = &RecordWaveOutSetVolume;
+        DWORD ignored;
+        VirtualProtect(slot_, sizeof(*slot_), oldProt_, &ignored);
+        g_recordedDeviceVolume = 0xDEADBEEFu;
+        g_recordedDeviceVolumeCalls = 0;
+        ok_ = true;
+    }
+
+    ~WaveOutVolumeHook() {
+        if (!ok_) return;
+        DWORD ignored;
+        if (VirtualProtect(slot_, sizeof(*slot_), PAGE_READWRITE, &ignored)) {
+            *slot_ = old_;
+            VirtualProtect(slot_, sizeof(*slot_), oldProt_, &ignored);
+        }
+    }
+
+    bool ok() const { return ok_; }
+    DWORD last() const { return g_recordedDeviceVolume; }
+    int calls() const { return g_recordedDeviceVolumeCalls; }
+
+private:
+    pfn_waveOutSetVolume* slot_;
+    pfn_waveOutSetVolume old_;
+    DWORD oldProt_;
+    bool ok_;
+};
 
 // Registers the real waveOut DEVOPEN. Idempotent: the same func pointer is
 // always accepted, even after a device has been opened.
@@ -533,8 +614,10 @@ TEST(AudioOutput, DevopenGeometryFor16BitStereo) {
 
 // BinkSetVolume -> wo_setVolume (orig 1002B7C0): the API value arrives in
 // 0..0x10000, gets stored as (v+1)*32767/65536, then wo_apply_volume packs
-// (left<<16)|right for waveOutSetVolume — observable via waveOutGetVolume
-// because pan defaults to the dead-centre 0x7FFF (left == right).
+// (left<<16)|right for waveOutSetVolume because pan defaults to the
+// dead-centre 0x7FFF (left == right). The pair is read from the DLL's
+// waveOutSetVolume import, not from waveOutGetVolume: a real endpoint may
+// quantise the value, which would make the assertions hardware-dependent.
 TEST(AudioOutput, SetVolumeScalesAndReachesTheDevice) {
     REQUIRE_WAVEOUT();
     ASSERT_EQ(RegisterWaveOut(), 1);
@@ -545,29 +628,36 @@ TEST(AudioOutput, SetVolumeScalesAndReachesTheDevice) {
 
     OPEN_DEVICE_OR_SKIP(path);
 
+    WaveOutVolumeHook volume;
+    ASSERT_TRUE(volume.ok()) << "could not patch the DLL's waveOutSetVolume import";
+
     pfn_setvolume setVol = Resolve<pfn_setvolume>("_BinkSetVolume@8");
 
     setVol(b, 0);
     EXPECT_EQ(Dev(b)->volume, 0u) << "1*32767/65536 = 0";
-    EXPECT_EQ(DeviceVolume(b), 0u);
+    ASSERT_GE(volume.calls(), 1) << "setVolume must reach waveOutSetVolume";
+    EXPECT_EQ(volume.last(), 0u);
 
     setVol(b, 0x10000);
     EXPECT_EQ(Dev(b)->volume, 0x7FFFu) << "0x10000 clamps to 0xFFFF, +1 -> 0x10000";
-    EXPECT_EQ(DeviceVolume(b), 0x7FFF7FFFu);
+    EXPECT_EQ(volume.last(), 0x7FFF7FFFu);
 
     setVol(b, 0x8000);
     EXPECT_EQ(Dev(b)->volume, 16383u) << "0x8001*32767/65536 = 16383";
-    EXPECT_EQ(DeviceVolume(b), 0x3FFF3FFFu);
+    EXPECT_EQ(volume.last(), 0x3FFF3FFFu);
 
     setVol(b, -1);   // (u32)-1 >= 0x10000 -> clamped to 0xFFFF -> full volume
     EXPECT_EQ(Dev(b)->volume, 0x7FFFu);
-    EXPECT_EQ(DeviceVolume(b), 0x7FFF7FFFu);
+    EXPECT_EQ(volume.last(), 0x7FFF7FFFu);
 
     CloseAndDelete(b, path);
 }
 
 // BinkSetPan -> wo_setPan (orig 1002B890): stored raw, clamped to
 // 0..0x10000; below centre the LEFT side is scaled down, above it the right.
+// The packed pair is read from an intercept of the DLL's waveOutSetVolume
+// import, not from waveOutGetVolume: the real endpoint may quantise the value
+// (0x4000 comes back as 0x3FFF here), which made this test machine-dependent.
 TEST(AudioOutput, SetPanClampsAndSplitsChannels) {
     REQUIRE_WAVEOUT();
     ASSERT_EQ(RegisterWaveOut(), 1);
@@ -578,6 +668,9 @@ TEST(AudioOutput, SetPanClampsAndSplitsChannels) {
 
     OPEN_DEVICE_OR_SKIP(path);
 
+    WaveOutVolumeHook volume;
+    ASSERT_TRUE(volume.ok()) << "could not patch the DLL's waveOutSetVolume import";
+
     pfn_setvolume setVol = Resolve<pfn_setvolume>("_BinkSetVolume@8");
     pfn_setpan setPan = Resolve<pfn_setpan>("_BinkSetPan@8");
     setVol(b, 0x10000);                       // dev->volume = 0x7FFF
@@ -585,19 +678,20 @@ TEST(AudioOutput, SetPanClampsAndSplitsChannels) {
 
     setPan(b, 0);                             // right-only
     EXPECT_EQ(Dev(b)->pan, 0u);
-    EXPECT_EQ(DeviceVolume(b), 0x00007FFFu);
+    ASSERT_GE(volume.calls(), 1) << "setPan must reach waveOutSetVolume";
+    EXPECT_EQ(volume.last(), 0x00007FFFu);
 
     setPan(b, 0x4000);                        // left scaled to 0x4000
     EXPECT_EQ(Dev(b)->pan, 0x4000u);
-    EXPECT_EQ(DeviceVolume(b), 0x40007FFFu);
+    EXPECT_EQ(volume.last(), 0x40007FFFu);
 
     setPan(b, 0x10000);                       // left-only
     EXPECT_EQ(Dev(b)->pan, 0x10000u);
-    EXPECT_EQ(DeviceVolume(b), 0x7FFF0000u);
+    EXPECT_EQ(volume.last(), 0x7FFF0000u);
 
     setPan(b, 0x20000);                       // clamped to 0x10000
     EXPECT_EQ(Dev(b)->pan, 0x10000u);
-    EXPECT_EQ(DeviceVolume(b), 0x7FFF0000u);
+    EXPECT_EQ(volume.last(), 0x7FFF0000u);
 
     CloseAndDelete(b, path);
 }

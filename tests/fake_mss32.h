@@ -44,4 +44,9 @@ typedef struct FakeMss {
     int latencyRet;         // scripted _AIL_digital_latency return
     int serveCalls;         // resolved by orig but never called
     int endCalls;           // resolved by orig but never called
+
+    // Drain-path capture (test_miles_audio.cpp): every byte
+    // _AIL_load_sample_buffer was handed, appended in call order.
+    int loadSnapTotal;               // bytes appended to loadSnap
+    unsigned char loadSnap[131072];  // first 128 KiB of it
 } FakeMss;

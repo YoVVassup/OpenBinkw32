@@ -17,6 +17,7 @@
 
 #include <windows.h>
 #include <stdlib.h>
+#include <string.h>
 #include "fake_mss32.h"
 
 #define MSS __declspec(dllexport)
@@ -98,6 +99,12 @@ MSS int __stdcall AIL_load_sample_buffer(void* handle, int idx, void* ptr, unsig
     g.loadIdx = idx;
     g.loadPtr = ptr;
     g.loadBytes = bytes;
+    if (ptr && g.loadSnapTotal < (int)sizeof(g.loadSnap)) {
+        unsigned room = (unsigned)sizeof(g.loadSnap) - (unsigned)g.loadSnapTotal;
+        unsigned n = bytes < room ? bytes : room;
+        memcpy(g.loadSnap + g.loadSnapTotal, ptr, n);
+        g.loadSnapTotal += (int)n;
+    }
     return 1;
 }
 

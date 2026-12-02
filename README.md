@@ -33,7 +33,7 @@ cmake --build build --config Release
 
 ## Тестирование
 
-Семь независимых бинарников (каждый — отдельный процесс, потому что
+Восемь независимых бинарников (каждый — отдельный процесс, потому что
 устройства waveOut/DirectSound/DirectDraw и sound-драйвер Bink —
 process-wide одноразовые переключатели):
 
@@ -44,6 +44,7 @@ process-wide одноразовые переключатели):
 | `openbinkw32_realtests` | DirectSound / DirectDraw на живом оборудовании. Пропускаются на WDDM/виртуалках без устройств. |
 | `openbinkw32_nolat` | Miles-загрузчик против `MSS32.DLL` без `_AIL_digital_latency@4`: fallback на 64-мс заглушку и скриптованные отказы `memAlloc`. Своя копия DLL и свой `MSS32.DLL`. |
 | `openbinkw32_csrace` | Гонка первого обращения к аудио-CS: K потоков одновременно вызывают `BinkSetSoundOnOff(b, 0)`. |
+| `openbinkw32_miles` | Miles-вывод: реальный `.bik` через fake MSS32.DLL — декодированный PCM доходит до `_AIL_load_sample_buffer` без искажений, в том числе для 8-битной дорожки (масштабирование s16-кольца в u8). Свой процесс: sound-драйвер ставится один раз на процесс. |
 | `test_dll_api` | Смоук загрузчика: `LoadLibraryA("binkw32.dll")`, резолв экспортов по имени и ординалу, открытие файла. |
 | `test_bink_player` | Декодирование реального `.bik` через DLL, покадровый прогон. |
 
@@ -147,7 +148,7 @@ $env:BINK_LOG = "1"
 
 ```
 include/            Публичные заголовки (binkw32.h — структуры, флаги, константы)
-src/                Реализация (≈6200 строк)
+src/                Реализация (≈18 500 строк)
   binkw32.c         API-слой: BinkOpen/Close/DoFrame/CopyToBuffer/Service,
                     устройства (waveOut/DirectSound/Miles), DirectDraw, фоновый поток
   bink_container.c  Парсер заголовка Bink (.bik), треки, FrameOffsets
@@ -159,7 +160,7 @@ src/                Реализация (≈6200 строк)
   bink_vlc.c        Variable-length codes
   bink_rdft.c       Real discrete Fourier transform (аудио)
   bink_config.c     Чтение binkw32.ini
-  bink_video.c      Видео-утилиты
+  bink_video.c      Заглушка BinkDoFramePlane: YUV-плоскости, серый кадр
   bink_ffmpeg.c     FFmpeg-бэкенд (полностью #ifdef USE_FFMPEG)
 tests/              GTest-сьюты + fake_mss32.c (Miles-фикстура)
 tools/

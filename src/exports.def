@@ -83,5 +83,3 @@ EXPORTS
     _YUV_init@4 @81
     _radfree@4 @82
     _radmalloc@4 @83
-    bink_bs_bits_read @84
-    bink_bs_bits_left @85

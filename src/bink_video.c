@@ -18,9 +18,9 @@
 // ============================================================================
 
 #include "binkw32.h"
+#include "bink_memory.h"
 #include <windows.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 // ============================================================================
@@ -44,9 +44,11 @@ int bink_video_decode_frame(BINKSTRUCT* bink) {
     u32 uvSize = (bink_native_w(bink) / 2) * (bink_native_h(bink) / 2);
 
     if (!bink->YPlane) {
-        bink->YPlane = (u8*)calloc(1, ySize);
-        bink->UPlane = (u8*)calloc(1, uvSize);
-        bink->VPlane = (u8*)calloc(1, uvSize);
+        // BinkClose releases these through bink_free, so allocate with the
+        // library pair (bink_memory.h) rather than the CRT.
+        bink->YPlane = (u8*)bink_malloc(ySize);
+        bink->UPlane = (u8*)bink_malloc(uvSize);
+        bink->VPlane = (u8*)bink_malloc(uvSize);
     }
 
     // Try to read frame data from file

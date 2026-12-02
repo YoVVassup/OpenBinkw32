@@ -1,0 +1,40 @@
+{
+  "sources": "2026-11-29",
+  "legs": [
+    "unit",
+    "unit_log",
+    "unit_qdbg",
+    "api",
+    "api_log",
+    "api_qdbg",
+    "player",
+    "player_log",
+    "player_qdbg",
+    "player_scalar",
+    "real",
+    "nolat",
+    "csrace"
+  ],
+  "union": {
+    "covered": 6602,
+    "lines": 7317
+  },
+  "zeros": {
+    "unattributed": 667,
+    "unexecuted": 44
+  },
+  "ambient": {
+    "binkw32.c": [
+      6026,
+      6027,
+      6028,
+      6029
+    ]
+  },
+  "capabilities": {
+    "real": [
+      "RealDirectDraw.OverlayModeRunsUpdateOverlay",
+      "RealDirectDraw.BufferOverlayModesShowHideAndBlit"
+    ]
+  }
+}

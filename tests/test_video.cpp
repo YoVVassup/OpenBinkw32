@@ -11,6 +11,7 @@
 #include <cstring>
 #include <cstdlib>
 #include "../include/binkw32.h"
+#include "../include/bink_memory.h"
 
 // Declared in src/bink_video.c (not in any public header).
 extern "C" {
@@ -18,6 +19,14 @@ int  bink_video_decode_frame(BINKSTRUCT* bink);
 int  bink_video_decode_plane(BINKSTRUCT* bink, int plane);
 void bink_video_goto(BINKSTRUCT* bink, int frame);
 int  bink_video_should_skip(BINKSTRUCT* bink);
+}
+
+// Planes allocated by bink_video_decode_frame belong to the library allocator
+// (BinkClose releases them through bink_free), never to the CRT free().
+static void FreeDecodedPlanes(BINKSTRUCT& b) {
+    if (b.YPlane) bink_free(b.YPlane);
+    if (b.UPlane) bink_free(b.UPlane);
+    if (b.VPlane) bink_free(b.VPlane);
 }
 
 // ============================================================================
@@ -49,9 +58,7 @@ TEST(Video, DecodeFrameAllocatesPlanes) {
     EXPECT_EQ(b.UPlane[0], 128);
     EXPECT_EQ(b.VPlane[0], 128);
 
-    free(b.YPlane);
-    free(b.UPlane);
-    free(b.VPlane);
+    FreeDecodedPlanes(b);
 }
 
 TEST(Video, DecodeFrameReusesExistingPlanes) {
@@ -93,9 +100,7 @@ TEST(Video, DecodeFrameNoFileStillFillsGray) {
     EXPECT_EQ(r, 1);
     EXPECT_EQ(b.YPlane[0], 128);
 
-    free(b.YPlane);
-    free(b.UPlane);
-    free(b.VPlane);
+    FreeDecodedPlanes(b);
 }
 
 TEST(Video, DecodeFrameOddDimensions) {
@@ -110,9 +115,7 @@ TEST(Video, DecodeFrameOddDimensions) {
     EXPECT_NE(b.UPlane, (u8*)NULL);
     EXPECT_EQ(b.UPlane[0], 128);
 
-    free(b.YPlane);
-    free(b.UPlane);
-    free(b.VPlane);
+    FreeDecodedPlanes(b);
 }
 
 TEST(Video, DecodeFrameZeroDimensions) {
@@ -122,10 +125,8 @@ TEST(Video, DecodeFrameZeroDimensions) {
     b.Height = 0;
     int r = bink_video_decode_frame(&b);
     EXPECT_EQ(r, 1);
-    // calloc(1, 0) may return NULL or non-NULL; either way must not crash.
-    if (b.YPlane) free(b.YPlane);
-    if (b.UPlane) free(b.UPlane);
-    if (b.VPlane) free(b.VPlane);
+    // bink_malloc(0) may return NULL or non-NULL; either way must not crash.
+    FreeDecodedPlanes(b);
 }
 
 // ============================================================================
@@ -144,9 +145,7 @@ TEST(Video, DecodePlaneDelegatesToFrame) {
     int r = bink_video_decode_plane(&b, 0);
     EXPECT_EQ(r, 1);
     EXPECT_NE(b.YPlane, (u8*)NULL);
-    free(b.YPlane);
-    free(b.UPlane);
-    free(b.VPlane);
+    FreeDecodedPlanes(b);
 }
 
 TEST(Video, DecodePlaneAllPlanes) {
@@ -158,9 +157,7 @@ TEST(Video, DecodePlaneAllPlanes) {
         int r = bink_video_decode_plane(&b, plane);
         EXPECT_EQ(r, 1) << "plane=" << plane;
     }
-    free(b.YPlane);
-    free(b.UPlane);
-    free(b.VPlane);
+    FreeDecodedPlanes(b);
 }
 
 // ============================================================================

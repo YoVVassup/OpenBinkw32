@@ -5,17 +5,26 @@ One XML per leg: unit/api/player x {plain, BINK_LOG=1, BINK_QDBG=1}, the player
 again under a binkw32.ini `simd=off` cap, plus real, nolat and csrace. The
 fresh DLL+PDB are copied next to every harness first
 (--no-sync-symbols to skip): without a PDB beside the loaded module
-OpenCppCoverage writes an empty 248-byte XML. See tools/coverage/README.md.
+OpenCppCoverage writes an empty 248-byte XML. Each leg's output is kept as
+log_<leg>.txt, and the tests gtest skipped go to capabilities.json: the readers
+compare that set with the one reference.json was pinned with, so a machine
+without the device reports `not checked`, not a coverage drop. A leg that
+failed, or that skipped a different set of tests than the pin, is run once
+more (`--retries`), so a single flaky skip does not turn the batch into
+`not checked`. See README.md.
 
 Exit code 0 = every requested leg ran and produced a non-empty XML.
 """
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+import common
 
 DEFAULT_OCC = r"C:\Program Files\OpenCppCoverage\OpenCppCoverage.exe"
 
@@ -76,6 +85,31 @@ def write_leg_ini(exe, text):
     return restore
 
 
+def run_leg(name, exe, extra, env, occ, src, root, out, fmt):
+    """Run one leg under OpenCppCoverage and return what the audit checks."""
+    xml = out / ("cov_%s.xml" % name)
+    cmd = [str(occ), "--quiet", "--sources", str(src), "--optimized_build",
+           "--export_type", "cobertura:%s" % xml, "--working_dir", str(root),
+           "--", str(exe)] + [a.format(**fmt) for a in extra]
+    restore = write_leg_ini(exe, LEG_INI[name]) if name in LEG_INI else None
+    try:
+        proc = subprocess.run(cmd, env=env, capture_output=True, text=True)
+        log = (proc.stdout or "") + (proc.stderr or "")
+        (out / ("log_%s.txt" % name)).write_text(log, encoding="utf-8")
+    finally:
+        if restore:
+            restore()
+    size = xml.stat().st_size if xml.is_file() else 0
+    return {
+        "name": name,
+        "rc": proc.returncode,
+        "size": size,
+        "ok": proc.returncode == 0 and size > 1000,  # measured nothing = 248 bytes
+        "log": log,
+        "skipped": common.parse_skipped_tests(log),
+    }
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--root", default=str(Path(__file__).resolve().parents[2]),
@@ -90,6 +124,9 @@ def main():
     ap.add_argument("--legs", default="all",
                     help="comma list or 'all': " + ",".join(LEGS))
     ap.add_argument("--no-sync-symbols", action="store_true", help="do not copy DLL+PDB first")
+    ap.add_argument("--retries", type=int, default=1,
+                    help="re-runs for a leg that failed or skipped a different set "
+                         "than reference.json (default 1, 0 disables)")
     args = ap.parse_args()
 
     root = Path(args.root).resolve()
@@ -119,7 +156,9 @@ def main():
         sync_symbols(build, args.config)
 
     fmt = {"cfg": args.config, "bik": str(bik), "frames": args.frames}
+    ref_caps = common.reference().get("capabilities") or {}
     failed = []
+    caps = {}
     for name in wanted:
         exe_rel, env_var, extra = LEGS[name]
         exe = build / exe_rel.format(**fmt)
@@ -127,27 +166,39 @@ def main():
             print("%-12s SKIP (missing %s)" % (name, exe))
             failed.append(name)
             continue
-        xml = out / ("cov_%s.xml" % name)
         env = dict(os.environ)
         if env_var:
             env[env_var] = "1"
-        cmd = [str(occ), "--quiet", "--sources", str(src), "--optimized_build",
-               "--export_type", "cobertura:%s" % xml, "--working_dir", str(root),
-               "--", str(exe)] + [a.format(**fmt) for a in extra]
-        restore = write_leg_ini(exe, LEG_INI[name]) if name in LEG_INI else None
-        try:
-            proc = subprocess.run(cmd, env=env, capture_output=True, text=True)
-        finally:
-            if restore:
-                restore()
-        size = xml.stat().st_size if xml.is_file() else 0
-        ok = proc.returncode == 0 and size > 1000  # a run that measured nothing = 248 bytes
-        print("%-12s rc=%d xml=%d%s" % (name, proc.returncode, size,
-                                        "" if ok else "  <-- FAILED"))
-        if not ok:
+        want = sorted(ref_caps.get(name, []))
+        attempt = 1
+        res = run_leg(name, exe, extra, env, occ, src, root, out, fmt)
+        while attempt <= args.retries:
+            why = None
+            if not res["ok"]:
+                why = "failed (rc=%d, xml=%d)" % (res["rc"], res["size"])
+            elif ref_caps and sorted(res["skipped"]) != want:
+                why = "skipped %d test(s), the pin has %d" % (len(res["skipped"]), len(want))
+            if why is None:
+                break
+            print("%-12s retry: %s" % (name, why))
+            attempt += 1
+            res = run_leg(name, exe, extra, env, occ, src, root, out, fmt)
+        if res["skipped"]:
+            caps[name] = res["skipped"]
+        print("%-12s rc=%d xml=%d%s%s" % (
+            name, res["rc"], res["size"],
+            "  (attempt %d)" % attempt if attempt > 1 else "",
+            "" if res["ok"] else "  <-- FAILED"))
+        if not res["ok"]:
             failed.append(name)
-            for line in (proc.stderr or proc.stdout or "").strip().splitlines()[-3:]:
+            for line in res["log"].strip().splitlines()[-3:]:
                 print("    " + line)
+
+    (out / "capabilities.json").write_text(
+        json.dumps(caps, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    summary = common.capabilities_summary(caps)
+    if summary:
+        print("capabilities: " + summary)
 
     print("\n%d/%d legs ok, XMLs in %s" % (len(wanted) - len(failed), len(wanted), out))
     if failed:

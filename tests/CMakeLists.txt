@@ -131,8 +131,8 @@ target_compile_definitions(openbinkw32_apitests PRIVATE
     # gracefully when a fixture is genuinely absent.
     "BINK_TEST_DATA_DIR=\"${CMAKE_SOURCE_DIR}/third-party\""
 )
-# winmm: test_audio_output.cpp observes the device through waveOutGetVolume /
-# waveOutGetPosition / waveOutGetNumDevs.
+# winmm: test_audio_output.cpp opens the device, polls waveOutGetPosition and
+# checks waveOutGetNumDevs; the volume pair is read from the DLL's import.
 target_link_libraries(openbinkw32_apitests PRIVATE GTest::gtest_main openbinkw32 kernel32 user32 winmm)
 bink_release_symbols(openbinkw32_apitests)
 
@@ -294,3 +294,42 @@ add_custom_command(TARGET openbinkw32_csrace POST_BUILD
 
 bink_copy_asan_runtime(openbinkw32_csrace)
 add_test(NAME openbinkw32_csrace COMMAND openbinkw32_csrace)
+
+# =============================================================================
+# Target 7: Miles decode path — a real movie through the fake MSS32 fixture
+#
+# The pending ring between BinkDoFrame and the audio device is shared by
+# waveOut / DirectSound / Miles, but only one sound system can ever be
+# installed per process: BinkSetSoundSystem refuses a different func once a
+# handle has opened a device (orig 10007E50, and the open count never comes
+# back down). The unit and API binaries both open a device, so the Miles feed
+# path gets its own process — this one installs BinkOpenMiles over the fake
+# MSS32.DLL (built next to it by target 3) and replays the fake's record of
+# the PCM _AIL_load_sample_buffer was handed against the decoded frame.
+# =============================================================================
+add_executable(openbinkw32_miles test_miles_audio.cpp)
+target_include_directories(openbinkw32_miles PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(openbinkw32_miles PRIVATE
+    _CRT_SECURE_NO_WARNINGS
+    "BINK_TEST_DATA_DIR=\"${CMAKE_SOURCE_DIR}/third-party\""
+)
+target_compile_options(openbinkw32_miles PRIVATE /W3 /WX-)
+target_link_libraries(openbinkw32_miles PRIVATE
+    GTest::gtest_main openbinkw32 kernel32 user32
+)
+# MSS32.DLL is the shared fake fixture built for target 3.
+add_dependencies(openbinkw32_miles fake_mss32)
+bink_copy_asan_runtime(openbinkw32_miles)
+add_test(NAME openbinkw32_miles COMMAND openbinkw32_miles)
+
+# Same DLL+PDB placement as the other binaries, for the same coverage reason.
+add_custom_command(TARGET openbinkw32_miles POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:openbinkw32>
+        $<TARGET_FILE_DIR:openbinkw32_miles>/binkw32.dll
+    COMMAND ${CMAKE_COMMAND}
+        "-DSRC=$<TARGET_PDB_FILE:openbinkw32>"
+        "-DDST=$<TARGET_FILE_DIR:openbinkw32_miles>/binkw32.pdb"
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/copy_if_exists.cmake
+    COMMENT "Copying binkw32.dll (+pdb) to Miles test directory"
+)
