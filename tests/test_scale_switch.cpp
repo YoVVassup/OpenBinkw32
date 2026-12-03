@@ -38,7 +38,7 @@ void CreateScaleBik(const char* path, u32 width, u32 height, u32 numFrames) {
     fwrite(&flags, 4, 1, f);
     fwrite(&numTracks, 4, 1, f);
     for (u32 i = 0; i <= numFrames; i++) {
-        u32 off = (i == 0) ? 0 : (u32)(i * 256);
+        u32 off = (i == 0) ? 0 : (u32)(i * 4);
         fwrite(&off, 4, 1, f);
     }
     fclose(f);

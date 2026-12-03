@@ -142,6 +142,13 @@ static void container_free_track_columns(BINKSTRUCT* bink) {
     bink->TrackMaxSizes = NULL;
 }
 
+static void container_reject_open(BINKSTRUCT* bink) {
+    bink_free(bink->FrameOffsets);
+    bink->FrameOffsets = NULL;
+    container_free_track_columns(bink);
+    container_io_close(bink);
+}
+
 int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
     HANDLE hFile = NULL;
     BINKHDR hdr;
@@ -441,13 +448,9 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
         memcpy(bink->FrameOffsets, mem + 44 + bink->NumTracks * 12, indexSize);
     } else {
         u32 _read = read_chunked(&bink->io, bink->FrameOffsets, indexSize);
-        if (_read != indexSize && !bogusTrackBlock) {
+        if (_read != indexSize) {
         // The frame index table is cut short: the offsets past EOF would be
         // fabricated zeros, so fail the open like every other truncated read.
-        // Exception: when the bogus track block above already parked the I/O
-        // at EOF, the shortfall is that block's consequence and not a
-        // truncated index — orig reads the zeros and opens, so keep doing so
-        // (the table is pre-zeroed above, exactly like orig's pool block).
         bink_free(bink->FrameOffsets);
         bink->FrameOffsets = NULL;
         container_free_track_columns(bink);
@@ -456,28 +459,22 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
         }
     }
     // Per-entry validation (hostile input): offsets must stay within the
-    // file and must not go backwards. Sanitize bad entries (clamp / carry
-    // forward) instead of rejecting, so valid files keep their behavior and
-    // truncated reads (handled above) still fail the open. bogusTrackBlock
-    // files keep their zero-filled table untouched.
-    if (!bogusTrackBlock && bink->FrameOffsets) {
+    // file and must not go backwards. Reject the open on any violation
+    // instead of sanitizing, so malformed indices never reach the decoder.
+    {
         u32 prev = 0;
         int havePrev = 0;
         for (u32 _i = 0; _i <= hdr.NumFrames2; _i++) {
             u32 v = bink->FrameOffsets[_i];
-            u32 flag = v & 1u;
             u32 off = v & ~1u;
-            // Clamp only wildly out-of-range entries (hostile input): a
-            // relative offset beyond the whole file size is impossible for
-            // a legitimate frame. Valid files' tail frames may point up to
-            // FileSize, so use FileSize (not FileSize-dataStart) as bound.
-            if (off > bink->FileSize) off = bink->FileSize & ~1u;
-            // Monotonic: carry forward on a clear backwards step.
-            if (havePrev && off != 0 && off < (prev & ~1u)) {
-                off = prev & ~1u;
+            if (off > bink->FileSize) {
+                container_reject_open(bink);
+                return 0;
             }
-            v = off | flag;
-            bink->FrameOffsets[_i] = v;
+            if (havePrev && off != 0 && off < (prev & ~1u)) {
+                container_reject_open(bink);
+                return 0;
+            }
             prev = v;
             havePrev = 1;
         }

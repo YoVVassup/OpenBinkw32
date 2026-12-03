@@ -3158,3 +3158,244 @@ TEST(BinkContainer, DirtyMapU57MatchesUnifiedFormula) {
     BinkClose(b);
     DeleteFileA(path);
 }
+
+// (six hardening tests appended below)
+
+// ============================================================================
+// Hardening: NumFrames2 overflow guard
+// ============================================================================
+TEST(BinkContainer, NumFrames2OverflowRejected) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, MAX_PATH, "test_nf2_overflow.bik");
+
+    FILE* f = fopen(path, "wb");
+    ASSERT_NE(f, (FILE*)NULL);
+    u8 marker[4] = {0x42, 0x49, 0x4B, 0x69};
+    fwrite(marker, 1, 4, f);
+    u32 fileSize = 40 + (1 + 1) * 4;
+    u32 numFrames = 1;
+    u32 numFrames2 = 0x04000000u;
+    u32 largestFrame = 1024;
+    u32 width = 64, height = 64;
+    u32 frameRate = 30, frameRateDiv = 1, flags = 0, numTracks = 0;
+    fwrite(&fileSize, 4, 1, f);
+    fwrite(&numFrames, 4, 1, f);
+    fwrite(&largestFrame, 4, 1, f);
+    fwrite(&numFrames2, 4, 1, f);
+    fwrite(&width, 4, 1, f);
+    fwrite(&height, 4, 1, f);
+    fwrite(&frameRate, 4, 1, f);
+    fwrite(&frameRateDiv, 4, 1, f);
+    fwrite(&flags, 4, 1, f);
+    fwrite(&numTracks, 4, 1, f);
+    for (u32 i = 0; i <= numFrames; i++) { u32 off = 0; fwrite(&off, 4, 1, f); }
+    fclose(f);
+
+    HBINK b = BinkOpen(path, 0);
+    EXPECT_EQ(b, (HBINK)NULL);
+    if (b) BinkClose(b);
+    DeleteFileA(path);
+}
+
+// ============================================================================
+// Hardening: chunked frame-index read on truncated input
+// ============================================================================
+TEST(BinkContainer, TruncatedFrameIndexRejected) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, MAX_PATH, "test_trunc_index.bik");
+
+    FILE* f = fopen(path, "wb");
+    ASSERT_NE(f, (FILE*)NULL);
+    u8 marker[4] = {0x42, 0x49, 0x4B, 0x69};
+    fwrite(marker, 1, 4, f);
+    u32 numFrames = 4;
+    u32 fileSize = 40 + (numFrames + 1) * 4;
+    u32 largestFrame = 1024;
+    u32 width = 64, height = 64;
+    u32 frameRate = 30, frameRateDiv = 1, flags = 0, numTracks = 0;
+    fwrite(&fileSize, 4, 1, f);
+    fwrite(&numFrames, 4, 1, f);
+    fwrite(&largestFrame, 4, 1, f);
+    fwrite(&numFrames, 4, 1, f);
+    fwrite(&width, 4, 1, f);
+    fwrite(&height, 4, 1, f);
+    fwrite(&frameRate, 4, 1, f);
+    fwrite(&frameRateDiv, 4, 1, f);
+    fwrite(&flags, 4, 1, f);
+    fwrite(&numTracks, 4, 1, f);
+    for (int i = 0; i < 2; i++) { u32 off = 0; fwrite(&off, 4, 1, f); }
+    fclose(f);
+
+    HBINK b = BinkOpen(path, 0);
+    EXPECT_EQ(b, (HBINK)NULL);
+    if (b) BinkClose(b);
+    DeleteFileA(path);
+}
+
+// ============================================================================
+// Hardening: out-of-range frame-index offset rejected
+// ============================================================================
+TEST(BinkContainer, FrameIndexOutOfRangeOffsetRejected) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, MAX_PATH, "test_index_oob.bik");
+
+    FILE* f = fopen(path, "wb");
+    ASSERT_NE(f, (FILE*)NULL);
+    u8 marker[4] = {0x42, 0x49, 0x4B, 0x69};
+    fwrite(marker, 1, 4, f);
+    u32 numFrames = 2;
+    u32 fileSize = 40 + (numFrames + 1) * 4;
+    u32 largestFrame = 1024;
+    u32 width = 64, height = 64;
+    u32 frameRate = 30, frameRateDiv = 1, flags = 0, numTracks = 0;
+    fwrite(&fileSize, 4, 1, f);
+    fwrite(&numFrames, 4, 1, f);
+    fwrite(&largestFrame, 4, 1, f);
+    fwrite(&numFrames, 4, 1, f);
+    fwrite(&width, 4, 1, f);
+    fwrite(&height, 4, 1, f);
+    fwrite(&frameRate, 4, 1, f);
+    fwrite(&frameRateDiv, 4, 1, f);
+    fwrite(&flags, 4, 1, f);
+    fwrite(&numTracks, 4, 1, f);
+    u32 e0 = 0;
+    u32 e1 = 0x00FFFFFFu & ~1u;
+    u32 e2 = 8;
+    fwrite(&e0, 4, 1, f);
+    fwrite(&e1, 4, 1, f);
+    fwrite(&e2, 4, 1, f);
+    fclose(f);
+
+    HBINK b = BinkOpen(path, 0);
+    EXPECT_EQ(b, (HBINK)NULL);
+    if (b) BinkClose(b);
+    DeleteFileA(path);
+}
+
+// ============================================================================
+// Hardening: non-monotonic (backwards) frame-index offset rejected
+// ============================================================================
+TEST(BinkContainer, FrameIndexNonMonotonicOffsetRejected) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, MAX_PATH, "test_index_nonmono.bik");
+
+    FILE* f = fopen(path, "wb");
+    ASSERT_NE(f, (FILE*)NULL);
+    u8 marker[4] = {0x42, 0x49, 0x4B, 0x69};
+    fwrite(marker, 1, 4, f);
+    u32 numFrames = 3;
+    u32 fileSize = 40 + (numFrames + 1) * 4;
+    u32 largestFrame = 1024;
+    u32 width = 64, height = 64;
+    u32 frameRate = 30, frameRateDiv = 1, flags = 0, numTracks = 0;
+    fwrite(&fileSize, 4, 1, f);
+    fwrite(&numFrames, 4, 1, f);
+    fwrite(&largestFrame, 4, 1, f);
+    fwrite(&numFrames, 4, 1, f);
+    fwrite(&width, 4, 1, f);
+    fwrite(&height, 4, 1, f);
+    fwrite(&frameRate, 4, 1, f);
+    fwrite(&frameRateDiv, 4, 1, f);
+    fwrite(&flags, 4, 1, f);
+    fwrite(&numTracks, 4, 1, f);
+    u32 e0 = 0;
+    u32 e1 = 10 & ~1u;
+    u32 e2 = 4 & ~1u;
+    u32 e3 = 12 & ~1u;
+    fwrite(&e0, 4, 1, f);
+    fwrite(&e1, 4, 1, f);
+    fwrite(&e2, 4, 1, f);
+    fwrite(&e3, 4, 1, f);
+    fclose(f);
+
+    HBINK b = BinkOpen(path, 0);
+    EXPECT_EQ(b, (HBINK)NULL);
+    if (b) BinkClose(b);
+    DeleteFileA(path);
+}
+
+// ============================================================================
+// Hardening: chunked track-column reads (truncated columns rejected)
+// ============================================================================
+TEST(BinkContainer, TruncatedTrackColumnsRejected) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, MAX_PATH, "test_trunc_cols.bik");
+
+    FILE* f = fopen(path, "wb");
+    ASSERT_NE(f, (FILE*)NULL);
+    u8 marker[4] = {0x42, 0x49, 0x4B, 0x69};
+    fwrite(marker, 1, 4, f);
+    u32 numFrames = 1;
+    u32 fileSize = 1000;
+    u32 largestFrame = 1024;
+    u32 width = 64, height = 64;
+    u32 frameRate = 30, frameRateDiv = 1, flags = 0;
+    u32 numTracks = 1;
+    fwrite(&fileSize, 4, 1, f);
+    fwrite(&numFrames, 4, 1, f);
+    fwrite(&largestFrame, 4, 1, f);
+    fwrite(&numFrames, 4, 1, f);
+    fwrite(&width, 4, 1, f);
+    fwrite(&height, 4, 1, f);
+    fwrite(&frameRate, 4, 1, f);
+    fwrite(&frameRateDiv, 4, 1, f);
+    fwrite(&flags, 4, 1, f);
+    fwrite(&numTracks, 4, 1, f);
+    u32 partial = 0xDEADBEEF;
+    fwrite(&partial, 4, 1, f);
+    for (u32 i = 0; i <= numFrames; i++) { u32 off = 0; fwrite(&off, 4, 1, f); }
+    fclose(f);
+
+    HBINK b = BinkOpen(path, 0);
+    EXPECT_EQ(b, (HBINK)NULL);
+    if (b) BinkClose(b);
+    DeleteFileA(path);
+}
+
+// ============================================================================
+// Hardening: per-entry validation rejected (out-of-range + backwards)
+// ============================================================================
+TEST(BinkContainer, FrameIndexSanitizationRejected) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, MAX_PATH, "test_index_sanitize.bik");
+
+    FILE* f = fopen(path, "wb");
+    ASSERT_NE(f, (FILE*)NULL);
+    u8 marker[4] = {0x42, 0x49, 0x4B, 0x69};
+    fwrite(marker, 1, 4, f);
+    u32 numFrames = 3;
+    u32 fileSize = 40 + (numFrames + 1) * 4;
+    u32 largestFrame = 1024;
+    u32 width = 64, height = 64;
+    u32 frameRate = 30, frameRateDiv = 1, flags = 0, numTracks = 0;
+    fwrite(&fileSize, 4, 1, f);
+    fwrite(&numFrames, 4, 1, f);
+    fwrite(&largestFrame, 4, 1, f);
+    fwrite(&numFrames, 4, 1, f);
+    fwrite(&width, 4, 1, f);
+    fwrite(&height, 4, 1, f);
+    fwrite(&frameRate, 4, 1, f);
+    fwrite(&frameRateDiv, 4, 1, f);
+    fwrite(&flags, 4, 1, f);
+    fwrite(&numTracks, 4, 1, f);
+    u32 e0 = 0;
+    u32 e1 = 0xFFFFFFFFu & ~1u;
+    u32 e2 = 4;
+    u32 e3 = 0;
+    fwrite(&e0, 4, 1, f);
+    fwrite(&e1, 4, 1, f);
+    fwrite(&e2, 4, 1, f);
+    fwrite(&e3, 4, 1, f);
+    fclose(f);
+
+    HBINK b = BinkOpen(path, 0);
+    EXPECT_EQ(b, (HBINK)NULL);
+    if (b) BinkClose(b);
+    DeleteFileA(path);
+}
