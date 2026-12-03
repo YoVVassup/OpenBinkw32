@@ -43,7 +43,7 @@ jobs:
   # Video-only decode smoke. Builds just the fuzz tool (no gtest fetch).
   # Plain MSVC Debug by default; set repo variable FUZZ_ASAN=1 for ASan.
   fuzz-smoke:
-    name: fuzz-smoke (windows, decode-only)
+    name: fuzz-smoke (windows)
     runs-on: windows-2022
     env:
       FUZZ_ASAN: ${{ vars.FUZZ_ASAN || '0' }}
