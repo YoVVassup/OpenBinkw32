@@ -193,6 +193,12 @@ target_link_libraries(cmp8 PRIVATE kernel32)
 add_executable(golden_hash tools/compare/golden_hash.c)
 target_link_libraries(golden_hash PRIVATE kernel32)
 
+# Bit-exact audio comparison between two binkw32 DLLs (ours vs orig 1.0q).
+# Usage: audio_diff <our.dll> <file.bik> [orig.dll]. Needs the proprietary
+# orig DLL at runtime: pass its path as argv[3] or set BINK_ORIG_DLL.
+add_executable(audio_diff tools/compare/audio_diff.c)
+target_link_libraries(audio_diff PRIVATE kernel32)
+
 # Differential fuzzer: our DLL vs orig 1.0q on mutated (damaged) inputs.
 # Child mode runs one API sequence under an exception filter; campaign mode
 # mutates corpus files with a seeded PRNG and diffs the result lines.
