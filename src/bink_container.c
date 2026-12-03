@@ -474,6 +474,35 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
         return 0;
         }
     }
+    // Per-entry validation (hostile input): offsets must stay within the
+    // file and must not go backwards. Sanitize bad entries (clamp / carry
+    // forward) instead of rejecting, so valid files keep their behavior and
+    // truncated reads (handled above) still fail the open. bogusTrackBlock
+    // files keep their zero-filled table untouched.
+    if (!bogusTrackBlock && bink->FrameOffsets) {
+        u32 prev = 0;
+        int havePrev = 0;
+        for (u32 _i = 0; _i <= hdr.NumFrames2; _i++) {
+            u32 v = bink->FrameOffsets[_i];
+            u32 flag = v & 1u;
+            u32 off = v & ~1u;
+            // Clamp only wildly out-of-range entries (hostile input): a
+            // relative offset beyond the whole file size is impossible for
+            // a legitimate frame. Valid files' tail frames may point up to
+            // FileSize, so use FileSize (not FileSize-dataStart) as bound.
+            if (off > bink->FileSize) off = bink->FileSize & ~1u;
+            // Monotonic: carry forward on a clear backwards step (skip
+            // duplicates at 0, which are legitimate).
+            if (havePrev && off != 0 && (prev & ~1u) != 0 && off < (prev & ~1u)) {
+                off = prev & ~1u;
+            }
+            v = off | flag;
+            bink->FrameOffsets[_i] = v;
+            prev = v;
+            havePrev = 1;
+        }
+    }
+
     // orig keeps the frame-index pointer at +268 (u[67]) — sub_10008AF0
     // (:14793/:14800) indexes through it. We read the named field, but the
     // handle image has to carry the pointer like orig (probes flag +268).
