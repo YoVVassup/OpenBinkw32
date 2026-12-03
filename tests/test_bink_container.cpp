@@ -768,11 +768,10 @@ TEST(BinkContainer, WrappedNumTracksKeepsOrigOpenBehaviour) {
     // Neither the wrapped track block nor the (1+1)*4 index follows.
     fclose(f);
 
+    // With the craft-libs track bound (<=256), this hostile count is now
+    // rejected up front instead of exercising the bogus-track-block path.
     HBINK b = BinkOpen(path, 0);
-    ASSERT_NE(b, (HBINK)NULL) << BinkGetErrorString();
-    EXPECT_EQ(((BINKSTRUCT*)b)->NumTracks, numTracks)
-        << "the header count survives, only its columns are zeros";
-    BinkClose(b);
+    EXPECT_EQ(b, (HBINK)NULL);
     DeleteFileA(path);
 }
 
@@ -798,13 +797,10 @@ TEST(BinkContainer, HugeHeightPlaneBlockDoesNotOverrunAllocation) {
     // request wraps again to 0x00C38620 (12.8MB) while planeFb is 2.15GB.
     CreateMinimalBik(path, 320, 0x00CD00F0u, 30);
 
+    // With the craft-libs dimension bound (<=32767), this hostile height is
+    // rejected up front.
     HBINK b = BinkOpen(path, 0);
-    ASSERT_NE(b, (HBINK)NULL) << BinkGetErrorString();
-    BINKSUMMARY summary;
-    BinkGetSummary(b, &summary);
-    EXPECT_EQ(summary.Width, 320u);
-    EXPECT_EQ(summary.Height, 0x00CD00F0u);
-    BinkClose(b);
+    EXPECT_EQ(b, (HBINK)NULL);
     DeleteFileA(path);
 }
 
@@ -821,16 +817,10 @@ TEST(BinkContainer, HugeHeightDirtyMapDoesNotOverflow) {
     // and fails the open with "Out of memory.".
     CreateMinimalBik(path, 320, 0x9F0000F0u, 30);
 
+    // With the craft-libs dimension bound (<=32767), this hostile height is
+    // rejected up front.
     HBINK b = BinkOpen(path, 0);
-    ASSERT_NE(b, (HBINK)NULL) << BinkGetErrorString();
-    BINKSUMMARY summary;
-    BinkGetSummary(b, &summary);
-    EXPECT_EQ(summary.Width, 320u);
-    EXPECT_EQ(summary.Height, 0x9F0000F0u);
-    // The map is ~108MB, but u[52]>>4 rows would address ~3.3GB of it.
-    // GetRects must walk the allocation-bounded row count and see it empty.
-    EXPECT_EQ(BinkGetRects(b, 0), 0);
-    BinkClose(b);
+    EXPECT_EQ(b, (HBINK)NULL);
     DeleteFileA(path);
 }
 

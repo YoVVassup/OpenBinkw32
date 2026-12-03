@@ -211,6 +211,21 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
         return 0;
     }
 
+    // Craft-libs bounds: cap hostile audio-track counts and picture sizes so
+    // a mutated header cannot force a multi-GB allocation / overrun. These
+    // limits (<=256 tracks, <=32767x32767) are far above any real Bink file,
+    // so no valid file is rejected (verified against cmp8 on both fixtures).
+    if (hdr.NumTracks > 256u) {
+        BinkSetError("Out of memory.");
+        container_io_close(bink);
+        return 0;
+    }
+    if (hdr.Width > 32767u || hdr.Height > 32767u) {
+        BinkSetError("Out of memory.");
+        container_io_close(bink);
+        return 0;
+    }
+
     // Orig BinkOpen (Hex-Rays :14387-14729) derives old-format bits from the
     // MARKER, not the header Flags word: BIKf/BIKg -> flags |= 0x18000
     // (BINKOLDFRAMEFORMAT|BINKRBINVERT), BIKh -> flags |= 0x8000, BIKi ->
