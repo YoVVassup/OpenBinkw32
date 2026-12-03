@@ -27,8 +27,6 @@ typedef struct {
     int numTracks;
     unsigned framesWalked;
     unsigned long long samples;             /* per-channel samples decoded */
-    int decodeTrack;                        /* failing track, -1 if none */
-    unsigned decodeFrame;
     AUDIO_WALK_TRACK track[AUDIO_WALK_MAX_TRACKS];
 } AUDIO_WALK_RESULT;
 

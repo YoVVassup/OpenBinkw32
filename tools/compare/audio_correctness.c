@@ -260,16 +260,20 @@ int main(int argc, char** argv) {
     }
 
     internalMode = strcmp(argv[1], "--internal") == 0;
+    if (!internalMode && strcmp(argv[1], "--api") != 0) {
+        fprintf(stderr, "unknown mode: %s\n", argv[1]);
+        return 2;
+    }
 
     for (i = 3; i < argc; i++) {
         if (strcmp(argv[i], "--dump") == 0 && i + 1 < argc) {
-            if (!internalMode) goto internal_only;
+            if (!internalMode) { fprintf(stderr, "--dump is only valid with --internal\n"); return 2; }
             opts.dumpPath = argv[++i];
         } else if (strcmp(argv[i], "--track") == 0 && i + 1 < argc) {
-            if (!internalMode) goto internal_only;
+            if (!internalMode) { fprintf(stderr, "--track is only valid with --internal\n"); return 2; }
             opts.track = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
-            if (!internalMode) goto internal_only;
+            if (!internalMode) { fprintf(stderr, "--frames is only valid with --internal\n"); return 2; }
             opts.maxFrames = atoi(argv[++i]);
         } else {
             char* end = NULL;
@@ -285,9 +289,5 @@ int main(int argc, char** argv) {
     if (internalMode) return run_internal(argv[2], &opts, nexpect, expect);
     if (strcmp(argv[1], "--api") == 0) return run_api(argv[2], nexpect, expect);
     fprintf(stderr, "unknown mode: %s\n", argv[1]);
-    return 2;
-
-internal_only:
-    fprintf(stderr, "%s is only valid with --internal\n", argv[i]);
     return 2;
 }

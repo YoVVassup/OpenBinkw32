@@ -56,7 +56,6 @@ int audio_walk(const char* path, int maxFrames, int track,
     int rc = 0;
 
     memset(res, 0, sizeof(*res));
-    res->decodeTrack = -1;
 
     b = BinkOpen(path, 0);
     if (!b) {
@@ -140,21 +139,18 @@ int audio_walk(const char* path, int maxFrames, int track,
             u32 audioSize = *(u32*)p;
             p += 4;
             rem -= 4;
-            if (audioSize > rem) break;
+            if (audioSize < 4 || audioSize > rem) break;
             if (selected[t] && res->track[t].ready && audioSize >= 8) {
                 int decoded = bink_audio_decode(&au[t], p + 4, (int)audioSize - 4);
                 if (decoded <= 0 || (unsigned)decoded > AUDIO_WALK_MAX_SAMPLES) {
                     fprintf(stderr, "audio_walk: track %u frame %u: decoded=%d\n",
                             t, i, decoded);
-                    res->decodeTrack = (int)t;
-                    res->decodeFrame = i;
                     rc = 1;
                     break;
                 }
                 res->samples += (unsigned)decoded;
                 if (on_pcm) {
-                    int planes = (!res->track[t].dct && res->track[t].channels > 1)
-                        ? 2 : (res->track[t].dct ? res->track[t].channels : 1);
+                    int planes = res->track[t].channels;
                     int ch, s;
                     if (!grow_pcm(&pcm, &pcmCap, (unsigned)decoded * (unsigned)planes)) {
                         rc = 1;
