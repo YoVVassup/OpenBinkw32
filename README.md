@@ -118,6 +118,31 @@ checked 1529 combos, 0 failed
 
 Регрессия: **cmp8 всегда должен давать 1529/1529, 0 failed.**
 
+### Дифференциальный оракул против FFmpeg (frame_oracle)
+
+`tools/compare/frame_dump.c` и `tools/compare/frame_oracle.py` сверяют наш
+декодер с FFmpeg покадрово по CRC на закоммиченных фикстурах
+(`third-party/ra2mdre00.bik`, `third-party/s04yr-0.bik`).
+
+Сборка `frame_dump` (обычная конфигурация, без FFmpeg):
+
+```powershell
+cmake -B build -G "Visual Studio 18 2026" -A Win32
+cmake --build build --config Release --target frame_dump
+```
+
+Запуск (требуется `ffmpeg.exe`; путь через `--ffmpeg` или переменную `FFMPEG`):
+
+```powershell
+$env:FFMPEG = "C:\path\to\ffmpeg.exe"
+python tools\compare\frame_oracle.py build\Release\binkw32.dll `
+    third-party\s04yr-0.bik build\Release\frame_dump.exe
+```
+
+Ожидаемый результат — `checked N frames, 0 mismatches`. Временные файлы
+удаляются автоматически (сохранить — `--keep-temp`); ограничить число кадров —
+`--max-frames N`.
+
 ## Логирование
 
 По умолчанию лог выключен (оригинал не пишет лог-файл; наши ~124 сайта
