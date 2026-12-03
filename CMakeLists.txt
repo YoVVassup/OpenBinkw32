@@ -243,6 +243,10 @@ endif()
 add_executable(make_audio_fixtures tools/compare/make_audio_fixtures.c)
 target_compile_options(make_audio_fixtures PRIVATE /W3 /WX-)
 
+# Dumps our decoded frames as raw YV12 for differential comparison vs FFmpeg.
+add_executable(frame_dump tools/compare/frame_dump.c)
+target_link_libraries(frame_dump PRIVATE kernel32)
+
 # These tools live in ${CMAKE_BINARY_DIR}/<Config>/ and LoadLibraryA("binkw32.dll")
 # from their own directory, so they need the freshly built DLL next to them.
 # The PDB travels with it (via copy_if_exists.cmake, same as the test targets):
@@ -260,6 +264,17 @@ foreach(tool test_bink_player test_dll_api fuzz)
         COMMENT "Copying binkw32.dll (+pdb) next to ${tool}"
     )
 endforeach()
+
+add_custom_command(TARGET frame_dump POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:openbinkw32>
+        $<TARGET_FILE_DIR:frame_dump>/binkw32.dll
+    COMMAND ${CMAKE_COMMAND}
+        "-DSRC=$<TARGET_PDB_FILE:openbinkw32>"
+        "-DDST=$<TARGET_FILE_DIR:frame_dump>/binkw32.pdb"
+        -P ${CMAKE_SOURCE_DIR}/tests/copy_if_exists.cmake
+    COMMENT "Copying binkw32.dll (+pdb) next to frame_dump"
+)
 
 # CTest registrations for the harness tools. Both need a real .bik to open;
 # third-party/ holds the checked-in fixtures (gitignored binary deps).
