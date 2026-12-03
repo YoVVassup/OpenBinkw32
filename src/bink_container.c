@@ -119,6 +119,20 @@ int bink_dirty_map_rows_i(const BINKSTRUCT* bink) {
     return rows > cap ? (int)cap : (int)rows;
 }
 
+// Read `size` bytes in 64 KiB pieces, returning the total actually read.
+static u32 read_chunked(BINKIO_STATE* io, void* dst, u32 size) {
+    u8* p = (u8*)dst;
+    u32 got = 0;
+    while (got < size) {
+        u32 chunk = size - got;
+        if (chunk > 65536u) chunk = 65536u;
+        u32 r = io->read(io, (int8_t*)-1, p + got, chunk);
+        got += r;
+        if (r != chunk) break;
+    }
+    return got;
+}
+
 static void container_free_track_columns(BINKSTRUCT* bink) {
     if (bink->TrackSizes) bink_free(bink->TrackSizes);
     if (bink->TrackIDs) bink_free(bink->TrackIDs);
@@ -215,12 +229,7 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
     // a mutated header cannot force a multi-GB allocation / overrun. These
     // limits (<=256 tracks, <=32767x32767) are far above any real Bink file,
     // so no valid file is rejected (verified against cmp8 on both fixtures).
-    if (hdr.NumTracks > 256u) {
-        BinkSetError("Out of memory.");
-        container_io_close(bink);
-        return 0;
-    }
-    if (hdr.Width > 32767u || hdr.Height > 32767u) {
+    if (hdr.NumTracks > 256u || hdr.Width > 32767u || hdr.Height > 32767u) {
         BinkSetError("Out of memory.");
         container_io_close(bink);
         return 0;
@@ -344,40 +353,9 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
             // :14469-14488, column order max, rate, id).
             // Chunked reads (64 KiB) for each column, preserving the total
             // byte counts (gotMax/gotRate/gotId) and short-read semantics.
-            u32 gotMax = 0, gotRate = 0, gotId = 0;
-            {
-                u8* _d = (u8*)bink->TrackMaxSizes;
-                u32 _rem = colBytes;
-                while (gotMax < colBytes && _rem > 0) {
-                    u32 _c = _rem > 65536u ? 65536u : _rem;
-                    u32 _g = bink->io.read(&bink->io, (int8_t*)-1, _d + gotMax, _c);
-                    gotMax += _g;
-                    if (_g != _c) break;
-                    _rem -= _c;
-                }
-            }
-            {
-                u8* _d = (u8*)bink->TrackSizes;
-                u32 _rem = colBytes;
-                while (gotRate < colBytes && _rem > 0) {
-                    u32 _c = _rem > 65536u ? 65536u : _rem;
-                    u32 _g = bink->io.read(&bink->io, (int8_t*)-1, _d + gotRate, _c);
-                    gotRate += _g;
-                    if (_g != _c) break;
-                    _rem -= _c;
-                }
-            }
-            {
-                u8* _d = (u8*)bink->TrackIDs;
-                u32 _rem = colBytes;
-                while (gotId < colBytes && _rem > 0) {
-                    u32 _c = _rem > 65536u ? 65536u : _rem;
-                    u32 _g = bink->io.read(&bink->io, (int8_t*)-1, _d + gotId, _c);
-                    gotId += _g;
-                    if (_g != _c) break;
-                    _rem -= _c;
-                }
-            }
+            u32 gotMax = read_chunked(&bink->io, bink->TrackMaxSizes, colBytes);
+            u32 gotRate = read_chunked(&bink->io, bink->TrackSizes, colBytes);
+            u32 gotId = read_chunked(&bink->io, bink->TrackIDs, colBytes);
             int shortRead = gotMax != colBytes || gotRate != colBytes ||
                             gotId != colBytes;
             // A short read only proves truncation while NumTracks is a
@@ -462,20 +440,8 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
     if (fromMem) {
         memcpy(bink->FrameOffsets, mem + 44 + bink->NumTracks * 12, indexSize);
     } else {
-        // Chunked read (64 KiB) so a hostile/truncated index is consumed in
-        // bounded pieces instead of one giant io->read; semantics (total bytes
-        // read vs indexSize, bogusTrackBlock exception) are unchanged.
-        u32 _read = 0;
-        u8* _dst = (u8*)bink->FrameOffsets;
-        int _short = 0;
-        while (_read < indexSize) {
-            u32 _chunk = indexSize - _read;
-            if (_chunk > 65536u) _chunk = 65536u;
-            u32 _got = bink->io.read(&bink->io, (int8_t*)-1, _dst + _read, _chunk);
-            if (_got != _chunk) { _short = 1; _read += _got; break; }
-            _read += _got;
-        }
-        if (_short && _read != indexSize && !bogusTrackBlock) {
+        u32 _read = read_chunked(&bink->io, bink->FrameOffsets, indexSize);
+        if (_read != indexSize && !bogusTrackBlock) {
         // The frame index table is cut short: the offsets past EOF would be
         // fabricated zeros, so fail the open like every other truncated read.
         // Exception: when the bogus track block above already parked the I/O
@@ -506,9 +472,8 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
             // a legitimate frame. Valid files' tail frames may point up to
             // FileSize, so use FileSize (not FileSize-dataStart) as bound.
             if (off > bink->FileSize) off = bink->FileSize & ~1u;
-            // Monotonic: carry forward on a clear backwards step (skip
-            // duplicates at 0, which are legitimate).
-            if (havePrev && off != 0 && (prev & ~1u) != 0 && off < (prev & ~1u)) {
+            // Monotonic: carry forward on a clear backwards step.
+            if (havePrev && off != 0 && off < (prev & ~1u)) {
                 off = prev & ~1u;
             }
             v = off | flag;
