@@ -167,7 +167,7 @@ tools/
   harness/          test_bink_player, test_dll_api
   compare/          audio_correctness, make_audio_fixtures, dct_vs_ffmpeg.ps1
   media/            reencode_bik.bat
-third-party/        Тестовые .bik файлы (не в git)
+third-party/        Тестовые .bik файлы (ra2mdre00.bik, s04yr-0.bik — в git)
 ffmpeg-install/     FFmpeg-сборка (не в git)
 ```
 
