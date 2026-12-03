@@ -1668,7 +1668,7 @@ static __forceinline void bink_idct_rows_avx2(uint8_t *dst, int stride, const in
     }
 }
 
-__forceinline void bink_idct_put_avx2(uint8_t *dst, int stride, int32_t block[64])
+void bink_idct_put_avx2(uint8_t *dst, int stride, int32_t block[64])
 {
     int temp[64];
 
@@ -1676,7 +1676,7 @@ __forceinline void bink_idct_put_avx2(uint8_t *dst, int stride, int32_t block[64
     bink_idct_rows_avx2(dst, stride, temp, 0);
 }
 
-__forceinline void bink_idct_add_avx2(uint8_t *dst, int stride, int32_t block[64])
+void bink_idct_add_avx2(uint8_t *dst, int stride, int32_t block[64])
 {
     int temp[64];
 
