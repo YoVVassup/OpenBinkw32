@@ -2,5 +2,5 @@ Agent.md
 build/
 build-asan/
 ffmpeg-install/
-third-party/
+# third-party/ committed so CI can run golden CRC tests
 __pycache__/
