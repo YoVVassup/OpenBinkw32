@@ -71,7 +71,6 @@ TEST(Audio, InitDctStereo44100) {
     EXPECT_EQ(a.blockSize, 2048 - 128); // 1920
     EXPECT_NEAR(a.root, 2.0f / sqrtf(2048.0f), 1e-6f);
     EXPECT_EQ(a.first, 1);
-    EXPECT_NE(a.previous, (float*)NULL);
     EXPECT_NE(a.prevS16, (int16_t*)NULL);
     EXPECT_NE(a.coeffs, (float*)NULL);
     EXPECT_NE(a.output, (float*)NULL);
@@ -291,7 +290,6 @@ TEST(Audio, FreeAfterInit) {
     BINKAUDIO a;
     ASSERT_EQ(bink_audio_init(&a, 44100, 2, 1), 1);
     bink_audio_free(&a);
-    EXPECT_EQ(a.previous, (float*)NULL);
     EXPECT_EQ(a.coeffs, (float*)NULL);
     EXPECT_EQ(a.output, (float*)NULL);
     EXPECT_EQ(a.dctTwiddle, (float*)NULL);

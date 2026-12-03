@@ -73,7 +73,6 @@ typedef struct {
     // Both paths crossfade in the s16 domain, so the previous tail is kept
     // as clamped int16. Sized overlapLen * channels (DCT stereo stores the
     // interleaved window, i.e. 2 * overlapLen samples).
-    float* previous;
     int16_t* prevS16;
 
     // Work buffers — heap-allocated

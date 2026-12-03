@@ -295,14 +295,12 @@ int bink_audio_init(BINKAUDIO* audio, int sampleRate, int channels, int useDct) 
     audio->bands[audio->numBands] = audio->frameLen;
 
     // Allocate heap buffers
-    int prevSize = BINK_AUDIO_MAX_CHANNELS * audio->overlapLen;
     int coeffsSize = audio->frameLen + 2;
     int outputSize = audio->channels * BINK_AUDIO_MAX_FRAME_LEN;
     // The s16 overlap window is buffer_size/16 bytes = frameLen/16 samples
     // per decoded channel (DCT stereo blends the interleaved stream, i.e.
     // 2*frameLen/16 samples stored across the channels).
     int prevS16Size = BINK_AUDIO_MAX_CHANNELS * audio->overlapLen;
-    audio->previous = (float*)bink_malloc(prevSize * sizeof(float));
     audio->prevS16 = (int16_t*)bink_malloc(prevS16Size * sizeof(int16_t));
     audio->coeffs = (float*)bink_malloc(coeffsSize * sizeof(float));
     audio->output = (float*)bink_malloc(outputSize * sizeof(float));
@@ -310,12 +308,11 @@ int bink_audio_init(BINKAUDIO* audio, int sampleRate, int channels, int useDct) 
         audio->dctTwiddle = (float*)bink_malloc(2 * audio->frameLen * sizeof(float));
         audio->dctScratch = (float*)bink_malloc(4 * audio->frameLen * sizeof(float));
     }
-    if (!audio->previous || !audio->prevS16 || !audio->coeffs || !audio->output ||
+    if (!audio->prevS16 || !audio->coeffs || !audio->output ||
         (useDct && (!audio->dctTwiddle || !audio->dctScratch))) {
         bink_audio_free(audio);
         return 0;
     }
-    memset(audio->previous, 0, prevSize * sizeof(float));
     memset(audio->prevS16, 0, prevS16Size * sizeof(int16_t));
     memset(audio->coeffs, 0, coeffsSize * sizeof(float));
     memset(audio->output, 0, outputSize * sizeof(float));
@@ -707,7 +704,6 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
 
 void bink_audio_free(BINKAUDIO* audio) {
     if (!audio) return;
-    bink_free(audio->previous);
     bink_free(audio->prevS16);
     bink_free(audio->coeffs);
     bink_free(audio->output);
@@ -717,7 +713,6 @@ void bink_audio_free(BINKAUDIO* audio) {
         bink_free(audio->acc[ch]);
         audio->acc[ch] = NULL;
     }
-    audio->previous = NULL;
     audio->prevS16 = NULL;
     audio->coeffs = NULL;
     audio->output = NULL;
