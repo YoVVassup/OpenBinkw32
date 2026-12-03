@@ -26,6 +26,10 @@
 #include <string.h>
 #include <stdarg.h>
 
+/* Decoder-only smoke modes: video in decode_only.c, audio in audio_only.c. */
+int decode_only(const char* path);
+int decode_audio(const char* path);
+
 typedef void*  (__stdcall *PFN_Open)(const char*, unsigned);
 typedef int    (__stdcall *PFN_Close)(void*);
 typedef int    (__stdcall *PFN_DoFrame)(void*);
@@ -418,6 +422,10 @@ static int is_env_file(const char* path) {
 }
 
 int main(int argc, char** argv) {
+    if (argc == 3 && strcmp(argv[1], "--decode-only") == 0)
+        return decode_only(argv[2]);
+    if (argc == 3 && strcmp(argv[1], "--decode-audio") == 0)
+        return decode_audio(argv[2]);
     if (argc >= 2 && strcmp(argv[1], "--child") == 0) {
         if (argc < 5) { printf("usage: fuzz --child <dll> <bik> <res>\n"); return 2; }
         return child_main(argv[2], argv[3], argv[4]);
@@ -590,6 +598,8 @@ int main(int argc, char** argv) {
         return divTotal ? 1 : 0;
     }
     printf("usage:\n  fuzz --child <dll> <bik> <resfile>\n"
-           "  fuzz --campaign <corpus_dir> <our_dll> <orig_dll> [iters] [seed]\n");
+           "  fuzz --campaign <corpus_dir> <our_dll> <orig_dll> [iters] [seed]\n"
+           "  fuzz --decode-only <bik>     (video frames)\n"
+           "  fuzz --decode-audio <bik>    (audio container walk + bink_audio_*)\n");
     return 2;
 }

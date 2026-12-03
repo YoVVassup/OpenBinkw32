@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+env:
+  BUILD_DIR: build
+
+jobs:
+  # Windows is the target platform: MSVC x86 builds binkw32 and runs the tests.
+  build-test:
+    name: windows-msvc-x86
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        shell: bash
+        run: |
+          cmake -S . -B "$BUILD_DIR" -G "Visual Studio 17 2022" -A Win32
+
+      - name: Build
+        shell: bash
+        run: cmake --build "$BUILD_DIR" --config Release --parallel
+
+      - name: Unit tests
+        shell: bash
+        run: ctest --test-dir "$BUILD_DIR" -C Release --output-on-failure
+
+  # Video-only decode smoke. Builds just the fuzz tool (no gtest fetch).
+  # Plain MSVC Debug by default; set repo variable FUZZ_ASAN=1 for ASan.
+  fuzz-smoke:
+    name: fuzz-smoke (windows, decode-only)
+    runs-on: windows-latest
+    env:
+      FUZZ_ASAN: ${{ vars.FUZZ_ASAN || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure + build
+        shell: bash
+        run: |
+          set -euo pipefail
+          asan=OFF
+          [ "${FUZZ_ASAN:-0}" = "1" ] && asan=ON
+          echo "builder: MSVC Debug, ENABLE_ASAN=$asan"
+          cmake -S . -B "$BUILD_DIR" -G "Visual Studio 17 2022" -A Win32 \
+            -DBUILD_TESTS=OFF -DENABLE_ASAN="$asan"
+          cmake --build "$BUILD_DIR" --config Debug --target fuzz --parallel
+
+      - name: Fuzz smoke (decode fixtures; fail on error/timeout)
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
+        run: |
+          set -euo pipefail
+          BIN="$BUILD_DIR/Debug/fuzz.exe"
+          SEEDS="tests/fixtures"
+
+          [ -f "$BIN" ] || { echo "::error::missing $BIN"; exit 1; }
+          compgen -G "$SEEDS/*.bik" > /dev/null || {
+            echo "::error::no .bik fixtures in $SEEDS"; exit 1; }
+
+          failures=0
+          for f in "$SEEDS"/*.bik; do
+            # --decode-only walks video frames; --decode-audio walks the
+            # container's audio packets and decodes every track (RDFT + DCT).
+            for mode in --decode-only --decode-audio; do
+              rc=0
+              timeout 30 "$BIN" "$mode" "$f" || rc=$?
+              if [ "$rc" -eq 0 ]; then
+                echo "ok: $mode $f"
+              elif [ "$rc" -eq 124 ]; then
+                echo "::error::timeout: $mode $f"; failures=$((failures + 1))
+              else
+                echo "::error::$mode failed ($rc): $f"; failures=$((failures + 1))
+              fi
+            done
+          done
+
+          [ "$failures" -eq 0 ] || { echo "::error::$failures fixture(s) failed"; exit 1; }
+
+          # Malformed inputs: must not crash or hang; a non-zero decode result
+          # is expected and is not a failure (robustness smoke).
+          for f in "$SEEDS"/bik_malformed_*.bik; do
+            [ -f "$f" ] || continue
+            rc=0
+            timeout 30 "$BIN" --decode-audio "$f" || rc=$?
+            if [ "$rc" -eq 124 ]; then
+              echo "::error::timeout: --decode-audio $f"; failures=$((failures + 1))
+            else
+              echo "ok (rc=$rc): --decode-audio $f"
+            fi
+          done
+
+          [ "$failures" -eq 0 ] || { echo "::error::$failures malformed input(s) failed"; exit 1; }

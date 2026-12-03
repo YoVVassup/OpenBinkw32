@@ -196,43 +196,58 @@ target_link_libraries(golden_hash PRIVATE kernel32)
 # Differential fuzzer: our DLL vs orig 1.0q on mutated (damaged) inputs.
 # Child mode runs one API sequence under an exception filter; campaign mode
 # mutates corpus files with a seeded PRNG and diffs the result lines.
-add_executable(fuzz tools/fuzz/fuzz.c)
-target_link_libraries(fuzz PRIVATE kernel32)
-
-# DCT PCM dump tool — links the sources directly (like the unit tests) so it
-# can drive bink_audio_* on tracks the public BinkOpenTrack gate rejects: that
-# gate requires flags bit 15 (0x8000) and every DCT track (0x1000) lacks it,
-# so no DCT PCM is reachable through the DLL API even though BinkOpen already
-# builds a decoder for the track.
-add_executable(dct_pcm_dump tools/compare/dct_pcm_dump.c ${SOURCES})
-target_include_directories(dct_pcm_dump PRIVATE include)
-target_compile_definitions(dct_pcm_dump PRIVATE
+# --decode-audio links the library sources and the same container walk as
+# audio_correctness (tools/audio_walk.c), so ASan instruments the packet
+# parsing and bink_audio_decode themselves rather than a loaded DLL.
+add_executable(fuzz tools/fuzz/fuzz.c tools/fuzz/decode_only.c
+                    tools/fuzz/audio_only.c tools/audio_walk.c ${SOURCES})
+target_include_directories(fuzz PRIVATE include tools)
+target_compile_definitions(fuzz PRIVATE
     _CRT_SECURE_NO_WARNINGS
     BINK_STATIC_BUILD
 )
-target_compile_options(dct_pcm_dump PRIVATE /W3 /WX-)
-# Same x87 float semantics as the DLL, so the dumped PCM is bit-identical.
-set_source_files_properties(
-    src/bink_rdft.c
-    src/bink_audio.c
-    PROPERTIES COMPILE_OPTIONS "/arch:IA32"
+target_compile_options(fuzz PRIVATE /W3 /WX-)
+target_link_libraries(fuzz PRIVATE kernel32 user32 winmm)
+bink_copy_asan_runtime(fuzz)
+
+# Audio-correctness tool. Links the sources directly (like the unit tests), so
+# --internal can drive bink_audio_* on tracks the public BinkOpenTrack gate
+# rejects: that gate requires flags bit 15 (0x8000) and every DCT track (0x1000)
+# lacks it, so no DCT PCM is reachable through the DLL API even though BinkOpen
+# already builds a decoder for the track. --internal also writes the raw
+# interleaved s16le stream (--dump) for the FFmpeg comparison in
+# tools/compare/dct_vs_ffmpeg.ps1; it replaced the old dct_pcm_dump tool.
+add_executable(audio_correctness tools/compare/audio_correctness.c
+               tools/audio_walk.c ${SOURCES})
+target_include_directories(audio_correctness PRIVATE include tools)
+target_compile_definitions(audio_correctness PRIVATE
+    _CRT_SECURE_NO_WARNINGS
+    BINK_STATIC_BUILD
 )
-target_link_libraries(dct_pcm_dump PRIVATE kernel32 user32 winmm)
+target_compile_options(audio_correctness PRIVATE /W3 /WX-)
+target_link_libraries(audio_correctness PRIVATE kernel32 user32 winmm)
 if(USE_FFMPEG AND FFMPEG_DIR)
-    target_include_directories(dct_pcm_dump PRIVATE ${FFMPEG_DIR}/include)
-    target_compile_definitions(dct_pcm_dump PRIVATE USE_FFMPEG)
-    target_link_directories(dct_pcm_dump PRIVATE ${FFMPEG_DIR}/lib)
-    target_link_libraries(dct_pcm_dump PRIVATE
+    target_include_directories(audio_correctness PRIVATE ${FFMPEG_DIR}/include)
+    target_compile_definitions(audio_correctness PRIVATE USE_FFMPEG)
+    target_link_directories(audio_correctness PRIVATE ${FFMPEG_DIR}/lib)
+    target_link_libraries(audio_correctness PRIVATE
         avformat avcodec avutil swscale swresample avfilter
     )
 endif()
 
-# Both tools live in ${CMAKE_BINARY_DIR}/<Config>/ and LoadLibraryA("binkw32.dll")
+# Rebuilds tests/fixtures/bik_{dct,rdft}_dc.bik — the committed synthetic audio
+# fixtures — from the block/container layout documented in its header. CTest
+# runs it with --check against each committed file, so the binaries stay
+# auditable.
+add_executable(make_audio_fixtures tools/compare/make_audio_fixtures.c)
+target_compile_options(make_audio_fixtures PRIVATE /W3 /WX-)
+
+# These tools live in ${CMAKE_BINARY_DIR}/<Config>/ and LoadLibraryA("binkw32.dll")
 # from their own directory, so they need the freshly built DLL next to them.
 # The PDB travels with it (via copy_if_exists.cmake, same as the test targets):
 # a coverage run over the harness can only map the DLL's src/ lines back to
 # source when binkw32.pdb sits beside the loaded module.
-foreach(tool test_bink_player test_dll_api)
+foreach(tool test_bink_player test_dll_api fuzz)
     add_custom_command(TARGET ${tool} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             $<TARGET_FILE:openbinkw32>

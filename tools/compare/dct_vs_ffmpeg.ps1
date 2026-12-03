@@ -3,9 +3,9 @@
 #
 # orig 1.0q cannot decode Bink DCT audio, so FFmpeg's binkaudio_dct is the only
 # available reference. The public BinkOpenTrack gate (flags bit 15 = 0x8000)
-# rejects DCT tracks, so dct_pcm_dump.exe drives bink_audio_* on the sources
-# directly and emits interleaved s16le; this script compares it with
-# `ffmpeg -map 0:a:N -f s16le`.
+# rejects DCT tracks, so `audio_correctness --internal` drives bink_audio_* on
+# the sources directly and emits interleaved s16le (--dump); this script
+# compares it with `ffmpeg -map 0:a:N -f s16le`.
 #
 #   .\dct_vs_ffmpeg.ps1 -Files a.bik,b.bik [-Track 0] [-MaxFrames N] [-OutDir dir]
 #
@@ -21,15 +21,20 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# `powershell -File ... -Files a.bik,b.bik` hands the whole comma list over as
+# ONE string (array binding only works through -Command), so split it here and
+# keep the documented form working either way.
+$Files = @($Files | ForEach-Object { $_ -split ',' } | Where-Object { $_ -ne '' })
 $repo = Split-Path -Parent $PSScriptRoot
-if (-not $Dump) { $Dump = Join-Path $repo 'build\Release\dct_pcm_dump.exe' }
-if (-not (Test-Path $Dump)) { throw "dct_pcm_dump.exe not found at $Dump (build target dct_pcm_dump)" }
+if (-not $Dump) { $Dump = Join-Path $repo 'build\Release\audio_correctness.exe' }
+if (-not (Test-Path $Dump)) { throw "audio_correctness.exe not found at $Dump (build target audio_correctness)" }
 if (-not (Test-Path $FFmpeg)) { throw "ffmpeg not found at $FFmpeg" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
-# dct_pcm_dump links the FFmpeg decoder, so it needs those DLLs on the path.
-# They live in the project's ffmpeg-install/bin (the build tree), which is not
-# necessarily next to the standalone ffmpeg.exe used as the reference.
+# The tool links the FFmpeg decoder when built with USE_FFMPEG, so it needs
+# those DLLs on the path. They live in the project's ffmpeg-install/bin (the
+# build tree), which is not necessarily next to the standalone ffmpeg.exe used
+# as the reference.
 $ffBin = Split-Path -Parent $FFmpeg
 $ffDlls = Join-Path $repo 'ffmpeg-install\bin'
 $oldPath = $env:PATH
@@ -66,28 +71,32 @@ foreach ($file in $Files) {
     if (-not (Test-Path -LiteralPath $file)) { Write-Warning "skip (missing): $file"; continue }
     $base = [IO.Path]::GetFileNameWithoutExtension($file)
 
-    # The tool reports how many tracks the file really has on its first line.
-    $probe = & $Dump $file (Join-Path $OutDir "$base.probe.pcm") 0 1 2>&1 | Out-String
+    # The tool reports how many tracks the file really has on its file= line.
+    $probePcm = Join-Path $OutDir "$base.probe.pcm"
+    $probe = & $Dump --internal $file --track 0 --frames 1 --dump $probePcm 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) {
-        Write-Warning "dct_pcm_dump failed on $file (exit $LASTEXITCODE)`n$probe"
+        Write-Warning "audio_correctness failed on $file (exit $LASTEXITCODE)`n$probe"
         $failures++; continue
     }
     $nt = 0
-    if ($probe -match 'nt=(\d+)') { $nt = [int]$Matches[1] }
-    Remove-Item (Join-Path $OutDir "$base.probe.pcm") -ErrorAction SilentlyContinue
+    if ($probe -match 'tracks=(\d+)') { $nt = [int]$Matches[1] }
+    Remove-Item $probePcm -ErrorAction SilentlyContinue
     if ($nt -lt 1) { Write-Warning "no audio tracks reported for $file"; $failures++; continue }
 
     $tracks = if ($Track -ge 0) { @($Track) } else { 0..($nt - 1) }
     foreach ($t in $tracks) {
         $ours = Join-Path $OutDir "$base.t$t.ours.pcm"
         $ref  = Join-Path $OutDir "$base.t$t.ff.pcm"
-        $dumpArgs = @($file, $ours, $t)
-        if ($MaxFrames -gt 0) { $dumpArgs += $MaxFrames }
-        $line = (& $Dump @dumpArgs 2>&1 | Select-String -Pattern '^rate=' | ForEach-Object { $_.Line })
+        $dumpArgs = @('--internal', $file, '--track', "$t", '--dump', $ours)
+        if ($MaxFrames -gt 0) { $dumpArgs += @('--frames', "$MaxFrames") }
+        $line = (& $Dump @dumpArgs 2>&1 | Select-String -Pattern '^internal track=' | ForEach-Object { $_.Line })
         if ($LASTEXITCODE -ne 0 -or -not $line) {
             Write-Warning "dump failed: $file track $t"; $failures++; continue
         }
-        & $FFmpeg -hide_banner -v error -i $file -map "0:a:$t" -f s16le -acodec pcm_s16le $ref 2>$null
+        # -y: without it a re-run hits FFmpeg's "File exists. Overwrite?" prompt
+        # and waits on stdin forever; -nostdin makes that impossible even when
+        # stdin is a live pipe (background/CI runs).
+        & $FFmpeg -hide_banner -v error -nostdin -y -i $file -map "0:a:$t" -f s16le -acodec pcm_s16le $ref 2>$null
         if ($LASTEXITCODE -ne 0) { Write-Warning "ffmpeg failed: $file stream 0:a:$t"; $failures++; continue }
 
         $res = (python $cmpPy $ours $ref).Trim()

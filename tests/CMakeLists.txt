@@ -249,6 +249,13 @@ set_target_properties(fake_mss32_nolat PROPERTIES
     OUTPUT_NAME MSS32
     RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_CURRENT_BINARY_DIR}/nolat
     RUNTIME_OUTPUT_DIRECTORY_DEBUG ${CMAKE_CURRENT_BINARY_DIR}/nolat
+    # Keep the import library (.lib/.exp) and PDB out of tests/Release: the
+    # shared fake_mss32 target writes MSS32.lib/.exp there too, and a parallel
+    # build races on the same file (LNK1104).
+    ARCHIVE_OUTPUT_DIRECTORY_RELEASE ${CMAKE_CURRENT_BINARY_DIR}/nolat
+    ARCHIVE_OUTPUT_DIRECTORY_DEBUG ${CMAKE_CURRENT_BINARY_DIR}/nolat
+    PDB_OUTPUT_DIRECTORY_RELEASE ${CMAKE_CURRENT_BINARY_DIR}/nolat
+    PDB_OUTPUT_DIRECTORY_DEBUG ${CMAKE_CURRENT_BINARY_DIR}/nolat
 )
 target_compile_definitions(fake_mss32_nolat PRIVATE FAKE_MSS_NO_LATENCY)
 target_compile_options(fake_mss32_nolat PRIVATE /W3 /WX-)
@@ -333,3 +340,39 @@ add_custom_command(TARGET openbinkw32_miles POST_BUILD
         -P ${CMAKE_CURRENT_SOURCE_DIR}/copy_if_exists.cmake
     COMMENT "Copying binkw32.dll (+pdb) to Miles test directory"
 )
+
+# ============================================================================
+# Target 8: audio correctness — per-track PCM digests from the committed
+# fixture
+#
+# audio_correctness is built from the library sources (CMakeLists.txt), so
+# both lines run in-process and pin the decoded PCM, not just "it did not
+# crash". --api hashes the per-frame slice BinkGetTrackData hands an
+# application; --internal walks the container's audio packets itself and
+# hashes every sample they decode, which is the only path a DCT track can
+# take (the public gate rejects flags bit 0x1000).
+#
+# The CRCs below were captured from the committed fixture and are expected to
+# be reproduced bit-for-bit on every build: a change in either path shows up
+# as a mismatch instead of a silently different soundtrack.
+# ============================================================================
+add_test(NAME audio_api COMMAND audio_correctness --api
+    "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_gray_flag.bik" F1A28096)
+add_test(NAME audio_internal COMMAND audio_correctness --internal
+    "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_gray_flag.bik" 121EDA0C)
+
+# Synthetic legs. tools/compare/make_audio_fixtures.c builds and documents
+# both containers from one DC-only block, so each digest means "every sample
+# is this constant" rather than "this is what the decoder produced once":
+#   bik_dct_dc.bik  - DCT track -> 16384 (samples=1920)
+#   bik_rdft_dc.bik - RDFT track -> 12288 (samples=1920)
+# The *_fixture tests re-derive each file and compare it byte for byte, so the
+# committed binaries cannot drift from their generator.
+add_test(NAME audio_internal_dct COMMAND audio_correctness --internal
+    "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_dct_dc.bik" 74E0A9C5)
+add_test(NAME audio_dct_fixture COMMAND make_audio_fixtures --check
+    "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_dct_dc.bik")
+add_test(NAME audio_internal_rdft_dc COMMAND audio_correctness --internal
+    "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_rdft_dc.bik" A3C2A9C5)
+add_test(NAME audio_rdft_fixture COMMAND make_audio_fixtures --check
+    "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_rdft_dc.bik")

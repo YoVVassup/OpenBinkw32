@@ -64,10 +64,13 @@ BINKDEV* bink_test_wo_dev(void) { return g_woDev; }
 struct BINKDEV_DS;
 static struct BINKDEV_DS* g_dsDev = NULL;   // active DS device (drain branch)
 static BINK_NOINLINE int ds_pending_drain(void);
+static void* g_milesDev = NULL;             // active Miles device (drain branch)
+static BINK_NOINLINE int miles_pending_drain(void);
 
 // Pending audio buffer — stores decoded audio between BinkDoFrame and BinkCopyToBuffer
 static s16* g_pendingAudio = NULL;
-static int g_pendingAudioCap = 0;   // capacity in samples (grows as needed)
+static int g_pendingAudioCap = 0;       // capacity in samples (grows as needed)
+static int g_pendingAudioChannels = 0;  // channel count the block was sized for
 static int g_pendingAudioWrite = 0;
 static int g_pendingAudioRead = 0;
 // Serializes the pending ring and the waveOut device between the main
@@ -186,22 +189,31 @@ static int bink_audio_output_write(const s16* samples, int numSamples) {
     return 1;
 }
 
-static void bink_audio_output_close(void) {
-    // DirectSound mode: winmm was never opened, but the pending ring still
-    // holds decoded PCM — drain what the device will take right now (same
-    // non-blocking contract as the flush) and drop the rest, mirroring the
-    // tail flush below.
-    if (g_dsDev) {
-        audio_cs_enter();
-        if (g_pendingAudio && g_pendingAudioWrite > g_pendingAudioRead)
+// Ring teardown for the vtable-driven backends (DirectSound, Miles): drain
+// what the device will still accept right now (same non-blocking contract as
+// the flush), then free the block. The waveOut path below has its own tail
+// flush — winmm needs real headers, a reset and a close. The caller keeps the
+// drain's device (g_dsDev/g_milesDev) armed until this returns; the lock is
+// taken here.
+static void bink_pending_ring_close(void) {
+    audio_cs_enter();
+    if (g_pendingAudio && g_pendingAudioWrite > g_pendingAudioRead) {
+        if (g_dsDev)
             ds_pending_drain();
-        if (g_pendingAudio) { bink_free(g_pendingAudio); g_pendingAudio = NULL; }
-        g_pendingAudioCap = 0;
-        g_pendingAudioWrite = 0;
-        g_pendingAudioRead = 0;
-        audio_cs_leave();
-        return;
+        else if (g_milesDev)
+            miles_pending_drain();
     }
+    if (g_pendingAudio) { bink_free(g_pendingAudio); g_pendingAudio = NULL; }
+    g_pendingAudioCap = 0;
+    g_pendingAudioWrite = 0;
+    g_pendingAudioRead = 0;
+    audio_cs_leave();
+}
+
+static void bink_audio_output_close(void) {
+    // DirectSound mode: winmm was never opened, so only the ring goes — with
+    // whatever PCM it still holds drained through the device first.
+    if (g_dsDev) { bink_pending_ring_close(); return; }
     if (!g_waveOut) return;
     audio_cs_enter();
     if (!g_waveOut) { audio_cs_leave(); return; }   // re-check under the lock
@@ -231,9 +243,19 @@ static void bink_audio_output_close(void) {
 static BINK_NOINLINE void bink_audio_pending_write(const s16* samples, int numSamples) {
     if (numSamples <= 0) return;
     audio_cs_enter();
+    // A channel-count change (a second handle opening mono vs stereo) changes
+    // every frame's byte stride; the old block cannot follow it, so rebuild
+    // instead of writing the new stride into the old allocation.
+    if (g_pendingAudio && g_pendingAudioChannels != g_waveChannels) {
+        bink_free(g_pendingAudio);
+        g_pendingAudio = NULL;
+        g_pendingAudioWrite = 0;
+        g_pendingAudioRead = 0;
+    }
     if (!g_pendingAudio) {
         g_pendingAudioCap = PENDING_AUDIO_MAX_SAMPLES;
         g_pendingAudio = (s16*)bink_malloc(g_pendingAudioCap * g_waveChannels * sizeof(s16));
+        g_pendingAudioChannels = g_waveChannels;
         g_pendingAudioWrite = 0;
         g_pendingAudioRead = 0;
     }
@@ -276,6 +298,10 @@ static void bink_audio_pending_flush(void) {
         // through the device slots (service/getPos/commit); the drain moves
         // g_pendingAudioRead itself and defers like the write path does.
         ds_pending_drain();
+    } else if (g_milesDev) {
+        // Miles mode: feed the two lock halves through the device vtable
+        // (service/getPos/commit); the drain moves g_pendingAudioRead itself.
+        miles_pending_drain();
     } else {
         avail = g_pendingAudioWrite - g_pendingAudioRead;
         while (avail >= BINK_AUDIO_BUFFER_SAMPLES) {
@@ -1302,30 +1328,27 @@ static BINK_NOINLINE void ds_store_u8(u8* dst, const s16* src, int samples) {
         dst[i] = (u8)((src[i] >> 8) + 128);
 }
 
-// Drain the pending ring into the live DS secondary buffer. Same non-blocking
-// contract as bink_audio_output_write: 1 = everything taken, 0 = defer the
-// remainder to the next flush. The pending ring counts FRAMES (samples per
-// channel) and always holds s16, while the secondary buffer is opened with the
-// TRACK's format (DEVOPEN takes `bits` from the track flags), so an 8-bit track
-// needs one scaled u8 per ring sample rather than a raw byte copy. The DS slots
-// speak BYTES. Called only under g_audioCS.
-static BINK_NOINLINE int ds_pending_drain(void) {
-    BINKDEV_DS* dev = g_dsDev;
+// Shared pending-ring drain for the vtable-driven backends (DirectSound and
+// Miles): fill the device's current writable chunk through service/getPos,
+// convert 8-bit tracks, then commit. `channels` is the device's frame width
+// and `outBytes` the output sample size. Same non-blocking contract as
+// bink_audio_output_write: 1 = everything taken, 0 = defer the remainder.
+// Called only under g_audioCS.
+static BINK_NOINLINE int pending_drain_via(BINKDEV* dev, int channels,
+                                           int outBytes) {
     const s16* src;
-    int outBytes, frameBytes, avail;
-    if (!dev || !dev->dsb) return 1;
-    outBytes = (dev->bits2 == 8) ? 1 : 2;
-    frameBytes = (int)dev->channels * outBytes;
-    if (frameBytes <= 0) return 1;
+    int frameBytes, avail;
+    if (channels <= 0 || outBytes <= 0) return 1;
+    frameBytes = channels * outBytes;
     src = g_pendingAudio + g_pendingAudioRead * g_waveChannels;
     avail = g_pendingAudioWrite - g_pendingAudioRead;
     while (avail > 0) {
         void* p;
         s32 sz;
         int frames;
-        if (!dev->service((BINKDEV*)dev)) break; // paused / nothing consumed / start
-        if (!dev->getPos((BINKDEV*)dev, &p, &sz)) break;
-        if (!p || sz <= 0) break;           // port: getPos ok can still mean failed Lock
+        if (!dev->service(dev)) break;      // paused / nothing consumed / start
+        if (!dev->getPos(dev, &p, &sz)) break;
+        if (!p || sz <= 0) break;           // getPos ok can still mean failed lock
         // Clamp in whole frames: a chunk smaller than one frame writes nothing
         // instead of splitting the frame across two commits.
         frames = avail;
@@ -1334,12 +1357,12 @@ static BINK_NOINLINE int ds_pending_drain(void) {
             frames = sz / frameBytes;
         if (frames <= 0) break;
         if (!g_soundOnOff)
-            memset(p, ds_silence_byte(dev), frames * frameBytes);
+            memset(p, outBytes == 1 ? 0x80 : 0, (size_t)frames * frameBytes);
         else if (outBytes == 1)
-            ds_store_u8((u8*)p, src, frames * (int)dev->channels);
+            ds_store_u8((u8*)p, src, frames * channels);
         else
             memcpy(p, src, (size_t)(frames * frameBytes));
-        dev->commit((BINKDEV*)dev, frames * frameBytes);
+        dev->commit(dev, frames * frameBytes);
         // The ring is interleaved s16, so a frame is g_waveChannels samples:
         // advancing by `frames` alone re-read every later chunk from half the
         // offset it belongs at, which repeats and skips audio whenever one
@@ -1350,6 +1373,14 @@ static BINK_NOINLINE int ds_pending_drain(void) {
         avail -= frames;
     }
     return (avail <= 0);
+}
+
+// DirectSound entry point for the shared drain.
+static BINK_NOINLINE int ds_pending_drain(void) {
+    BINKDEV_DS* dev = g_dsDev;
+    if (!dev || !dev->dsb) return 1;
+    return pending_drain_via((BINKDEV*)dev, (int)dev->channels,
+                             dev->bits2 == 8 ? 1 : 2);
 }
 
 // orig 1002A940 — the sound-system factory BinkSetSoundSystem calls. With
@@ -1583,6 +1614,13 @@ static s32 __stdcall bink_miles_setOnOff(BINKDEV* bdev, s32 mode) {
 // orig 10029610 — free the lock block then the sample; no guards, no clearing.
 static s32 __stdcall bink_miles_close(BINKDEV* bdev) {
     BINKDEV_MILES* dev = (BINKDEV_MILES*)bdev;
+    if (g_milesDev == dev) {
+        // port: Miles closes here, not through bink_audio_output_close, so the
+        // shared ring teardown runs first — its drain commits into the free
+        // half of dev->sample, which must still be alive.
+        bink_pending_ring_close();
+        g_milesDev = NULL;                                   // port: disarm drain
+    }
     g_mss.memFreeLock(dev->lockPtr);                         // orig 10029619
     g_mss.releaseSample(dev->sample);                        // orig 10029623
     return 0;  // orig returns whatever releaseSample leaves in eax
@@ -1643,7 +1681,17 @@ static s32 __stdcall bink_miles_devopen(void* devv, u32 freq, u32 bits,
     g_waveSampleRate = (int)freq;
     g_waveChannels = (int)channels;
     g_soundOnOff = 1;
+    g_milesDev = dev;                        // port: arm the pending-ring drain
     return 1;                               // orig 10029332
+}
+
+// Miles entry point for the shared drain: commit() hands the half to MSS,
+// which lands in _AIL_load_sample_buffer.
+static BINK_NOINLINE int miles_pending_drain(void) {
+    BINKDEV_MILES* dev = (BINKDEV_MILES*)g_milesDev;
+    if (!dev) return 1;
+    return pending_drain_via((BINKDEV*)dev, (int)dev->channels,
+                             dev->bits == 8 ? 1 : 2);
 }
 
 // orig 10028F90 _BinkOpenMiles@4 — HDIGDRIVER factory: remember the driver,
@@ -3575,11 +3623,12 @@ static s32 bink_do_frame_impl(HBINK bink) {
                                     // The device itself is opened by the
                                     // DEVOPEN during BinkOpen (orig
                                     // 10008922); g_waveOut (winmm) / g_dsDev
-                                    // (DirectSound) is the "a sound system is
-                                    // live" switch here.
+                                    // (DirectSound) / g_milesDev (Miles) is the
+                                    // "a sound system is live" switch here.
                                     // Output decoded audio to pending buffer
                                     // (suppressed during BinkGoto catch-up)
-                                    if ((g_waveOut || g_dsDev) && !g_gotoAudioSuppress && trackPcm) {
+                                    if ((g_waveOut || g_dsDev || g_milesDev) &&
+                                        !g_gotoAudioSuppress && trackPcm) {
                                         bink_audio_pending_write(trackPcm, samplesPerChannel);
                                     }
                                 }

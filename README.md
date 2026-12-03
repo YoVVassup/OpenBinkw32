@@ -165,7 +165,7 @@ src/                Реализация (≈18 500 строк)
 tests/              GTest-сьюты + fake_mss32.c (Miles-фикстура)
 tools/
   harness/          test_bink_player, test_dll_api
-  compare/          dct_pcm_dump, dct_vs_ffmpeg.ps1
+  compare/          audio_correctness, make_audio_fixtures, dct_vs_ffmpeg.ps1
   media/            reencode_bik.bat
 third-party/        Тестовые .bik файлы (не в git)
 ffmpeg-install/     FFmpeg-сборка (не в git)

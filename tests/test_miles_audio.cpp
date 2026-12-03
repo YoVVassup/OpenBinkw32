@@ -296,6 +296,69 @@ TEST_F(MilesAudio, EightBitTrackReachesMilesAsScaledPcm) {
 }
 
 // ---------------------------------------------------------------------------
+// Miles closes through bink_miles_close, never through the waveOut/
+// DirectSound ring teardown in bink_audio_output_close, so the close has to
+// drain what the device will still take and free the ring itself. Before the
+// fix the ring (and the decoded tail still in it) outlived every handle for the
+// rest of the process.
+// ---------------------------------------------------------------------------
+TEST_F(MilesAudio, CloseDrainsAndFreesThePendingRing) {
+    pfn_setmemory setMemory = Resolve<pfn_setmemory>("_RADSetMemory@8");
+    ASSERT_NE(setMemory, (pfn_setmemory)NULL) << "missing export _RADSetMemory@8";
+    setMemory((void*)HookMalloc, (void*)HookFree);
+
+    b = Resolve<pfn_open>("_BinkOpen@8")(path, 0);
+    ASSERT_NE(b, (HBINK)NULL);
+
+    // Everything allocated so far belongs to the handle/device; the ring is an
+    // added block, and the biggest one frame 0 creates.
+    std::map<void*, BlockRec> opened;
+    {
+        std::lock_guard<std::mutex> lock(g_memLock);
+        opened = g_memBlocks;
+    }
+
+    void* track = Resolve<pfn_opentrack>("_BinkOpenTrack@8")(b, 0);
+    ASSERT_NE(track, (void*)NULL);
+    ASSERT_EQ(Resolve<pfn_doframe>("_BinkDoFrame@4")(b), 0);
+    bytes = Resolve<pfn_trackdata>("_BinkGetTrackData@8")(track, decoded);
+    Resolve<pfn_closetrack>("_BinkCloseTrack@4")(track);
+    ASSERT_GT(bytes, 0) << "frame 0 produced no PCM";
+
+    // The background 10 ms tick may already have moved the frame out through
+    // the drain, so the ring can be empty by now — it is still allocated, and
+    // freeing it is what this test pins. Its contents are checked below only
+    // through the total the device was handed.
+    void* ring = NULL;
+    size_t ringSize = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_memLock);
+        for (std::map<void*, BlockRec>::iterator it = g_memBlocks.begin();
+             it != g_memBlocks.end(); ++it) {
+            if (opened.count(it->first)) continue;
+            if (it->second.size > ringSize) { ringSize = it->second.size; ring = it->first; }
+        }
+    }
+    ASSERT_NE(ring, (void*)NULL) << "frame 0 allocated no pending ring";
+    ASSERT_GE(ringSize, (size_t)bytes) << "the ring must be able to hold the whole frame";
+
+    // No BinkCopyToBuffer: whatever the tick left behind is this close's tail.
+    Resolve<pfn_close>("_BinkClose@4")(b);
+    b = NULL;
+    setMemory(NULL, NULL);
+
+    bool ringAlive;
+    {
+        std::lock_guard<std::mutex> lock(g_memLock);
+        ringAlive = g_memBlocks.count(ring) != 0;
+    }
+    EXPECT_FALSE(ringAlive) << "BinkClose left the pending ring allocated";
+    EXPECT_EQ(st->loadSnapTotal, bytes)
+        << "every decoded byte must reach _AIL_load_sample_buffer, including the "
+           "close-time tail";
+}
+
+// ---------------------------------------------------------------------------
 // A second BinkOpen while the Miles device — and with it the pending ring — is
 // still alive: mono first, stereo second. DEVOPEN swaps g_waveChannels under a
 // ring that was allocated for one channel, and the ring's byte size cannot
