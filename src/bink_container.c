@@ -327,9 +327,42 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
         } else {
             // Three sequential reads for the track columns (orig hexrays
             // :14469-14488, column order max, rate, id).
-            u32 gotMax = bink->io.read(&bink->io, (int8_t*)-1, bink->TrackMaxSizes, colBytes);
-            u32 gotRate = bink->io.read(&bink->io, (int8_t*)-1, bink->TrackSizes, colBytes);
-            u32 gotId = bink->io.read(&bink->io, (int8_t*)-1, bink->TrackIDs, colBytes);
+            // Chunked reads (64 KiB) for each column, preserving the total
+            // byte counts (gotMax/gotRate/gotId) and short-read semantics.
+            u32 gotMax = 0, gotRate = 0, gotId = 0;
+            {
+                u8* _d = (u8*)bink->TrackMaxSizes;
+                u32 _rem = colBytes;
+                while (gotMax < colBytes && _rem > 0) {
+                    u32 _c = _rem > 65536u ? 65536u : _rem;
+                    u32 _g = bink->io.read(&bink->io, (int8_t*)-1, _d + gotMax, _c);
+                    gotMax += _g;
+                    if (_g != _c) break;
+                    _rem -= _c;
+                }
+            }
+            {
+                u8* _d = (u8*)bink->TrackSizes;
+                u32 _rem = colBytes;
+                while (gotRate < colBytes && _rem > 0) {
+                    u32 _c = _rem > 65536u ? 65536u : _rem;
+                    u32 _g = bink->io.read(&bink->io, (int8_t*)-1, _d + gotRate, _c);
+                    gotRate += _g;
+                    if (_g != _c) break;
+                    _rem -= _c;
+                }
+            }
+            {
+                u8* _d = (u8*)bink->TrackIDs;
+                u32 _rem = colBytes;
+                while (gotId < colBytes && _rem > 0) {
+                    u32 _c = _rem > 65536u ? 65536u : _rem;
+                    u32 _g = bink->io.read(&bink->io, (int8_t*)-1, _d + gotId, _c);
+                    gotId += _g;
+                    if (_g != _c) break;
+                    _rem -= _c;
+                }
+            }
             int shortRead = gotMax != colBytes || gotRate != colBytes ||
                             gotId != colBytes;
             // A short read only proves truncation while NumTracks is a
