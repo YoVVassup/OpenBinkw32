@@ -378,3 +378,19 @@ add_test(NAME audio_internal_rdft_dc COMMAND audio_correctness --internal
     "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_rdft_dc.bik" A3C2A9C5)
 add_test(NAME audio_rdft_fixture COMMAND make_audio_fixtures --check
     "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_rdft_dc.bik")
+
+# Real-content audio pins (only when the (gitignored) third-party files are
+# present). --internal walks the container's audio packets; --api exercises
+# the application-visible track path.
+if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik")
+    add_test(NAME audio_internal_ra2mdre00 COMMAND audio_correctness --internal
+        "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik" 9E728EB8)
+    add_test(NAME audio_api_ra2mdre00 COMMAND audio_correctness --api
+        "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik" CF6929B8)
+endif()
+if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik")
+    add_test(NAME audio_internal_s04yr COMMAND audio_correctness --internal
+        "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik" B0CF6086)
+    add_test(NAME audio_api_s04yr COMMAND audio_correctness --api
+        "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik" F1BA6B86)
+endif()
