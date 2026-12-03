@@ -297,7 +297,7 @@ int bink_audio_init(BINKAUDIO* audio, int sampleRate, int channels, int useDct) 
     // Allocate heap buffers
     int prevSize = BINK_AUDIO_MAX_CHANNELS * audio->overlapLen;
     int coeffsSize = audio->frameLen + 2;
-    int outputSize = BINK_AUDIO_MAX_CHANNELS * audio->frameLen;
+    int outputSize = audio->channels * BINK_AUDIO_MAX_FRAME_LEN;
     // The s16 overlap window is buffer_size/16 bytes = frameLen/16 samples
     // per decoded channel (DCT stereo blends the interleaved stream, i.e.
     // 2*frameLen/16 samples stored across the channels).

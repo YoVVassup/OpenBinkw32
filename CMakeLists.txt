@@ -200,7 +200,8 @@ target_link_libraries(golden_hash PRIVATE kernel32)
 # audio_correctness (tools/audio_walk.c), so ASan instruments the packet
 # parsing and bink_audio_decode themselves rather than a loaded DLL.
 add_executable(fuzz tools/fuzz/fuzz.c tools/fuzz/decode_only.c
-                    tools/fuzz/audio_only.c tools/audio_walk.c ${SOURCES})
+                    tools/fuzz/audio_only.c tools/fuzz/audio_decode_fuzz.c
+                    tools/audio_walk.c ${SOURCES})
 target_include_directories(fuzz PRIVATE include tools)
 target_compile_definitions(fuzz PRIVATE
     _CRT_SECURE_NO_WARNINGS

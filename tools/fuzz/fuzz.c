@@ -29,6 +29,7 @@
 /* Decoder-only smoke modes: video in decode_only.c, audio in audio_only.c. */
 int decode_only(const char* path);
 int decode_audio(const char* path);
+int fuzz_audio_decode(int iters, unsigned seed);
 
 typedef void*  (__stdcall *PFN_Open)(const char*, unsigned);
 typedef int    (__stdcall *PFN_Close)(void*);
@@ -426,6 +427,14 @@ int main(int argc, char** argv) {
         return decode_only(argv[2]);
     if (argc == 3 && strcmp(argv[1], "--decode-audio") == 0)
         return decode_audio(argv[2]);
+    if (argc >= 2 && strcmp(argv[1], "--fuzz-audio-decode") == 0) {
+        int iters = 10;
+        unsigned seed = 0xB1A5u;
+        if (argc >= 3) iters = atoi(argv[2]);
+        if (iters < 1) iters = 1;
+        if (argc >= 4) seed = (unsigned)strtoul(argv[3], NULL, 0);
+        return fuzz_audio_decode(iters, seed);
+    }
     if (argc >= 2 && strcmp(argv[1], "--child") == 0) {
         if (argc < 5) { printf("usage: fuzz --child <dll> <bik> <res>\n"); return 2; }
         return child_main(argv[2], argv[3], argv[4]);
@@ -600,6 +609,7 @@ int main(int argc, char** argv) {
     printf("usage:\n  fuzz --child <dll> <bik> <resfile>\n"
            "  fuzz --campaign <corpus_dir> <our_dll> <orig_dll> [iters] [seed]\n"
            "  fuzz --decode-only <bik>     (video frames)\n"
-           "  fuzz --decode-audio <bik>    (audio container walk + bink_audio_*)\n");
+           "  fuzz --decode-audio <bik>    (audio container walk + bink_audio_*)\n"
+           "  fuzz --fuzz-audio-decode [iters] [seed]  (structured bitstream fuzzer)\n");
     return 2;
 }
