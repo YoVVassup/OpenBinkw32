@@ -855,12 +855,8 @@ TEST(BinkBlit, NegativeXYDropsOffscreenPixels) {
 // ============================================================================
 
 TEST(BinkBlit, CopyToBufferRectMatchesCopyToBuffer) {
-    typedef s32 (__stdcall *rect_fn)(HBINK, void*, s32, s32, s32, s32,
-                                     s32, s32, s32, s32, s32);
-    HMODULE h = LoadLibraryA("binkw32.dll");
-    ASSERT_NE(h, (HMODULE)NULL);
-    rect_fn pRect = (rect_fn)GetProcAddress(h, "_BinkCopyToBufferRect@44");
-    if (!pRect) { SUCCEED() << "not exported"; return; }
+    // Use the linked import rather than LoadLibrary so the test does not depend
+    // on binkw32.dll being on PATH / next to the test binary (CI layout).
 
     HBINK b = OpenFilled("test_rect.bik", 200, 100, 160);
     ASSERT_NE(b, (HBINK)NULL);
@@ -872,12 +868,12 @@ TEST(BinkBlit, CopyToBufferRectMatchesCopyToBuffer) {
     ASSERT_NE(c, (u8*)NULL);
 
     EXPECT_EQ(BinkCopyToBuffer(b, a, pitch, 4, 0, 0, BINKSURFACE565), 0);
-    EXPECT_EQ(pRect(b, c, pitch, 4, 0, 0, 0, 0, 4, 4, BINKSURFACE565), 0);
+    EXPECT_EQ(BinkCopyToBufferRect(b, c, pitch, 4, 0, 0, 0, 0, 4, 4, BINKSURFACE565), 0);
     EXPECT_EQ(memcmp(a, c, pitch * 4), 0);
 
     // Null handle / null buffer must both bail out with 0.
-    EXPECT_EQ(pRect(NULL, a, pitch, 4, 0, 0, 0, 0, 4, 4, BINKSURFACE565), 0);
-    EXPECT_EQ(pRect(b, NULL, 0, 0, 0, 0, 0, 0, 0, 0, BINKSURFACE565), 0);
+    EXPECT_EQ(BinkCopyToBufferRect(NULL, a, pitch, 4, 0, 0, 0, 0, 4, 4, BINKSURFACE565), 0);
+    EXPECT_EQ(BinkCopyToBufferRect(b, NULL, 0, 0, 0, 0, 0, 0, 0, 0, BINKSURFACE565), 0);
 
     free(a);
     free(c);
