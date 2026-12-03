@@ -12,7 +12,7 @@ jobs:
   # Windows is the target platform: MSVC x86 builds binkw32 and runs the tests.
   build-test:
     name: windows-msvc-x86
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
 
@@ -29,11 +29,22 @@ jobs:
         shell: bash
         run: ctest --test-dir "$BUILD_DIR" -C Release --output-on-failure
 
+      - name: Upload build artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-msvc-x86
+          path: |
+            build/Release/*.exe
+            build/Release/*.dll
+            build/Release/*.lib
+          if-no-files-found: warn
+
   # Video-only decode smoke. Builds just the fuzz tool (no gtest fetch).
   # Plain MSVC Debug by default; set repo variable FUZZ_ASAN=1 for ASan.
   fuzz-smoke:
     name: fuzz-smoke (windows, decode-only)
-    runs-on: windows-latest
+    runs-on: windows-2022
     env:
       FUZZ_ASAN: ${{ vars.FUZZ_ASAN || '0' }}
     steps:
@@ -60,7 +71,7 @@ jobs:
           SEEDS="tests/fixtures"
 
           [ -f "$BIN" ] || { echo "::error::missing $BIN"; exit 1; }
-          compgen -G "$SEEDS/*.bik" > /dev/null || {
+          ls "$SEEDS"/*.bik >/dev/null 2>&1 || {
             echo "::error::no .bik fixtures in $SEEDS"; exit 1; }
 
           failures=0
@@ -98,3 +109,13 @@ jobs:
           done
 
           [ "$failures" -eq 0 ] || { echo "::error::$failures malformed input(s) failed"; exit 1; }
+
+      - name: Upload fuzz artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-smoke
+          path: |
+            build/Debug/fuzz.exe
+            build/Debug/*.dll
+          if-no-files-found: warn
