@@ -43,6 +43,7 @@ set(UNIT_TEST_SOURCES
     test_video_decoder.cpp
     test_rdft.cpp
     test_audio.cpp
+    test_audio_walk.cpp
     test_vlc.cpp
     test_config.cpp
     test_video.cpp
@@ -64,6 +65,7 @@ set(UNIT_TEST_IMPL_SOURCES
     ${CMAKE_SOURCE_DIR}/src/bink_config.c
     ${CMAKE_SOURCE_DIR}/src/binkw32.c
     ${CMAKE_SOURCE_DIR}/src/bink_ffmpeg.c
+    ${CMAKE_SOURCE_DIR}/tools/audio_walk.c
 )
 
 add_executable(openbinkw32_tests
@@ -71,7 +73,7 @@ add_executable(openbinkw32_tests
     ${UNIT_TEST_IMPL_SOURCES}
 )
 
-target_include_directories(openbinkw32_tests PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_include_directories(openbinkw32_tests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/tools)
 target_compile_definitions(openbinkw32_tests PRIVATE
     _CRT_SECURE_NO_WARNINGS
     BINK_STATIC_BUILD

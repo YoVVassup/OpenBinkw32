@@ -14,6 +14,10 @@
 
 #include "binkw32.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define AUDIO_WALK_MAX_TRACKS 32
 
 typedef struct {
@@ -45,5 +49,9 @@ typedef void (*AUDIO_WALK_PCM)(void* user, int track, int samples,
 int audio_walk(const char* path, int maxFrames, int track,
                AUDIO_WALK_READY on_ready, AUDIO_WALK_PCM on_pcm,
                void* user, AUDIO_WALK_RESULT* res);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
