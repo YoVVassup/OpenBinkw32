@@ -371,8 +371,19 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
         }
     }
 
-    // Read frame index table
-    u32 indexSize = (hdr.NumFrames2 + 1) * 4;
+    // Read frame index table.
+    //
+    // Guard against integer overflow / absurd counts (hostile input): a
+    // NumFrames2 that wraps or asks for more than 256 MiB of index is not a
+    // real frame count. Fail the open instead of attempting a huge alloc/read.
+    u32 indexSize;
+    if (hdr.NumFrames2 > 0x03FFFFFFu) {
+        BinkSetError("Out of memory.");
+        container_free_track_columns(bink);
+        container_io_close(bink);
+        return 0;
+    }
+    indexSize = (hdr.NumFrames2 + 1u) * 4u;
     u32 dataStart = headerSize + indexSize;
     
 
@@ -402,8 +413,21 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
     // rest of the codebase reads the named FrameOffsets field.
     if (fromMem) {
         memcpy(bink->FrameOffsets, mem + 44 + bink->NumTracks * 12, indexSize);
-    } else if (bink->io.read(&bink->io, (int8_t*)-1, bink->FrameOffsets, indexSize) != indexSize &&
-               !bogusTrackBlock) {
+    } else {
+        // Chunked read (64 KiB) so a hostile/truncated index is consumed in
+        // bounded pieces instead of one giant io->read; semantics (total bytes
+        // read vs indexSize, bogusTrackBlock exception) are unchanged.
+        u32 _read = 0;
+        u8* _dst = (u8*)bink->FrameOffsets;
+        int _short = 0;
+        while (_read < indexSize) {
+            u32 _chunk = indexSize - _read;
+            if (_chunk > 65536u) _chunk = 65536u;
+            u32 _got = bink->io.read(&bink->io, (int8_t*)-1, _dst + _read, _chunk);
+            if (_got != _chunk) { _short = 1; _read += _got; break; }
+            _read += _got;
+        }
+        if (_short && _read != indexSize && !bogusTrackBlock) {
         // The frame index table is cut short: the offsets past EOF would be
         // fabricated zeros, so fail the open like every other truncated read.
         // Exception: when the bogus track block above already parked the I/O
@@ -415,6 +439,7 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
         container_free_track_columns(bink);
         container_io_close(bink);
         return 0;
+        }
     }
     // orig keeps the frame-index pointer at +268 (u[67]) — sub_10008AF0
     // (:14793/:14800) indexes through it. We read the named field, but the
