@@ -76,6 +76,8 @@ jobs:
 
           failures=0
           for f in "$SEEDS"/*.bik; do
+            # Malformed fixtures are exercised separately below; skip them here.
+            case "$(basename "$f")" in bik_malformed_*) continue ;; esac
             # --decode-only walks video frames; --decode-audio walks the
             # container's audio packets and decodes every track (RDFT + DCT).
             for mode in --decode-only --decode-audio; do
