@@ -36,22 +36,16 @@ int fuzz_audio_decode(int iters, unsigned seed) {
             memset(&au, 0, sizeof(au));
             if (!bink_audio_init(&au, rates[r], channels[c], dcts[d])) continue;
 
-            memset(buf, 0, sizeof(buf));
-            /* edge-case packet sizes (0..8 covers the 4-byte header boundary) */
-            for (sz = 0; sz <= 8; sz++)
+            /* edge-case sizes (0..8) plus random packets up to 512 bytes */
+            for (sz = 0; sz <= 8; sz++) {
+                for (int j = 0; j < sz; j++) buf[j] = 0;
                 bink_audio_decode(&au, buf, sz);
-
-            /* random packets */
-            for (k = 0; k < 32; k++) {
-                sz = (int)(rnd() % 257);
+            }
+            for (k = 0; k < 33; k++) {
+                sz = (int)(rnd() % 513);
                 for (int j = 0; j < sz; j++) buf[j] = (unsigned char)(rnd() & 0xff);
                 bink_audio_decode(&au, buf, sz);
             }
-
-            /* a longer random packet to stress block loops */
-            sz = 512;
-            for (int j = 0; j < sz; j++) buf[j] = (unsigned char)(rnd() & 0xff);
-            bink_audio_decode(&au, buf, sz);
 
             bink_audio_free(&au);
         }
