@@ -38,7 +38,7 @@ jobs:
             build/Release/*.exe
             build/Release/*.dll
             build/Release/*.lib
-          if-no-files-found: warn
+          if-no-files-found: ignore
 
   # Video-only decode smoke. Builds just the fuzz tool (no gtest fetch).
   # Plain MSVC Debug by default; set repo variable FUZZ_ASAN=1 for ASan.
@@ -59,7 +59,7 @@ jobs:
           echo "builder: MSVC Debug, ENABLE_ASAN=$asan"
           cmake -S . -B "$BUILD_DIR" -G "Visual Studio 17 2022" -A Win32 \
             -DBUILD_TESTS=OFF -DENABLE_ASAN="$asan"
-          cmake --build "$BUILD_DIR" --config Debug --target fuzz audio_correctness --parallel
+          cmake --build "$BUILD_DIR" --config Debug --target fuzz audio_correctness openbinkw32 --parallel
 
       - name: Fuzz smoke (decode fixtures; fail on error/timeout)
         shell: bash
@@ -148,4 +148,4 @@ jobs:
           path: |
             build/Debug/fuzz.exe
             build/Debug/*.dll
-          if-no-files-found: warn
+          if-no-files-found: ignore
