@@ -59,7 +59,7 @@ jobs:
           echo "builder: MSVC Debug, ENABLE_ASAN=$asan"
           cmake -S . -B "$BUILD_DIR" -G "Visual Studio 17 2022" -A Win32 \
             -DBUILD_TESTS=OFF -DENABLE_ASAN="$asan"
-          cmake --build "$BUILD_DIR" --config Debug --target fuzz --parallel
+          cmake --build "$BUILD_DIR" --config Debug --target fuzz audio_correctness --parallel
 
       - name: Fuzz smoke (decode fixtures; fail on error/timeout)
         shell: bash
@@ -109,6 +109,34 @@ jobs:
           done
 
           [ "$failures" -eq 0 ] || { echo "::error::$failures malformed input(s) failed"; exit 1; }
+
+      - name: Fuzz audio decode (structured bitstreams)
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
+        run: |
+          set -euo pipefail
+          BIN="$BUILD_DIR/Debug/fuzz.exe"
+          rc=0
+          timeout 60 "$BIN" --fuzz-audio-decode 5 0xB1A5 || rc=$?
+          if [ "$rc" -eq 124 ]; then echo "::error::timeout"; exit 1; fi
+          if [ "$rc" -ne 0 ]; then echo "::error::fuzz-audio-decode failed ($rc)"; exit 1; fi
+          echo "ok: fuzz-audio-decode"
+
+      - name: Audio correctness smoke (committed fixtures)
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="$BUILD_DIR/Debug/audio_correctness.exe"
+          [ -f "$BIN" ] || { echo "::error::missing $BIN"; exit 1; }
+          for f in tests/fixtures/bik_dct_dc.bik tests/fixtures/bik_rdft_dc.bik tests/fixtures/bik_gray_flag.bik; do
+            [ -f "$f" ] || continue
+            rc=0
+            timeout 60 "$BIN" --internal "$f" >/dev/null 2>&1 || rc=$?
+            if [ "$rc" -eq 124 ]; then echo "::error::timeout: $f"; exit 1; fi
+            if [ "$rc" -ne 0 ]; then echo "::error::audio_correctness failed ($rc): $f"; exit 1; fi
+            echo "ok: audio_correctness --internal $f"
+          done
 
       - name: Upload fuzz artifacts
         if: always()
