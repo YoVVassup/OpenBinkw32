@@ -90,6 +90,8 @@ jobs:
             timeout 30 "$BIN" --decode-audio "$f" || rc=$?
             if [ "$rc" -eq 124 ]; then
               echo "::error::timeout: --decode-audio $f"; failures=$((failures + 1))
+            elif [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then
+              echo "::error::crash (rc=$rc): --decode-audio $f"; failures=$((failures + 1))
             else
               echo "ok (rc=$rc): --decode-audio $f"
             fi
