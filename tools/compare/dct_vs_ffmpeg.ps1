@@ -30,6 +30,7 @@ if (-not $Dump) { $Dump = Join-Path $repo 'build\Release\audio_correctness.exe' 
 if (-not (Test-Path $Dump)) { throw "audio_correctness.exe not found at $Dump (build target audio_correctness)" }
 if (-not (Test-Path $FFmpeg)) { throw "ffmpeg not found at $FFmpeg" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+Remove-Item (Join-Path $OutDir 'mismatches.log') -ErrorAction SilentlyContinue
 
 # The tool links the FFmpeg decoder when built with USE_FFMPEG, so it needs
 # those DLLs on the path. They live in the project's ffmpeg-install/bin (the
@@ -93,6 +94,11 @@ foreach ($file in $Files) {
         if ($LASTEXITCODE -ne 0 -or -not $line) {
             Write-Warning "dump failed: $file track $t"; $failures++; continue
         }
+        $crc = ''
+        if ($line -match 'crc=([0-9A-Fa-f]+)') { $crc = $Matches[1] }
+        $dct = -1
+        if ($line -match 'dct=(\d)') { $dct = [int]$Matches[1] }
+        $kind = if ($dct -eq 1) { 'DCT' } elseif ($dct -eq 0) { 'RDFT' } else { '?' }
         # -y: without it a re-run hits FFmpeg's "File exists. Overwrite?" prompt
         # and waits on stdin forever; -nostdin makes that impossible even when
         # stdin is a live pipe (background/CI runs).
@@ -110,13 +116,24 @@ foreach ($file in $Files) {
         $status = if ($over2 -eq 0) { 'OK  ' }
                   elseif ($over2 * 100000 -le $n) { 'OK* ' }
                   else { 'DIFF' }
-        if ($status -eq 'DIFF') { $failures++ }
-        Write-Host ("{0} {1} t{2}: {3}  ours={4} ff={5} nonzero={6} over2={7} maxabs={8} mean={9}" -f `
-            $status, $base, $t, $line.Trim(), $p[0], $p[1], $p[3], $over2, $p[4], $p[5])
+        if ($status -eq 'DIFF') {
+            $failures++
+            $mismatchLine = "{0} {1} t{2} kind={3} crc={4} ours={5} ff={6} nonzero={7} over2={8} maxabs={9} mean={10}" -f `
+                $status, $base, $t, $kind, $crc, $p[0], $p[1], $p[3], $over2, $p[4], $p[5]
+            Add-Content -Path (Join-Path $OutDir 'mismatches.log') -Value $mismatchLine
+        }
+        Write-Host ("{0} {1} t{2} ({3}): {4}  ours={5} ff={6} nonzero={7} over2={8} maxabs={9} mean={10}" -f `
+            $status, $base, $t, $kind, $line.Trim(), $p[0], $p[1], $p[3], $over2, $p[4], $p[5])
     }
 }
 
 $env:PATH = $oldPath
-if ($failures) { Write-Host "`n$failures track(s) exceeded the noise budget"; exit 1 }
+$mismatchLog = Join-Path $OutDir 'mismatches.log'
+if ($failures) {
+    Write-Host "`n$failures track(s) exceeded the noise budget"
+    if (Test-Path $mismatchLog) { Write-Host "mismatch details: $mismatchLog" }
+    exit 1
+}
+if (Test-Path $mismatchLog) { Remove-Item $mismatchLog -ErrorAction SilentlyContinue }
 Write-Host "`nall tracks within the noise budget (|diff|<=2, or <=0.001% of samples past it)"
 exit 0
