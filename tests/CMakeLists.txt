@@ -99,6 +99,7 @@ set_source_files_properties(
     PROPERTIES COMPILE_OPTIONS "/arch:IA32"
 )
 target_link_libraries(openbinkw32_tests PRIVATE GTest::gtest_main kernel32 user32 winmm)
+target_link_options(openbinkw32_tests PRIVATE /SAFESEH:NO)
 bink_release_symbols(openbinkw32_tests)
 
 # bink_ffmpeg.c compiles to an empty TU without USE_FFMPEG (it is fully

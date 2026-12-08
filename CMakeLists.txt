@@ -245,6 +245,7 @@ target_compile_definitions(fuzz PRIVATE
 )
 target_compile_options(fuzz PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:/W3 /WX- >)
 target_link_libraries(fuzz PRIVATE kernel32 user32 winmm)
+target_link_options(fuzz PRIVATE /SAFESEH:NO)
 bink_copy_asan_runtime(fuzz)
 
 # Audio-correctness tool. Links the sources directly (like the unit tests), so
@@ -263,6 +264,7 @@ target_compile_definitions(audio_correctness PRIVATE
 )
 target_compile_options(audio_correctness PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:/W3 /WX- >)
 target_link_libraries(audio_correctness PRIVATE kernel32 user32 winmm)
+target_link_options(audio_correctness PRIVATE /SAFESEH:NO)
 if(USE_FFMPEG AND FFMPEG_DIR)
     target_include_directories(audio_correctness PRIVATE ${FFMPEG_DIR}/include)
     target_compile_definitions(audio_correctness PRIVATE USE_FFMPEG)
