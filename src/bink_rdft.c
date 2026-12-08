@@ -53,26 +53,32 @@ void bink_rdft(int n, int isgn, float* a, int* ip, float* w)
         } else if (n == 4) {
             cftfsub_masm(n, a, ip + 2, nw, w);
         }
-        __asm {
-            mov   eax, dword ptr [a]
-            fld   dword ptr [eax]       ; a[0]
-            fsub  dword ptr [eax + 4]   ; a[0]-a[1]
-            fld   dword ptr [eax]       ; a[0]
-            fadd  dword ptr [eax + 4]   ; a[0]+a[1]
-            fstp  dword ptr [eax]       ; a[0] = sum
-            fstp  dword ptr [eax + 4]   ; a[1] = diff
+        {
+            float* ap = a;
+            __asm {
+                mov   eax, dword ptr [ap]
+                fld   dword ptr [eax]       ; a[0]
+                fsub  dword ptr [eax + 4]   ; a[0]-a[1]
+                fld   dword ptr [eax]       ; a[0]
+                fadd  dword ptr [eax + 4]   ; a[0]+a[1]
+                fstp  dword ptr [eax]       ; a[0] = sum
+                fstp  dword ptr [eax + 4]   ; a[1] = diff
+            }
         }
     } else {
-        __asm {
-            mov   eax, dword ptr [a]
-            fld   dword ptr [eax]
-            fsub  dword ptr [eax + 4]
-            fmul  dword ptr [half_f]
-            fst   dword ptr [eax + 4]
-            fld   dword ptr [eax]
-            fsub  st(0), st(1)
-            fstp  dword ptr [eax]
-            fstp  st(0)
+        {
+            float* ap = a;
+            __asm {
+                mov   eax, dword ptr [ap]
+                fld   dword ptr [eax]
+                fsub  dword ptr [eax + 4]
+                fmul  dword ptr [half_f]
+                fst   dword ptr [eax + 4]
+                fld   dword ptr [eax]
+                fsub  st(0), st(1)
+                fstp  dword ptr [eax]
+                fstp  st(0)
+            }
         }
         if (n > 4) {
             rftbsub(n, a, nc, w, nw);
