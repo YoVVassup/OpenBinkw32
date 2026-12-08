@@ -110,7 +110,8 @@ target_compile_definitions(openbinkw32 PRIVATE
     BINK_STATIC_BUILD
 )
 if(ENABLE_ASAN)
-    target_compile_options(openbinkw32 PRIVATE /W3 /WX-)
+    target_compile_options(openbinkw32 PRIVATE
+        $<$<COMPILE_LANGUAGE:C,CXX>:/W3 /WX- /fsanitize=address /Zi>)
     target_link_options(openbinkw32 PRIVATE /DEBUG)
 else()
     # C/C++-only: masm.targets forwards AdditionalOptions to ml.exe, which has
