@@ -99,6 +99,38 @@ cd build\Release
 .\test_bink_player.exe "E:\Git\openbinkw32\third-party\ra2mdre00.bik" 120
 ```
 
+### Аудио: golden PCM и audio_correctness
+
+`tools/compare/audio_correctness.c` — утилита для проверки аудио-декодера:
+
+- `--api` — ходит через публичный API (`BinkOpenTrack` + `BinkGetTrackData`),
+  хэширует PCM, который получает приложение. Видит только треки, проходящие
+  gate `0x8000` (DCT-треки отклоняются).
+- `--internal` — читает аудио-пакеты из контейнера напрямую и гонит их
+  через `bink_audio_*`, хэширует все декодированные сэмплы. Единственный путь
+  для DCT-треков.
+- `--dump OUT.pcm` — записывает сырой interleaved s16le поток (только с
+  `--internal` и `--track N`).
+
+Закоммиченные golden PCM-файлы (`tests/golden/*.pcm`) — эталонный вывод
+оригинальной DLL, проверенный `audio_diff` (bit-exact). C++-тесты
+`AudioGolden.*` в `openbinkw32_tests` сверяют декодер с ними байт-в-байт.
+
+```powershell
+cmake --build build --config Release --target openbinkw32_tests
+cd build\tests\Release
+.\openbinkw32_tests.exe --gtest_filter="AudioGolden.*"
+```
+
+### CI (GitHub Actions)
+
+Workflow `.github/workflows/ci.yml` запускает две джобы:
+
+- **build-test** (windows-2022): сборка Release, полный `ctest` (включая
+  golden PCM-тесты и audio_diff при наличии orig DLL).
+- **fuzz-smoke**: сборка Debug с ASan, фаззинг-смоук на закоммиченных
+  фикстурах, проверка `audio_correctness` на всех committed `.bik`.
+
 ### Сравнение с оригиналом (cmp8)
 
 `tools/compare/` содержит утилиты для байт-в-байт сверки с orig 1.0q
@@ -188,9 +220,13 @@ src/                Реализация (≈18 500 строк)
   bink_video.c      Заглушка BinkDoFramePlane: YUV-плоскости, серый кадр
   bink_ffmpeg.c     FFmpeg-бэкенд (полностью #ifdef USE_FFMPEG)
 tests/              GTest-сьюты + fake_mss32.c (Miles-фикстура)
+  golden/           Эталонные PCM-файлы (оригинальная DLL, bit-exact)
+  test_audio_golden.cpp  Сверка декодера с golden PCM
 tools/
   harness/          test_bink_player, test_dll_api
-  compare/          audio_correctness, make_audio_fixtures, dct_vs_ffmpeg.ps1
+  compare/          audio_correctness (--api/--internal/--dump), make_audio_fixtures,
+                    audio_diff, cmp8, golden_hash, frame_dump, frame_oracle.py,
+                    dct_vs_ffmpeg.ps1
   media/            reencode_bik.bat
 third-party/        Тестовые .bik файлы (ra2mdre00.bik, s04yr-0.bik — в git)
 ffmpeg-install/     FFmpeg-сборка (не в git)
