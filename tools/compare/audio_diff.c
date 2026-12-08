@@ -2,7 +2,12 @@
 //
 // Usage: audio_diff <our.dll> <file.bik> [orig.dll]
 //   orig.dll defaults to BINK_ORIG_DLL env var, then common install paths.
-// Exits 0 on bit-exact match, 1 on first mismatch, 2 on usage/setup error.
+// Exits 0 on bit-exact match, 1 on mismatch, 2 on usage/setup error.
+//
+// Every mismatching sample is counted (the walk does not stop at the first
+// one): the first few are printed with their location so a residual drift
+// can be located, and the tail line reports the total so two candidate
+// kernels can be compared by diff count, not just pass/fail.
 
 #include <windows.h>
 #include <stdio.h>
@@ -88,7 +93,21 @@ int main(int argc, char** argv) {
         tm[t] = m_ot(bm, (int)t);
     }
 
+    /* AUDIO_DIFF_DUMP=<prefix> writes <prefix>.ours.pcm / <prefix>.orig.pcm
+       (s16le, frames back to back) for offline localisation of a drift. */
+    const char* dumpPrefix = getenv("AUDIO_DIFF_DUMP");
+    FILE* fO = NULL;
+    FILE* fM = NULL;
+    if (dumpPrefix && *dumpPrefix) {
+        char path[1024];
+        snprintf(path, sizeof path, "%s.ours.pcm", dumpPrefix);
+        fO = fopen(path, "wb");
+        snprintf(path, sizeof path, "%s.orig.pcm", dumpPrefix);
+        fM = fopen(path, "wb");
+    }
+
     int fails = 0;
+    unsigned long long diffs = 0, samples = 0;
     for (unsigned i = 0; i < frames; i++) {
         if (o_do(bo) != 0 || m_do(bm) != 0) {
             fprintf(stderr, "DoFrame failed at %u\n", i);
@@ -103,15 +122,22 @@ int main(int argc, char** argv) {
                         t, i, bo_bytes, bm_bytes);
                 fails = 1; goto done;
             }
+            if (bo_bytes > 0) samples += (unsigned)bo_bytes / 2;
+            if (fO && fM && bo_bytes > 0) {
+                fwrite(bufO, 1, (size_t)bo_bytes, fO);
+                fwrite(bufM, 1, (size_t)bo_bytes, fM);
+            }
             if (bo_bytes > 0 && memcmp(bufO, bufM, bo_bytes) != 0) {
                 for (int k = 0; k + 1 < bo_bytes; k += 2) {
                     if (((unsigned char*)bufO)[k]     != ((unsigned char*)bufM)[k] ||
                         ((unsigned char*)bufO)[k + 1] != ((unsigned char*)bufM)[k + 1]) {
-                        fprintf(stderr, "DIFF track=%u frame=%u sample=%d: ours=%04X orig=%04X\n",
-                                t, i, k / 2,
-                                ((unsigned char*)bufO)[k] | (((unsigned char*)bufO)[k + 1] << 8),
-                                ((unsigned char*)bufM)[k] | (((unsigned char*)bufM)[k + 1] << 8));
-                        fails = 1; goto done;
+                        if (diffs < 8)
+                            fprintf(stderr, "DIFF track=%u frame=%u sample=%d gidx=%llu: ours=%04X orig=%04X\n",
+                                    t, i, k / 2, (unsigned long long)(samples + k / 2),
+                                    ((unsigned char*)bufO)[k] | (((unsigned char*)bufO)[k + 1] << 8),
+                                    ((unsigned char*)bufM)[k] | (((unsigned char*)bufM)[k + 1] << 8));
+                        diffs++;
+                        fails = 1;
                     }
                 }
             }
@@ -124,10 +150,16 @@ done:
         if (to[t] && o_ct) o_ct(to[t]);
         if (tm[t] && m_ct) m_ct(tm[t]);
     }
+    if (fO) fclose(fO);
+    if (fM) fclose(fM);
     free(to); free(tm); free(bufO); free(bufM);
     if (o_close) o_close(bo);
     if (m_close) m_close(bm);
 
-    if (!fails) printf("audio_diff: %u track(s), %u frame(s) - bit-exact OK\n", nt, frames);
+    if (!fails)
+        printf("audio_diff: %u track(s), %u frame(s), %llu sample(s) - bit-exact OK\n",
+               nt, frames, samples);
+    else
+        fprintf(stderr, "audio_diff: %llu of %llu sample(s) differ\n", diffs, samples);
     return fails ? 1 : 0;
 }

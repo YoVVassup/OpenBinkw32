@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(openbinkw32 LANGUAGES C CXX)
+project(openbinkw32 LANGUAGES C CXX ASM_MASM)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
@@ -27,7 +27,9 @@ option(ENABLE_ASAN "Enable AddressSanitizer (MSVC /fsanitize=address)" OFF)
 
 if(ENABLE_ASAN)
     # Global instrumentation for all targets (DLL, tests, tools).
-    add_compile_options(/fsanitize=address /Zi)
+    # Guarded by language: MASM (the src/*.asm rdft kernels) rejects MSVC
+    # compiler switches with A1013, and VS passes target options to every source.
+    add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/fsanitize=address /Zi>)
     # ASan runtime is linked automatically from instrumented objects; passing
     # /fsanitize=address to the linker is not a recognized MSVC link option.
     add_link_options(/DEBUG)
@@ -60,12 +62,26 @@ function(bink_copy_asan_runtime target)
     endif()
 endfunction()
 
+# rdft butterfly kernels: MASM transcriptions of orig binkw32 1.0q, needed
+# because the x87 evaluation order (which intermediates stay unrounded) cannot
+# be expressed in C. src/bink_rdft.c only declares them, so every target that
+# compiles it needs exactly these objects - keep the list here, not per-target.
+set(BINK_RDFT_ASM_SOURCES
+    ${CMAKE_SOURCE_DIR}/src/cftb1st.asm
+    ${CMAKE_SOURCE_DIR}/src/rftfsub.asm
+    ${CMAKE_SOURCE_DIR}/src/rftbsub.asm
+    ${CMAKE_SOURCE_DIR}/src/bitrv2.asm
+    ${CMAKE_SOURCE_DIR}/src/cft_old.asm
+)
+
 set(SOURCES
     src/binkw32.c
     src/bink_container.c
     src/bink_video.c
     src/bink_audio.c
     src/bink_rdft.c
+    src/bink_rdft_orig.c
+    ${BINK_RDFT_ASM_SOURCES}
     src/bink_blit.c
     src/bink_bitstream.c
     src/bink_huffman.c
@@ -92,10 +108,14 @@ target_compile_definitions(openbinkw32 PRIVATE
     BINK_STATIC_BUILD
 )
 if(ENABLE_ASAN)
-    target_compile_options(openbinkw32 PRIVATE /W3 /WX- /fsanitize=address /Zi)
+    target_compile_options(openbinkw32 PRIVATE
+        $<$<COMPILE_LANGUAGE:C,CXX>:/W3 /WX- /fsanitize=address /Zi>)
     target_link_options(openbinkw32 PRIVATE /DEBUG)
 else()
-    target_compile_options(openbinkw32 PRIVATE /W3 /WX- /GL $<$<CONFIG:Release>:/Zi>)
+    # C/C++-only: masm.targets forwards AdditionalOptions to ml.exe, which has
+    # no /W3, /WX- or /GL (A1013). /Zi is valid for both.
+    target_compile_options(openbinkw32 PRIVATE
+        $<$<COMPILE_LANGUAGE:C,CXX>:/W3 /WX- /GL> $<$<CONFIG:Release>:/Zi>)
     # LTO: lets MSVC inline the cross-TU hot chain
     # GET_HUFF -> bink_vlc_decode -> bink_bs_read_bit (called millions of times
     # per frame on bit-bound bundle/DCT reads).
@@ -213,7 +233,7 @@ target_compile_definitions(fuzz PRIVATE
     _CRT_SECURE_NO_WARNINGS
     BINK_STATIC_BUILD
 )
-target_compile_options(fuzz PRIVATE /W3 /WX-)
+target_compile_options(fuzz PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:/W3 /WX- >)
 target_link_libraries(fuzz PRIVATE kernel32 user32 winmm)
 bink_copy_asan_runtime(fuzz)
 
@@ -231,7 +251,7 @@ target_compile_definitions(audio_correctness PRIVATE
     _CRT_SECURE_NO_WARNINGS
     BINK_STATIC_BUILD
 )
-target_compile_options(audio_correctness PRIVATE /W3 /WX-)
+target_compile_options(audio_correctness PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:/W3 /WX- >)
 target_link_libraries(audio_correctness PRIVATE kernel32 user32 winmm)
 if(USE_FFMPEG AND FFMPEG_DIR)
     target_include_directories(audio_correctness PRIVATE ${FFMPEG_DIR}/include)
@@ -291,4 +311,35 @@ if(BUILD_TESTS AND EXISTS "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik")
     # Decode a short frame window through the DLL (30 frames, no bench/tail).
     add_test(NAME test_bink_player
         COMMAND test_bink_player "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik" 5 30)
+endif()
+
+# Bit-exact PCM audio differential testing: our DLL vs the original 1.0q DLL.
+set(BINK_ORIG_DLL "" CACHE FILEPATH "Path to the original binkw32_1.0q.dll")
+if(NOT BINK_ORIG_DLL)
+    foreach(_cand
+            "$ENV{BINK_ORIG_DLL}"
+            "E:/Git/Proxy_Bink32w/Real/binkw32_1.0q.dll"
+            "I:/Git/Proxy_Bink32w/Real/binkw32_1.0q.dll")
+        if(_cand AND EXISTS "${_cand}")
+            set(BINK_ORIG_DLL "${_cand}" CACHE FILEPATH "Path to the original binkw32_1.0q.dll" FORCE)
+            break()
+        endif()
+    endforeach()
+endif()
+
+if(BUILD_TESTS AND EXISTS "${BINK_ORIG_DLL}")
+    if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik")
+        add_test(NAME audio_diff_ra2mdre00
+            COMMAND audio_diff
+                "$<TARGET_FILE:openbinkw32>"
+                "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik"
+                "${BINK_ORIG_DLL}")
+    endif()
+    if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik")
+        add_test(NAME audio_diff_s04yr
+            COMMAND audio_diff
+                "$<TARGET_FILE:openbinkw32>"
+                "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik"
+                "${BINK_ORIG_DLL}")
+    endif()
 endif()

@@ -8,6 +8,7 @@
 #include "bink_audio.h"
 #include "bink_bitstream.h"
 #include "bink_rdft.h"
+#include "bink_rdft_orig.h"
 #include "bink_log.h"
 #include "bink_memory.h"
 
@@ -143,7 +144,7 @@ static BINK_NOINLINE void inverse_rdft(BINKAUDIO* audio, float* out, const float
     out[0] = in[0];
     out[1] = in[N];
     memcpy(out + 2, in + 2, (size_t)(N - 2) * sizeof(float));
-    bink_rdft(N, -1, out, audio->rdftIp, audio->rdftW);
+    bink_rdft_orig(N, -1, out, audio->rdftIp, audio->rdftW);
 }
 
 // ============================================================================
@@ -263,20 +264,17 @@ int bink_audio_init(BINKAUDIO* audio, int sampleRate, int channels, int useDct) 
              sampleRate, channels, useDct, frameLenBits, audio->frameLen,
              audio->overlapLen, audio->blockSize, (double)audio->root);
 
+#define BAND_STEP 0.066399999f
     if (useDct) {
-        // DCT indexes the 96-entry bink_Undecibel_table (clamped to 95);
-        // the DCT transform output is scaled by root in the decode loop.
-        // Built here for symmetry with the RDFT path (values unused for DCT).
         for (int i = 0; i < 96; i++) {
-            audio->quantTable[i] = (float)pow(10.0, (double)i * 0.066399999);
+            audio->quantTable[i] = (float)pow(10.0, (double)i * (double)BAND_STEP);
         }
     } else {
-        // Orig: (float)pow(10.0, (double)i * 0.066399999), computed in
-        // double then stored to float (no root factor).
         for (int i = 0; i < 256; i++) {
-            audio->quantTable[i] = (float)pow(10.0, (double)i * 0.066399999);
+            audio->quantTable[i] = (float)pow(10.0, (double)i * (double)BAND_STEP);
         }
     }
+#undef BAND_STEP
 
     // Calculate number of frequency bands
     int sampleRateHalf = (sampleRate + 1) / 2;

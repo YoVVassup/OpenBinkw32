@@ -56,7 +56,12 @@ set(UNIT_TEST_IMPL_SOURCES
     ${CMAKE_SOURCE_DIR}/src/bink_container.c
     ${CMAKE_SOURCE_DIR}/src/bink_video.c
     ${CMAKE_SOURCE_DIR}/src/bink_audio.c
-    ${CMAKE_SOURCE_DIR}/src/bink_rdft.c
+         ${CMAKE_SOURCE_DIR}/src/bink_rdft.c
+     ${CMAKE_SOURCE_DIR}/src/bink_rdft_orig.c
+     # MASM rdft kernels, shared with the DLL target (defined in the top-level
+    # CMakeLists): bink_rdft.c only declares them, so the tests need the same
+    # objects the DLL gets.
+    ${BINK_RDFT_ASM_SOURCES}
     ${CMAKE_SOURCE_DIR}/src/bink_blit.c
     ${CMAKE_SOURCE_DIR}/src/bink_bitstream.c
     ${CMAKE_SOURCE_DIR}/src/bink_huffman.c
@@ -83,7 +88,7 @@ target_compile_definitions(openbinkw32_tests PRIVATE
     # configure time so tests don't hardcode a drive letter.
     "BINK_TEST_FIXTURE_DIR=\"${CMAKE_SOURCE_DIR}/tests/fixtures\""
 )
-target_compile_options(openbinkw32_tests PRIVATE /W3 /WX-)
+target_compile_options(openbinkw32_tests PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:/W3 /WX- >)
 # Match the DLL: audio sources keep orig's x87 float semantics (see top-level
 # CMakeLists) so unit tests and the shipped DLL agree bit-for-bit.
 set_source_files_properties(
@@ -359,9 +364,9 @@ add_custom_command(TARGET openbinkw32_miles POST_BUILD
 # as a mismatch instead of a silently different soundtrack.
 # ============================================================================
 add_test(NAME audio_api COMMAND audio_correctness --api
-    "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_gray_flag.bik" F1A28096)
+    "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_gray_flag.bik" 18802663)
 add_test(NAME audio_internal COMMAND audio_correctness --internal
-    "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_gray_flag.bik" 121EDA0C)
+    "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_gray_flag.bik" 9881DA15)
 
 # Synthetic legs. tools/compare/make_audio_fixtures.c builds and documents
 # both containers from one DC-only block, so each digest means "every sample
@@ -384,13 +389,13 @@ add_test(NAME audio_rdft_fixture COMMAND make_audio_fixtures --check
 # the application-visible track path.
 if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik")
     add_test(NAME audio_internal_ra2mdre00 COMMAND audio_correctness --internal
-        "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik" 9E728EB8)
+        "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik" B39FA99F)
     add_test(NAME audio_api_ra2mdre00 COMMAND audio_correctness --api
-        "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik" CF6929B8)
+        "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik" 438771FF)
 endif()
 if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik")
     add_test(NAME audio_internal_s04yr COMMAND audio_correctness --internal
-        "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik" B0CF6086)
+        "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik" 993D97EB)
     add_test(NAME audio_api_s04yr COMMAND audio_correctness --api
-        "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik" F1BA6B86)
+        "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik" 3A00D16B)
 endif()
