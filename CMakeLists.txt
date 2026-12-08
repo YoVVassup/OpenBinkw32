@@ -27,9 +27,11 @@ option(ENABLE_ASAN "Enable AddressSanitizer (MSVC /fsanitize=address)" OFF)
 
 if(ENABLE_ASAN)
     # Global instrumentation for all targets (DLL, tests, tools).
-    # Guarded by language: MASM (the src/*.asm rdft kernels) rejects MSVC
-    # compiler switches with A1013, and VS passes target options to every source.
-    add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/fsanitize=address /Zi>)
+    # Use CMAKE_C_FLAGS/CMAKE_CXX_FLAGS instead of add_compile_options with
+    # generator expressions: MSBuild does not evaluate $<COMPILE_LANGUAGE:...>
+    # correctly for MASM targets, passing the raw expression to ml.exe.
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} /fsanitize=address /Zi")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /fsanitize=address /Zi")
     # ASan runtime is linked automatically from instrumented objects; passing
     # /fsanitize=address to the linker is not a recognized MSVC link option.
     add_link_options(/DEBUG)
@@ -108,8 +110,7 @@ target_compile_definitions(openbinkw32 PRIVATE
     BINK_STATIC_BUILD
 )
 if(ENABLE_ASAN)
-    target_compile_options(openbinkw32 PRIVATE
-        $<$<COMPILE_LANGUAGE:C,CXX>:/W3 /WX- /fsanitize=address /Zi>)
+    target_compile_options(openbinkw32 PRIVATE /W3 /WX-)
     target_link_options(openbinkw32 PRIVATE /DEBUG)
 else()
     # C/C++-only: masm.targets forwards AdditionalOptions to ml.exe, which has
