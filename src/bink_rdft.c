@@ -3,6 +3,7 @@
 // ============================================================================
 
 #include "bink_rdft.h"
+#include <math.h>
 
 #ifndef BINK_NOINLINE
 #define BINK_NOINLINE
