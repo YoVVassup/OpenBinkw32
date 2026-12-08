@@ -368,6 +368,15 @@ add_test(NAME audio_api COMMAND audio_correctness --api
 add_test(NAME audio_internal COMMAND audio_correctness --internal
     "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_gray_flag.bik" 9881DA15)
 
+# Golden PCM comparison tests — verify decoded audio matches the committed
+# golden reference captured from the original binkw32 1.0q DLL. These run
+# without the proprietary DLL, so they work in CI.
+add_test(NAME audio_golden_gray_flag
+    COMMAND "${CMAKE_SOURCE_DIR}/tools/compare/check_golden.bat"
+        "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_gray_flag.bik"
+        "${CMAKE_SOURCE_DIR}/tests/golden/bik_gray_flag_track0.pcm"
+        "$<TARGET_FILE:audio_correctness>")
+
 # Synthetic legs. tools/compare/make_audio_fixtures.c builds and documents
 # both containers from one DC-only block, so each digest means "every sample
 # is this constant" rather than "this is what the decoder produced once":
@@ -381,6 +390,17 @@ add_test(NAME audio_dct_fixture COMMAND make_audio_fixtures --check
     "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_dct_dc.bik")
 add_test(NAME audio_internal_rdft_dc COMMAND audio_correctness --internal
     "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_rdft_dc.bik" A3C2A9C5)
+
+add_test(NAME audio_golden_dct_dc
+    COMMAND "${CMAKE_SOURCE_DIR}/tools/compare/check_golden.bat"
+        "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_dct_dc.bik"
+        "${CMAKE_SOURCE_DIR}/tests/golden/bik_dct_dc_track0.pcm"
+        "$<TARGET_FILE:audio_correctness>")
+add_test(NAME audio_golden_rdft_dc
+    COMMAND "${CMAKE_SOURCE_DIR}/tools/compare/check_golden.bat"
+        "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_rdft_dc.bik"
+        "${CMAKE_SOURCE_DIR}/tests/golden/bik_rdft_dc_track0.pcm"
+        "$<TARGET_FILE:audio_correctness>")
 add_test(NAME audio_rdft_fixture COMMAND make_audio_fixtures --check
     "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_rdft_dc.bik")
 
