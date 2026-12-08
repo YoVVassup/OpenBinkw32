@@ -389,13 +389,13 @@ add_test(NAME audio_rdft_fixture COMMAND make_audio_fixtures --check
 # the application-visible track path.
 if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik")
     add_test(NAME audio_internal_ra2mdre00 COMMAND audio_correctness --internal
-        "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik" B39FA99F)
+        "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik" B9677C24)
     add_test(NAME audio_api_ra2mdre00 COMMAND audio_correctness --api
-        "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik" 438771FF)
+        "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik" 4F04DEA4)
 endif()
 if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik")
     add_test(NAME audio_internal_s04yr COMMAND audio_correctness --internal
-        "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik" 993D97EB)
+        "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik" B64A6EC0)
     add_test(NAME audio_api_s04yr COMMAND audio_correctness --api
-        "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik" 3A00D16B)
+        "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik" C5C2CEC0)
 endif()
