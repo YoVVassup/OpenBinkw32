@@ -128,8 +128,14 @@ Workflow `.github/workflows/ci.yml` запускает две джобы:
 
 - **build-test** (windows-2022): сборка Release, полный `ctest` (включая
   golden PCM-тесты и audio_diff при наличии orig DLL).
-- **fuzz-smoke**: сборка Debug с ASan, фаззинг-смоук на закоммиченных
-  фикстурах, проверка `audio_correctness` на всех committed `.bik`.
+- **asan** (windows-2022): сборка Release с `/fsanitize=address`, запуск
+  unit + API + Miles + CS-race + test_dll_api + test_bink_player под ASan.
+- **fuzz-smoke**: сборка Debug, фаззинг-смоук на закоммиченных фикстурах,
+  проверка `audio_correctness` на всех committed `.bik`.
+
+> **Примечание:** `cmp8` и `audio_diff` требуют оригинальную `binkw32_1.0q.dll`
+> (проприетарная), поэтому в публичном CI пропускаются. Локально запускаются
+> при наличии DLL по стандартным путям или через `BINK_ORIG_DLL`.
 
 ### Сравнение с оригиналом (cmp8)
 

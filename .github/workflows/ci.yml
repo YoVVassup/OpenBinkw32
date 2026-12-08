@@ -40,6 +40,42 @@ jobs:
             build/Release/*.lib
           if-no-files-found: ignore
 
+  # AddressSanitizer build: instruments all test binaries to catch OOB,
+  # use-after-free and UB. Runs the full unit + API test suite under ASan.
+  asan:
+    name: asan-msvc-x86
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        shell: bash
+        run: |
+          cmake -S . -B "$BUILD_DIR" -G "Visual Studio 17 2022" -A Win32 \
+            -DENABLE_ASAN=ON
+
+      - name: Build
+        shell: bash
+        run: cmake --build "$BUILD_DIR" --config Release --parallel
+
+      - name: Unit + API + Miles + CS-race tests (ASan)
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
+        run: |
+          ctest --test-dir "$BUILD_DIR" -C Release --output-on-failure \
+            -R "^(openbinkw32_tests|openbinkw32_apitests|openbinkw32_nolat|openbinkw32_csrace|openbinkw32_miles|test_dll_api|test_bink_player)$"
+
+      - name: Upload ASan artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-asan-msvc-x86
+          path: |
+            build/Release/*.exe
+            build/Release/*.dll
+          if-no-files-found: ignore
+
   # Video-only decode smoke. Builds just the fuzz tool (no gtest fetch).
   # Plain MSVC Debug by default; set repo variable FUZZ_ASAN=1 for ASan.
   fuzz-smoke:
