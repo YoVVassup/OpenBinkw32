@@ -34,22 +34,12 @@ std::string Golden(const char* name) {
 
 struct CollectCtx {
     std::vector<s16> pcm;
-    int channels[8] = {1,1,1,1,1,1,1,1};
 };
 
-void collect_ready(void* user, const AUDIO_WALK_RESULT* res) {
-    CollectCtx* ctx = (CollectCtx*)user;
-    if (res) {
-        for (int t = 0; t < res->numTracks && t < 8; t++)
-            ctx->channels[t] = res->track[t].channels > 0 ? res->track[t].channels : 1;
-    }
-}
-
 void collect_pcm(void* user, int track, int samples, const s16* pcm) {
+    (void)track;
     CollectCtx* ctx = (CollectCtx*)user;
-    int ch = (track >= 0 && track < 8) ? ctx->channels[track] : 1;
-    if (ch < 1) ch = 1;
-    ctx->pcm.insert(ctx->pcm.end(), pcm, pcm + (size_t)samples * ch);
+    ctx->pcm.insert(ctx->pcm.end(), pcm, pcm + samples);
 }
 
 } // namespace
@@ -67,7 +57,7 @@ static bool ReadFileBytes(const std::string& path, std::vector<unsigned char>& o
 static void CompareGolden(const std::string& fixture, const std::string& goldenFile) {
     CollectCtx ctx;
     AUDIO_WALK_RESULT res;
-    int rc = audio_walk(fixture.c_str(), 0, -1, collect_ready, collect_pcm, &ctx, &res);
+    int rc = audio_walk(fixture.c_str(), 0, -1, nullptr, collect_pcm, &ctx, &res);
     ASSERT_EQ(rc, 0) << "audio_walk failed for " << fixture;
 
     std::vector<unsigned char> golden;
