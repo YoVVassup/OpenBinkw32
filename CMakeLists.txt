@@ -154,6 +154,9 @@ set_source_files_properties(
     PROPERTIES COMPILE_OPTIONS "/arch:IA32"
 )
 target_link_libraries(openbinkw32 PRIVATE kernel32 user32 winmm)
+# MASM object files lack SAFESEH handlers; disable SAFESEH for the 32-bit
+# DLL to avoid LNK2026/LNK1281 in Debug builds.
+target_link_options(openbinkw32 PRIVATE /SAFESEH:NO)
 
 if(USE_FFMPEG AND FFMPEG_DIR)
     target_include_directories(openbinkw32 PRIVATE ${FFMPEG_DIR}/include)
