@@ -235,7 +235,8 @@ tools/
                     dct_vs_ffmpeg.ps1
   media/            reencode_bik.bat
 third-party/        Тестовые .bik файлы (ra2mdre00.bik, s04yr-0.bik — в git)
-ffmpeg-install/     FFmpeg-сборка (не в git)
+ ffmpeg-install/     FFmpeg-сборка (не в git)
+ docs/               Документация (fpu-precision.md — FPU control word и точность)
 ```
 
 ## Зависимости
