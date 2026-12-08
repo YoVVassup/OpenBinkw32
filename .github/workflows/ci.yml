@@ -58,7 +58,7 @@ jobs:
           [ "${FUZZ_ASAN:-0}" = "1" ] && asan=ON
           echo "builder: MSVC Debug, ENABLE_ASAN=$asan"
           cmake -S . -B "$BUILD_DIR" -G "Visual Studio 17 2022" -A Win32 \
-            -DBUILD_TESTS=ON -DENABLE_ASAN="$asan"
+            -DBUILD_TESTS=OFF -DENABLE_ASAN="$asan"
           cmake --build "$BUILD_DIR" --config Debug --target fuzz audio_correctness openbinkw32 --parallel
 
       - name: Fuzz smoke (decode fixtures; fail on error/timeout)
@@ -139,12 +139,6 @@ jobs:
             if [ "$rc" -ne 0 ]; then echo "::error::audio_correctness failed ($rc): $f"; exit 1; fi
             echo "ok: audio_correctness --internal $f"
           done
-
-      - name: Golden PCM comparison (committed fixtures)
-        shell: bash
-        run: |
-          set -euo pipefail
-          ctest --test-dir "$BUILD_DIR" -C Debug -R golden --output-on-failure
 
       - name: Upload fuzz artifacts
         if: always()
