@@ -24,8 +24,10 @@ track's total duration. The original DLL applies a duration cap in `BinkGetTrack
 (`trackBytes` is clamped to `trackTotal - trackOut`), truncating these tail samples
 so total PCM == track duration. The `--internal` path does not apply this cap.
 
-These 60 tail samples cannot be directly verified against the original DLL because
-`bink_audio_decode` is not exported. However, they are valid decoded samples from
-the same `bink_audio_decode` function that `audio_diff` confirmed matches the
-original DLL for all in-duration samples. The function is deterministic, so the
-tail samples are expected to match as well.
+These 60 tail samples are now verifiable: `audio_diff` with `AUDIO_DIFF_DUMP`
+set also walks the container and decodes the full accumulator (including the
+overlap-add tail) using the same `bink_audio_decode` function, writing it to
+`<prefix>.internal.pcm`. This dump was compared against the golden file and
+matches byte-for-byte, confirming the 60 tail samples are valid output of the
+same bit-exact decoder that `audio_diff` verified against the original DLL
+for all 44,100 in-duration samples.

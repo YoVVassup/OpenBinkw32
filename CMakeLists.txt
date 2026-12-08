@@ -220,8 +220,14 @@ target_link_libraries(golden_hash PRIVATE kernel32)
 # Bit-exact audio comparison between two binkw32 DLLs (ours vs orig 1.0q).
 # Usage: audio_diff <our.dll> <file.bik> [orig.dll]. Needs the proprietary
 # orig DLL at runtime: pass its path as argv[3] or set BINK_ORIG_DLL.
-add_executable(audio_diff tools/compare/audio_diff.c)
-target_link_libraries(audio_diff PRIVATE kernel32)
+add_executable(audio_diff tools/compare/audio_diff.c tools/audio_walk.c ${SOURCES})
+target_include_directories(audio_diff PRIVATE include tools)
+target_compile_definitions(audio_diff PRIVATE
+    _CRT_SECURE_NO_WARNINGS
+    BINK_STATIC_BUILD
+)
+target_link_libraries(audio_diff PRIVATE kernel32 user32 winmm)
+target_link_options(audio_diff PRIVATE /SAFESEH:NO)
 
 # Differential fuzzer: our DLL vs orig 1.0q on mutated (damaged) inputs.
 # Child mode runs one API sequence under an exception filter; campaign mode

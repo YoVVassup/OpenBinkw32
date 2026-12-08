@@ -14,8 +14,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "bink_audio.h"
+#include "audio_walk.h"
+
 typedef signed short s16;
-typedef void* HBINK;
 
 typedef HBINK (__stdcall *PFN_Open)(const char*, unsigned);
 typedef int    (__stdcall *PFN_Close)(HBINK);
@@ -39,6 +41,28 @@ static const char* resolve_orig(const char* arg) {
     return cands[0];
 }
 
+typedef struct {
+    FILE* dump;
+    int channels;
+} INTERNAL_SINK;
+
+static void sink_ready_internal(void* user, const AUDIO_WALK_RESULT* res) {
+    INTERNAL_SINK* s = (INTERNAL_SINK*)user;
+    if (res && res->numTracks > 0)
+        s->channels = res->track[0].channels > 0 ? res->track[0].channels : 1;
+    else
+        s->channels = 1;
+}
+
+static void sink_pcm_internal(void* user, int track, int samples, const s16* pcm) {
+    INTERNAL_SINK* s = (INTERNAL_SINK*)user;
+    (void)track;
+    if (s->dump) {
+        int ch = s->channels > 0 ? s->channels : 1;
+        fwrite(pcm, sizeof(s16), (size_t)samples * (size_t)ch, s->dump);
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc < 3) {
         fprintf(stderr, "usage: audio_diff <our.dll> <file.bik> [orig.dll]\n");
@@ -48,7 +72,8 @@ int main(int argc, char** argv) {
     HMODULE ho = LoadLibraryA(argv[1]);
     HMODULE hm = LoadLibraryA(resolve_orig(argc >= 4 ? argv[3] : NULL));
     if (!ho || !hm) {
-        fprintf(stderr, "LoadLibrary failed ours=%p orig=%p\n", (void*)ho, (void*)hm);
+        fprintf(stderr, "LoadLibrary failed ours=%p (err=%lu) orig=%p (err=%lu)\n",
+                (void*)ho, GetLastError(), (void*)hm, GetLastError());
         return 1;
     }
 
@@ -143,6 +168,30 @@ int main(int argc, char** argv) {
             }
         }
         if (i + 1 < frames) { o_next(bo); m_next(bm); }
+    }
+
+    /* Internal full-accumulator dump: walk the container and decode packets
+       with our bink_audio decoder, writing the complete PCM (including the
+       overlap-add tail beyond the duration cap) to <prefix>.internal.pcm.
+       This complements the API-path comparison above, which is capped by
+       trackBytes and cannot see the tail samples. */
+    if (dumpPrefix && *dumpPrefix) {
+        char ipath[1024];
+        snprintf(ipath, sizeof ipath, "%s.internal.pcm", dumpPrefix);
+        FILE* fi = fopen(ipath, "wb");
+        if (fi) {
+            INTERNAL_SINK sink;
+            AUDIO_WALK_RESULT ires;
+            memset(&sink, 0, sizeof(sink));
+            sink.dump = fi;
+            /* Re-open our DLL's audio via the container walk. */
+            int irc = audio_walk(argv[2], 0, -1, sink_ready_internal, sink_pcm_internal, &sink, &ires);
+            if (irc != 0)
+                fprintf(stderr, "audio_diff: internal walk failed (rc=%d)\n", irc);
+            fclose(fi);
+            fprintf(stderr, "audio_diff: wrote full accumulator to %s (%llu samples)\n",
+                    ipath, (unsigned long long)ires.samples);
+        }
     }
 
 done:
