@@ -43,6 +43,10 @@ LEGS = {
     "real": ("tests/{cfg}/openbinkw32_realtests.exe", None, []),
     "nolat": ("tests/nolat/openbinkw32_nolat.exe", None, []),
     "csrace": ("tests/{cfg}/openbinkw32_csrace.exe", None, []),
+    # Miles output through the fake MSS32.DLL: the only leg that closes a
+    # handle with audio still in the pending ring, so it is what runs
+    # miles_pending_drain (binkw32.c:204).
+    "miles": ("tests/{cfg}/openbinkw32_miles.exe", None, []),
 }
 
 # Legs that also need a binkw32.ini beside the loaded DLL. `simd=off` caps

@@ -1,6 +1,6 @@
 # src/ coverage audit
 
-Reproduces the line-coverage numbers in `Agent.md` (`## Coverage audit - union 90.23%`).
+Reproduces the line-coverage numbers in `Agent.md` (`## Coverage audit - union 93.69%`).
 
 Requirements: [OpenCppCoverage](https://github.com/OpenCppCoverage/OpenCppCoverage) installed
 (default `C:\Program Files\OpenCppCoverage\OpenCppCoverage.exe`, pass `--occ` to change) and a
@@ -15,7 +15,7 @@ Release build with symbols — the DLL and the test binaries both need them:
 From the repo root:
 
 ```bash
-python tools/coverage/run_legs.py                     # 13 legs -> build/coverage/cov_<leg>.xml
+python tools/coverage/run_legs.py                     # 14 legs -> build/coverage/cov_<leg>.xml
 python tools/coverage/union.py --dir build/coverage   # union + per-file table
 python tools/coverage/classify.py --src src --dir build/coverage
 ```
@@ -27,7 +27,7 @@ unexecuted functions it lists per file, and `--src DIR` when the sources are not
 
 Both readers also take XML paths instead of `--dir`, and both gate the batch through
 `common.load_legs()`: a parse failure is reported as `skipped`, an XML with no source lines (the
-248-byte case below) as `empty:` and dropped before the reference is consulted, so a batch of 12
+248-byte case below) as `empty:` and dropped before the reference is consulted, so a batch of 13
 legs is not comparable in either reader. A directory left with no usable leg is refused (`no
 usable XMLs (all unreadable or empty)`, exit 2) instead of being read as a stale reference.
 
@@ -54,7 +54,9 @@ OpenCppCoverage emits a 248-byte "No source files were selected" XML, so keep th
 you know the symbols are already in place (`--no-sync-symbols` disables it).
 
 Legs are `unit`, `api`, `player` x `{plain, _log, _qdbg}` (`BINK_LOG=1` / `BINK_QDBG=1`) plus
-`real`, `nolat` and `csrace`; pick a subset with `--legs unit,nolat`. `player_scalar` runs
+`real`, `nolat`, `csrace` and `miles`; pick a subset with `--legs unit,nolat`. `miles` is the
+only leg that closes a handle with audio still in the pending ring, so it is what runs
+`miles_pending_drain` (`binkw32.c:204`). `player_scalar` runs
 the same player under a temporary `binkw32.ini` (`simd=off`) beside the DLL: `bink_simd_allows()`
 caps every SIMD tier, so the scalar C bodies behind the SSE2/AVX2 dispatches run as well, and the
 file is removed afterwards (an existing one is restored verbatim). Only the DLL legs can be
@@ -85,17 +87,25 @@ DDRAW reports `DDCAPS_OVERLAY = 0` / `CreateSurface` returns `DDERR_NOOVERLAYHW`
   not start a function. A misfire only moves lines between the first two buckets (and misnames a
   function), never into or out of the zero set, so the percentage does not depend on it.
 
-Reference result on the 2026-11-29 sources: **6602/7317 = 90.23%**, 715 zeros = 667 unattributed
-+ 44 unexecuted + 4 ambient (`blit_scatter_region` holds the 44). That figure is pinned in
+Reference result on the 2026-12-09 sources: **10464/11169 = 93.69%**, 705 zeros = 311 unattributed
++ 0 unexecuted + 4 ambient; the rest are MASM kernel lines, which `classify.py` leaves out of the
+split because they have no C function definitions. The earlier pin read 6602/7317 = 90.23%, and
+the two percentages are not comparable. It was taken before 2026-12-08, when the rdft kernel lived
+in `src/bink_rdft.c` as a 3452-line inline-asm blob (about 1840 executable lines). Commit `eb7eba0`
+split it into 246 lines of C plus five `.asm` files, whose PDBs carry a line record per MASM line:
+5582 executable lines. So the C table lost about 1730 rdft lines while the kernels added 5582, and
+the total rose from 7317 to 11169. The pin was retaken for the new table, not compared across the
+two. `ScaleSwitch.MaskedScaledBlitWritesOnlyDirtyCells`
+now exercises `blit_scatter_region`, which held the 44 unexecuted lines of the old pin, and the
+tree has no unexecuted lines left: `dd_release_mode_ref` needed `BINK_NOINLINE` (see its comment),
+and `miles_pending_drain` needed the `miles` leg. That figure is pinned in
 `reference.json` beside these tools, and both readers check every batch against it: a full
-13-leg run ends with `reference 2026-11-29: 6602/7317 = 90.23% - match` (or a `MISMATCH` line
+14-leg run ends with `reference 2026-12-09: 10464/11169 = 93.69% - match` (or a `MISMATCH` line
 carrying both figures), a subset of legs, or a batch that skipped a different set of tests, with
 `reference: not checked`. The exit status is 1 on a MISMATCH and 2 when the input is refused: a
-`reference.json` the line table no longer matches (`reference is stale: binkw32.c:6030 not in
+`reference.json` the line table no longer matches (`reference is stale: binkw32.c:5996 not in
 the line table (source moved? update reference.json)`), or a batch with no usable XMLs. A stale
-pin is refused by name instead of silently unpinning. Four batches on 2026-11-29, on the tree
-that ships these notes, canonicalise to it from a raw union of 6603-6606 (one to four ambient
-lines covered, nothing else differs). Only the all-legs union and the zero split are pinned;
+pin is refused by name instead of silently unpinning. Only the all-legs union and the zero split are pinned;
 per-leg lines and slice lines (the latter marked `raw zeros`) print raw counts, while the
 per-file table and the reference check are the canonical view, so the table rows add up to the
 pinned total.
@@ -107,20 +117,20 @@ and that probe reads the live desktop under the pointer.
 two opens that reach the probe pin its inputs: `BufferPrimaryModeDrivesSurfaceLockAndBlit` pushes
 the show count to -1, so the composited cursor cannot sit over the sample pixel, and the
 stub-exports open in `tests/test_bink_container.cpp` pins it to 0, the state in which the
-hide/restore bookkeeping (`binkw32.c` 6037-6040) is reported covered. Both guards put the count
+hide/restore bookkeeping (the `ShowCursor` restore block of `dd_probe_sw_cursor`) is reported covered. Both guards put the count
 back exactly as they found it, so a hidden cursor stays hidden and no leg's leftover moves the
 next one (the count is shared per desktop).
 
-The marker comparison (`binkw32.c` 6026-6029) is the one spot no caller can pin, so
+The marker comparison (`binkw32.c` 5996-5999) is the one spot no caller can pin, so
 `reference.json` declares both of its arms ambient: the union totals count the four lines as
 uncovered, and the split gives them a bucket of their own (`without()` drops them, so there they
 are neither covered nor a zero line). It runs only when the desktop's own composition shows a
 write to the locked surface back through `GetPixel`: a write to the screen DC or to a fake
 surface never appears there (a `CS_PARENTDC` popup over the sample point reads the same pixel
 before and after), and the real primary surface shows it or not depending on when composition
-picks the write up. Across four batches on this machine the covered subset was `6026-6028`,
-`6029`, or both, so the raw union read 6603-6606/7317 with `binkw32.c` 2543-2546/2793, while the
-pinned 6602 came out every time, naming the lines it discounted in `counted as uncovered:`.
+picks the write up. The covered subset depends on the batch: on 2026-12-09 it was `5996, 5997`, so
+the raw union read 10468/11169 with `binkw32.c` 2592/2801, while the pinned 10464 came out, naming
+the lines it discounted in `counted as uncovered:`.
 
 XMLs, the per-leg logs and `capabilities.json` land in `build/coverage/` (gitignored); the tools
 only read the sources.

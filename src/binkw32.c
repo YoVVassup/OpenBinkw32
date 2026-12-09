@@ -6165,8 +6165,10 @@ hide:
         b->surface, NULL, g_primary, NULL, 0x200, NULL);
 }
 
-/* 10006D80 — release the mode reference (restore display mode when last). */
-static void dd_release_mode_ref(void) {
+/* 10006D80 — release the mode reference (restore display mode when last).
+   NOINLINE: /O2 inlines it into BinkBufferClose, which leaves its own body
+   dark in the coverage audit (the call line runs, these lines never do). */
+static BINK_NOINLINE void dd_release_mode_ref(void) {
     g_modeRefCount--;
     if (g_modeRefCount != 0) return;
     if (g_cdsFlag) {

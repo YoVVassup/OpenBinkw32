@@ -6,6 +6,8 @@
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
+#include <algorithm>
+#include <vector>
 #include "../include/binkw32.h"
 
 extern "C" {
@@ -141,6 +143,54 @@ void ExpectNnExpand(const u8* ref, const u8* got, int nW, int nH, int bpp,
                     << what << " row " << r << " col " << c << " byte " << b;
         }
     }
+}
+
+// Masked scaled blit: a native nW x nH frame whose dirty map has one dirty
+// 16x16 cell and one clean one. The scaled path renders once into a scratch
+// buffer, then scatters only the dirty cell rects (blit_scatter_region), so a
+// clean cell must keep the caller's bytes and a dirty cell must match the
+// full blit exactly.
+struct MaskFixture {
+    BINKSTRUCT b;
+    std::vector<u8> y, u, v, map;
+};
+
+void InitMaskFixture(MaskFixture* f, u32 openMode, int nW, int nH) {
+    const int wide = (openMode == 3 || openMode == 4 || openMode == 5);
+    const int tall = (openMode == 1 || openMode == 2 || openMode == 4 ||
+                      openMode == 5);
+    const int yS = (nW + 15) & ~15;
+    const int uvS = yS / 2;
+    const int uvH = (nH + 1) / 2;
+    const int cellsX = (nW + 15) / 16;
+    const int cellsY = (nH + 15) / 16;
+
+    memset(f, 0, sizeof(*f));
+    f->y.resize((size_t)yS * nH);
+    f->u.assign((size_t)uvS * uvH, 128);
+    f->v.assign((size_t)uvS * uvH, 128);
+    for (int r = 0; r < nH; r++)
+        for (int c = 0; c < nW; c++)
+            f->y[(size_t)r * yS + c] = (u8)((r * 11 + c * 7) & 0xFF);
+
+    // Starts all-clean. The test fills it before each run: all-ones selects
+    // the full blit, one dirty cell plus a zero selects the mask path.
+    f->map.assign((size_t)cellsX * cellsY, 0);
+
+    f->b.OpenFlags = openMode << 28;
+    f->b.Width = wide ? (u32)(nW * 2) : (u32)nW;
+    f->b.Height = tall ? (u32)(nH * 2) : (u32)nH;
+    f->b.yStride = yS;
+    f->b.uvStride = uvS;
+    f->b.YPlane = f->y.data();
+    f->b.UPlane = f->u.data();
+    f->b.VPlane = f->v.data();
+
+    u32* u = (u32*)&f->b;
+    u[52] = (u32)(cellsY * 16);          // padded height the map is sized for
+    u[55] = (u32)(uintptr_t)f->map.data();
+    u[56] = (u32)cellsX;                 // cells per row
+    u[57] = (u32)(((size_t)cellsX * u[52]) >> 4);
 }
 
 }  // namespace
@@ -415,6 +465,85 @@ TEST(ScaleSwitch, NearestNeighborMatchesIdentityBlitOnEverySurface) {
         bink_blit_to_buffer(&f.b, got, 8 * bpp, 4, 0, 0, surf);
 
         ExpectNnExpand(ref, got, 4, 2, bpp, 8 * bpp, 8 * bpp, 2, "mode4 surface");
+    }
+}
+
+// The masked scaled blit is the only caller of blit_scatter_region, so these
+// cases walk every branch of it: the non-wide row copy (mode 2), the wide
+// 16/24/32bpp column doublers (mode 4), the field mode (mode 6), plus the
+// right partial column (nW = 20) and bottom partial cell row (nH = 21) clamps.
+TEST(ScaleSwitch, MaskedScaledBlitWritesOnlyDirtyCells) {
+    struct Case { u32 mode; int surf; int bpp; };
+    static const Case kCases[] = {
+        {2, BINKSURFACE565, 2},
+        {3, BINKSURFACE565, 2},
+        {4, BINKSURFACE565, 2},
+        {4, BINKSURFACE24,  3},
+        {4, BINKSURFACE32A, 4},
+        {6, BINKSURFACE565, 2},
+    };
+    const int nW = 20, nH = 21;
+
+    for (const Case& k : kCases) {
+        MaskFixture f;
+        InitMaskFixture(&f, k.mode, nW, nH);
+
+        const int wide = (k.mode == 3 || k.mode == 4 || k.mode == 5);
+        const int tall = (k.mode == 1 || k.mode == 2 || k.mode == 4 ||
+                          k.mode == 5);
+        const int dW = nW * (wide ? 2 : 1);
+        const int dH = nH * (tall ? 2 : 1);
+        // Slack pitch and one spare row: the 565 row helper may run past the
+        // last pixel.
+        const int pitch = ((dW * k.bpp + 15) & ~15) + 16;
+
+        std::vector<u8> got((size_t)pitch * (dH + 1), 0xAB);
+        std::vector<u8> ref((size_t)pitch * (dH + 1), 0xAB);
+
+        // No clean cell -> the gate falls through to the full blit.
+        std::fill(f.map.begin(), f.map.end(), 1);
+        bink_blit_to_buffer(&f.b, ref.data(), pitch, dH, 0, 0, k.surf);
+        // One dirty cell and zeros elsewhere -> the masked path.
+        std::fill(f.map.begin(), f.map.end(), 0);
+        f.map[1] = 1;
+        bink_blit_to_buffer(&f.b, got.data(), pitch, dH, 0, 0, k.surf);
+
+        for (int sr = 0; sr < 16; sr++) {
+            if (k.mode == 6 && (sr & 1)) continue;  // field: even rows only
+            for (int sc = 0; sc < nW; sc++) {
+                // Below 32 rows a field-mode frame is one mapless bottom
+                // remainder (botY = nH & ~31 = 0), so orig drops the map and
+                // writes every even row, clean cells included.
+                const bool dirty = (k.mode == 6) || sc >= 16;   // cell (1,0)
+                const int dr0 = tall ? sr * 2 : sr;
+                const int dc0 = wide ? sc * 2 : sc;
+                for (int dr = dr0; dr < dr0 + (tall ? 2 : 1); dr++) {
+                    for (int dc = dc0; dc < dc0 + (wide ? 2 : 1); dc++) {
+                        const u8* g = &got[(size_t)dr * pitch + (size_t)dc * k.bpp];
+                        const u8* r = &ref[(size_t)dr * pitch + (size_t)dc * k.bpp];
+                        for (int b = 0; b < k.bpp; b++) {
+                            if (dirty)
+                                ASSERT_EQ(g[b], r[b]) << "mode " << k.mode
+                                    << " surf " << k.surf << " row " << dr
+                                    << " col " << dc << " byte " << b;
+                            else
+                                ASSERT_EQ(g[b], 0xAB) << "clean cell touched"
+                                    << " mode " << k.mode << " surf " << k.surf
+                                    << " row " << dr << " col " << dc;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (k.mode == 6) {
+            for (int dr = 1; dr < dH; dr += 2)
+                for (int dc = 0; dc < dW; dc++)
+                    for (int b = 0; b < k.bpp; b++)
+                        ASSERT_EQ(got[(size_t)dr * pitch + (size_t)dc * k.bpp + b],
+                                  0xAB)
+                            << "field mode wrote an odd row: row " << dr;
+        }
     }
 }
 
