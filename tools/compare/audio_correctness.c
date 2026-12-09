@@ -58,12 +58,6 @@ typedef struct {
     u32 crc;
 } TRACKDIGEST;
 
-static u32 fnv1a(u32 h, const void* data, size_t n) {
-    const u8* p = (const u8*)data;
-    while (n--) { h ^= *p++; h *= 16777619u; }
-    return h;
-}
-
 static void digest_init(TRACKDIGEST* d, int rate, int channels, int dct) {
     memset(d, 0, sizeof(*d));
     d->rate = rate;
@@ -73,7 +67,7 @@ static void digest_init(TRACKDIGEST* d, int rate, int channels, int dct) {
 }
 
 static void digest_add(TRACKDIGEST* d, const void* pcm, unsigned bytes) {
-    d->crc = fnv1a(d->crc, pcm, bytes);
+    d->crc = audio_walk_fnv1a(d->crc, pcm, bytes);
     d->bytes += bytes;
     d->samples += bytes / ((unsigned)d->channels * sizeof(s16));
 }

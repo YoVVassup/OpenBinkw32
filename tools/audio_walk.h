@@ -20,6 +20,15 @@ extern "C" {
 
 #define AUDIO_WALK_MAX_TRACKS 32
 
+/* FNV-1a (32-bit) over raw bytes. One definition for the digest
+   audio_correctness prints and the digest the golden tests pin, so a
+   recomputed value can never disagree through a copy-paste drift. */
+static inline u32 audio_walk_fnv1a(u32 h, const void* data, size_t n) {
+    const u8* p = (const u8*)data;
+    while (n--) { h ^= *p++; h *= 16777619u; }
+    return h;
+}
+
 typedef struct {
     int rate;
     int channels;

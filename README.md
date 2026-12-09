@@ -116,15 +116,22 @@ cd build\Release
 оригинальной DLL, проверенный `audio_diff` (bit-exact). C++-тесты
 `AudioGolden.*` в `openbinkw32_tests` сверяют декодер с ними байт-в-байт.
 
+Для реальных роликов PCM слишком большой (~21 МБ на `ra2mdre00.bik`), поэтому
+`AudioGoldenRealContent.*` пинят FNV-1a дайджест, число сэмплов, rate, число
+каналов и тип трека вместо самих файлов. Дайджест покрывает каждый сэмпл —
+сверка остаётся бит-в-бит, без допуска. Значения сняты `audio_correctness
+--internal` и подтверждены `audio_diff` против orig 1.0q
+(10 522 260 + 740 880 сэмплов, bit-exact).
+
 ```powershell
 cmake --build build --config Release --target openbinkw32_tests
 cd build\tests\Release
-.\openbinkw32_tests.exe --gtest_filter="AudioGolden.*"
+.\openbinkw32_tests.exe --gtest_filter="AudioGolden*"
 ```
 
 ### CI (GitHub Actions)
 
-Workflow `.github/workflows/ci.yml` запускает две джобы:
+Workflow `.github/workflows/ci.yml` запускает три джобы:
 
 - **build-test** (windows-2022): сборка Release, полный `ctest` (включая
   golden PCM-тесты и audio_diff при наличии orig DLL).

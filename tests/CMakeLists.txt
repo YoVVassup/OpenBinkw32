@@ -89,6 +89,9 @@ target_compile_definitions(openbinkw32_tests PRIVATE
     # configure time so tests don't hardcode a drive letter.
     "BINK_TEST_FIXTURE_DIR=\"${CMAKE_SOURCE_DIR}/tests/fixtures\""
     "BINK_TEST_GOLDEN_DIR=\"${CMAKE_SOURCE_DIR}/tests/golden\""
+    # Real-content .bik fixtures. They are too big for raw PCM goldens, so
+    # test_audio_golden.cpp pins their audio by digest instead.
+    "BINK_TEST_THIRD_PARTY_DIR=\"${CMAKE_SOURCE_DIR}/third-party\""
 )
 target_compile_options(openbinkw32_tests PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:/W3 /WX- >)
 # Match the DLL: audio sources keep orig's x87 float semantics (see top-level

@@ -1,4 +1,8 @@
-# Golden PCM Reference Files
+# Golden Audio Reference
+
+Two kinds of pin live here: raw PCM files for the small synthetic fixtures, and
+pinned digests (in `tests/test_audio_golden.cpp`) for the real-content movies
+whose PCM is too big to commit.
 
 These files contain interleaved s16le PCM decoded from the committed Bink fixtures,
 captured from our decoder (which is bit-exact with the original binkw32 1.0q DLL
@@ -11,6 +15,33 @@ per `audio_diff`).
 | bik_gray_flag_track0.pcm | bik_gray_flag.bik | 44,160 | 1 | 22050 | 1 |
 | bik_dct_dc_track0.pcm | bik_dct_dc.bik | 1,920 | 1 | 22050 | 1 |
 | bik_rdft_dc_track0.pcm | bik_rdft_dc.bik | 1,920 | 1 | 22050 | 1 |
+
+## Real content: digests instead of files
+
+`third-party/ra2mdre00.bik` decodes to 21,047,040 bytes of PCM (~21 MB) and
+`s04yr-0.bik` to 1,482,240 bytes. Committing that as raw PCM would bloat the
+repo, so `AudioGoldenRealContent.*` pins the FNV-1a digest, sample count,
+rate, channel count and transform kind instead. A digest covers every sample,
+so this is still a bit-exact check with no tolerance.
+
+| Test | Fixture | Track | Samples | Bytes | CRC |
+|------|---------|-------|---------|-------|-----|
+| AudioGoldenRealContent.Ra2mdre00Track0 | ra2mdre00.bik | 0 | 5,261,760 | 21,047,040 | B9677C24 |
+| AudioGoldenRealContent.S04yrTrack0 | s04yr-0.bik | 0 | 370,560 | 1,482,240 | B64A6EC0 |
+
+The values come from `audio_correctness --internal`, which walks the full
+packet stream (including the overlap-add tail). `audio_diff` checked the same
+files against the original 1.0q DLL on the public API path and reported
+bit-exact for all 10,522,260 + 740,880 samples, so the tail samples the digest
+adds are the only part `audio_diff` did not compare directly.
+
+```powershell
+.\build\Release\audio_correctness.exe --internal third-party\ra2mdre00.bik
+.\build\Release\audio_diff.exe build\bin\Release\binkw32.dll third-party\ra2mdre00.bik
+```
+
+A mismatch is a decoder regression. Do not edit a pinned number to make the
+test green.
 
 ## bik_gray_flag: 44,160 vs 44,100 samples
 
