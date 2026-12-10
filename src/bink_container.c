@@ -95,17 +95,17 @@ u32 BinkCRC32(const char* name) {
 // on the allocation's size even for mutated header heights.
 u32 bink_dirty_map_bytes(const BINKSTRUCT* bink) {
     const u32* u = (const u32*)bink;
-    return (u[56] * u[52]) >> 4;
+    return (bink->DirtyMapStride * bink->PadH) >> 4;
 }
 
 // Number of whole 16-pixel cell rows that fit in the allocated dirty map.
-// u[52] can be far larger than bink_dirty_map_bytes()/u[56] when the u32
-// multiply wraps (div_0017 height 0x9F0000F0: 108MB allocated but u[56]*rows
+// PadH can be far larger than bink_dirty_map_bytes()/DirtyMapStride when the u32
+// multiply wraps (div_0017 height 0x9F0000F0: 108MB allocated but DirtyMapStride*rows
 // reaches 3.3GB). GetRects, the decoder's marking loop and the masked blit
-// must all stop at this bounds value, never at u[52]>>4.
+// must all stop at this bounds value, never at PadH>>4.
 static u32 bink_dirty_map_rows(const BINKSTRUCT* bink) {
     const u32* u = (const u32*)bink;
-    u32 stride = u[56];
+    u32 stride = bink->DirtyMapStride;
     return stride ? bink_dirty_map_bytes(bink) / stride : 0;
 }
 
@@ -286,29 +286,28 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
     ((u32*)bink)[148] = hdr.FrameRateDiv;
     // hdr[4] duplicate frame count -> handle+0xEC (orig 10008138). Feeds the
     // 4*N2+4 push in bink_compute_mem(); lives in BINKSTRUCT._padA.
-    ((u32*)bink)[59] = hdr.NumFrames2;
+    bink->NumFrames2 = hdr.NumFrames2;
 
     // Geometry / track copies orig keeps in its handle at fixed offsets.
     // All values verified against orig_x.dll dumps of HIGH/bungie/ra2/NR.
     {
         u32* u = (u32*)bink;
         u32 cw = (((hdr.Width + 1u) >> 1) + 7u) & ~7u;
-        u[45] = 0xFFFFFFFFu;                    // +0xB4  GetRects rect-count cache (orig +180; -1 = recompute)
-        u[51] = (hdr.Width + 15u) & ~15u;       // +0xCC  padded width
-        u[52] = (hdr.Height + 15u) & ~15u;      // +0xD0  padded height
-        u[53] = u[51] >> 1;                     // +0xD4  padded width/2
-        u[54] = u[52] >> 1;                     // +0xD8  padded height/2
-        u[56] = cw >> 3;                        // +0xE0  cw/8
+        bink->RectCountCache = (s32)0xFFFFFFFFu;  // +0xB4  GetRects rect-count cache (-1 = recompute)
+        bink->PadW = (hdr.Width + 15u) & ~15u;    // +0xCC  padded width
+        bink->PadH = (hdr.Height + 15u) & ~15u;   // +0xD0  padded height
+        bink->PadW2 = bink->PadW >> 1;            // +0xD4  padded width/2
+        bink->PadH2 = bink->PadH >> 1;            // +0xD8  padded height/2
+        bink->DirtyMapStride = cw >> 3;           // +0xE0  cw/8
         // +0xE4 — same byte count the map allocation below uses. orig
         // stores (cw*ch)>>6 here; the two agree for every non-wrapping
         // geometry, and on wrapped ones the allocation is the safe bound
-        // (h17: orig's u[57] is 46MB while 108MB is allocated).
-        u[57] = bink_dirty_map_bytes(bink);
-        u[58] = hdr.LargestFrame;               // +0xE8  largest frame size
+        // (h17: orig's DirtyMapBytes is 46MB while 108MB is allocated).
+        bink->DirtyMapBytes = bink_dirty_map_bytes(bink);
+        bink->LargestFrame = hdr.LargestFrame;    // +0xE8  largest frame size
         // u[60] (+0xF0) = hdr.NumTracks is covered by b->NumTracks, which now
         // lives at its orig offset instead of the vacated +0x34 slot.
-        u[121] = hdr.Width;                     // +0x1E4
-        u[122] = hdr.Height;                    // +0x1E8
+
     }
 
     // Calculate header size
@@ -427,8 +426,8 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
     // the file actually carries whenever NumFrames2 < NumFrames (div_0063: 4
     // vs 30) — there it must see zeros, not heap garbage, or `best` becomes a
     // multi-GB bogus IO size that forces the preload path and latches EOF on
-    // the short file. div_0003 (NumFrames = 9699358) still reaches ~38MB past
-    // the block and faults exactly like orig.
+    // the short file. BinkOpen's walk caps NumFrames at the entries this block
+    // holds, so a huge NumFrames (div_0003) reads the pad, not memory past it.
     u32 indexCap = bink_index_cap(hdr.NumFrames2);
     bink->FrameOffsets = (u32*)bink_malloc(indexCap);
     if (!bink->FrameOffsets) {
@@ -499,16 +498,16 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
     }
 
     // Orig BinkOpen (:14423) allocates the BinkGetRects dirty map: 1 byte
-    // per 16x16 cell (((u[52] * u[56]) >> 4) + 16 in orig), zeroed so a
-    // pre-decode GetRects reads 0. u[55] (+0xDC) lives in BINKSTRUCT._padA.
-    // Keep orig's multiply order: u[56] * paddedH is a u32 multiply that
+    // per 16x16 cell (((PadH * DirtyMapStride) >> 4) + 16 in orig), zeroed so a
+    // pre-decode GetRects reads 0. DirtyMap (+0xDC) lives in BINKSTRUCT._padA.
+    // Keep orig's multiply order: DirtyMapStride * paddedH is a u32 multiply that
     // wraps BEFORE the >>4. Shifting paddedH first asks for 3.3GB on the
     // div_0017 height (0x9F0000F0) where orig requests ~114MB.
     {
         u32* u = (u32*)bink;
         u32 mapSz = bink_dirty_map_bytes(bink);
-        u[55] = (u32)(uintptr_t)bink_malloc(mapSz + 16);
-        if (!u[55]) {
+        bink->DirtyMap = (u32)(uintptr_t)bink_malloc(mapSz + 16);
+        if (!bink->DirtyMap) {
             bink_free(bink->FrameOffsets);
             bink->FrameOffsets = NULL;
             BinkSetError("Out of memory.");
@@ -516,7 +515,7 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
             container_io_close(bink);
             return 0;
         }
-        memset((void*)(uintptr_t)u[55], 0, mapSz);
+        memset((void*)(uintptr_t)bink->DirtyMap, 0, mapSz);
     }
     return 1;
 }
@@ -542,25 +541,25 @@ void bink_container_close(BINKSTRUCT* bink) {
         // bink_stage_alloc() VirtualAlloc region (commit only pageRound(LF),
         // reserved slack past it), so it must go through VirtualFree — a
         // free() on it reports CRT heap corruption (0xC0000374).
-        if (u[65]) {
-            if (!u[66])
-                VirtualFree((void*)(uintptr_t)u[65], 0, MEM_RELEASE);
-            u[65] = 0;
+        if (bink->StagingPtr) {
+            if (!bink->PreloadPtr)
+                VirtualFree((void*)(uintptr_t)bink->StagingPtr, 0, MEM_RELEASE);
+            bink->StagingPtr = 0;
         }
-        if (u[66]) {
+        if (bink->PreloadPtr) {
             // orig BinkClose (:16014-16024): a held +264 is radfree'd only
             // when handle+32 does NOT carry BINKFROMMEMORY — for the memory
             // open +264 points INTO the caller's buffer (orig :14536), so
             // freeing it would corrupt the caller's heap.
             if (!(bink->OpenFlags & BINKFROMMEMORY))
-                bink_free((void*)(uintptr_t)u[66]);   // orig radfree(+264)
-            u[66] = 0;
+                bink_free((void*)(uintptr_t)bink->PreloadPtr);   // orig radfree(+264)
+            bink->PreloadPtr = 0;
         } else {
             container_io_close(bink);
         }
-        if (u[119]) {
-            bink_free((void*)(uintptr_t)u[119]);  // orig radfree(+476)
-            u[119] = 0;
+        if (bink->RingPtr) {
+            bink_free((void*)(uintptr_t)bink->RingPtr);  // orig radfree(+476)
+            bink->RingPtr = 0;
         }
     }
 
@@ -590,9 +589,9 @@ void bink_container_close(BINKSTRUCT* bink) {
     // caller buffer, so it is always freed, BINKFROMMEMORY or not).
     {
         u32* u = (u32*)bink;
-        if (u[55]) {
-            bink_free((void*)(uintptr_t)u[55]);
-            u[55] = 0;
+        if (bink->DirtyMap) {
+            bink_free((void*)(uintptr_t)bink->DirtyMap);
+            bink->DirtyMap = 0;
         }
     }
     // YPlane/UPlane/VPlane/APlane are freed by BinkClose, not here

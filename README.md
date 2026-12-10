@@ -4,6 +4,27 @@
 Drop-in замена: читает и декодирует Bink-видео, совместима по API с оригинальной
 DLL, без внешних зависимостей (только KERNEL32/USER32/WINMM/GDI32).
 
+## English
+
+openbinkw32 is a clean-room reimplementation of `binkw32.dll` 1.0q (RAD Game Tools
+Bink Video) in C11. It is a drop-in replacement: it reads and decodes Bink video,
+matches the original DLL API, and has no external dependencies (only
+KERNEL32/USER32/WINMM/GDI32).
+
+Build with Visual Studio 2026 (MSVC 18) and CMake 3.28+:
+
+```powershell
+cmake -B build -G "Visual Studio 18 2026" -A Win32
+cmake --build build --config Release
+```
+
+Run all tests:
+
+```powershell
+cd build
+ctest -C Release --output-on-failure
+```
+
 ## Сборка
 
 Требуется Visual Studio 2026 (MSVC 18) с компонентом C/C++ и CMake ≥ 3.28.

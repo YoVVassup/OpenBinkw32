@@ -44,6 +44,8 @@ extern "C" {
 #endif
 #endif
 
+#define BINK_PLANE_FRONT 64
+
 // ============================================================================
 // Basic types
 // ============================================================================
@@ -235,38 +237,91 @@ typedef struct BINK {
     u32 SoundSize;
 
     // +0x34 .. +0xB3 — BinkGetRects emitted-rect area (up to 8 rects,
-    // x/y/w/h = 16 bytes each; count in u[45] at +0xB4). orig writes sorted
+    // x/y/w/h = 16 bytes each; count in RectCountCache at +0xB4). orig writes sorted
     // rects here (GetRects :16391-16449: min-key x+(y<<16) selection, scale
-    // via u[159]&0x70000000, clamp against unpadded W/H). Hex-Rays: ONLY
+    // via Scale&0x70000000, clamp against unpadded W/H). Hex-Rays: ONLY
     // BinkGetRects touches handle[13..44]; seqprobe: orig decode CRCs stay
     // identical with/without the stomp, so orig keeps no live state here.
     // Our former named fields relocated to +0x2D4 below.
     u8 _rectArea[128];      // +0x34 .. +0xB3 (u[13..44])
 
     // Padding to match real Bink DLL struct (928 bytes total).
-    // +0xB4 (u[45]) = GetRects count cache (-1 = recompute): init at open
+    // +0xB4 (RectCountCache) = GetRects count cache (-1 = recompute): init at open
     // (bink_container.c), cleared on every video decode (orig :15812).
     // NOTE: orig_x.dll keeps its track count at +0xF0 (see u[60] in the
     // container reader). orig also has unmodeled timing state at
     // +0xB8..+0xEF (u46..u49, RAD-timestamp-ish, run-dependent).
-    u8 _padA[60];           // +0xB4 .. +0xEF
+    s32 RectCountCache;     // +0xB4  RectCountCache GetRects rect-count cache (-1 = recompute)
+    u32 ReservedB8;         // +0xB8  ReservedB8 (orig-raw timing state, unused)
+    u32 YUVBlock;           // +0xBC  YUVBlock +0xBC Y|U|V block base (freed in BinkClose)
+    u32 ReservedC0;         // +0xC0  ReservedC0 (unused)
+    u32 ReservedC4;         // +0xC4  ReservedC4 (unused)
+    u32 ReservedC8;         // +0xC8  ReservedC8 (unused)
+    u32 PadW;               // +0xCC  PadW padded width
+    u32 PadH;               // +0xD0  PadH padded height
+    u32 PadW2;              // +0xD4  PadW2 padded width/2
+    u32 PadH2;              // +0xD8  PadH2 padded height/2
+    u32 DirtyMap;           // +0xDC  DirtyMap dirty-map pointer
+    u32 DirtyMapStride;     // +0xE0  DirtyMapStride dirty-map stride (cw/8)
+    u32 DirtyMapBytes;      // +0xE4  DirtyMapBytes dirty-map byte count
+    u32 LargestFrame;       // +0xE8  LargestFrame largest frame size (orig stores LFS here)
+    u32 NumFrames2;         // +0xEC  NumFrames2 duplicate frame count (hdr.NumFrames2)
     u32 NumTracks;          // +0xF0  orig's track count slot
-    u8 _padB0[8];           // +0xF4 .. +0xFC (u61/u62 1-sec stats, raw)
+    u32 Highest1SecRate;    // +0xF4  u[61] 1-sec rate stat
+    u32 Highest1SecFrame;   // +0xF8  u[62] 1-sec frame stat
     s32 Paused;             // +0xFC  orig BinkPause slot (:16144 a1+252)
-    u8 _padB0b[16];         // +0x100 .. +0x110
+    u8  _padB0b0[4];        // +0x100  u[64] (unused)
+    u32 StagingPtr;         // +0x104  StagingPtr staging buffer pointer
+    u32 PreloadPtr;         // +0x108  PreloadPtr preload buffer pointer
+    u8  _padB0b1[4];        // +0x10C  u[67] (unused)
     // Orig embeds the whole I/O state (0xCC bytes, sub_100011B0) at bink+0x110
     // and the ring pointer/size right after it (+476/+480). Carving the same
     // window here makes the summary/realtime slots we already read (u[77]
-    // +308 prefetchedBytes .. u[86] +344 unread) alias onto the live io
+    // +308 prefetchedBytes .. io.unread +344 unread) alias onto the live io
     // counters exactly like orig — no copy/sync anywhere.
     BINKIO_STATE io;        // +0x110 (272) .. +0x1DC (476)
-    // 476..892: orig-raw slots (rings u[119]/u[120], stats, playtime seeds
+    // 476..892: orig-raw slots (rings RingPtr/RingSize, stats, playtime seeds
     // +528/532/536, counters u[141..159]) AND the audio-device block the
     // devopen handlers own: BINK_DEV_OFFSET +0x2A8 = 680..868 — wo/miles
     // devopen do memset(dev, 0, 0xBC) (orig 1002B3FC/1002920A) and write
     // their payload past +0x20, so this window must stay plain pad: no
     // named fields may live here (a field at 724..840 got wiped by open).
-    u8 _padB1[416];         // +0x1DC .. +0x37C
+        u32 RingPtr;            // +0x1DC  RingPtr ring buffer pointer (freed in close)
+    u32 RingSize;           // +0x1E0  RingSize io ring size
+    u8  _padB1w[8];         // +0x1E4 .. +0x1EB  u[121]/u[122] (unused, write-only copies removed)
+    u8  _padB1a[20];        // +0x1EC .. +0x1FF  u[123..127] (unused)
+    u32 PlayedFrames;       // +0x200  PlayedFrames
+    u32 FirstFrameTime;     // +0x204  FirstFrameTime
+    u32 StatSample;         // +0x208  StatSample
+    u32 StartBlitTime;      // +0x20C  StartBlitTime
+    u8  _padB1a5[12];       // +0x210  u[132..134] (unused)
+    u32 ArmedTime;          // +0x21C  ArmedTime
+    u32 SlowestFrameTime;   // +0x220  SlowestFrameTime
+    u32 SlowestFrameNum;    // +0x224  SlowestFrameNum
+    u32 Slowest2FrameTime;  // +0x228  Slowest2FrameTime
+    u32 Slowest2FrameNum;   // +0x22C  Slowest2FrameNum slowest 2nd frame number
+    u32 SoundOn;            // +0x230  SoundOn sound on/off flag
+    u32 VideoOn;            // +0x234  VideoOn video on/off flag
+    u32 HighestMemAmountRaw;// +0x238  u[142] HighestMemAmount raw accumulator
+    u32 VideoDecompTime;    // +0x23C  VideoDecompTime video decomp time accumulator
+    u32 AudioDecompTime;    // +0x240  AudioDecompTime
+    u32 BlitTime;           // +0x244  BlitTime
+    u8  _padB1b0[4];        // +0x248  u[146] (unused)
+    u32 FileFrameRate;      // +0x24C  FileFrameRate
+    u32 FileFrameRateDiv;   // +0x250  FileFrameRateDiv
+    u32 LoopFlag;           // +0x254  LoopFlag
+    u32 RingCount;          // +0x258  RingCount
+    u32 RingShiftBytes;     // +0x25C  RingShiftBytes
+    u32 StatRingPtrs[7];    // +0x260  u[152..158]
+    u32 Scale;              // +0x27C  Scale
+    u32 LastSkipTime;       // +0x280  bink_video_should_skip last time (per-handle)
+    u8  _padB1b1[224];      // +0x284 .. +0x363
+    u32 SkippedStatus;      // +0x364  SkippedStatus skipped-status gate
+    u8  _padB1c0[4];        // +0x368  u[218] (unused)
+    u32 AudioPendingCount;  // +0x36C  AudioPendingCount
+    u32 AudioPendingPad;    // +0x370  AudioPendingPad
+    u32 AudioPendingPadSize;// +0x374  AudioPendingPadSize
+    u32 AudioPendingDeadline;// +0x378  AudioPendingDeadline
 
     // --- Orig playtime / pacing state (was inside _padding) ---
     // Mirrors BinkWait / shouldskip / BinkNextFrame machinery. These are
@@ -401,6 +456,15 @@ static inline u32 bink_native_h(const BINKSTRUCT* b) {
 static inline u32 bink_index_cap(u32 numFrames2) {
     u32 indexSize = (numFrames2 + 1u) * 4u;
     return ((indexSize + 15u) & ~15u) + 992u;
+}
+
+// Number of u32 slots the allocated frame-index block holds: the
+// NumFrames2+1 entries plus the 992-byte pad. NumFrames is a separate header
+// field and can be larger than NumFrames2, so every FrameOffsets[] read is
+// bounded by this, not by NumFrames (a mutated header would otherwise walk
+// the table off its allocation).
+static inline u32 bink_index_slots(const BINKSTRUCT* b) {
+    return bink_index_cap(b->NumFrames2) / 4u;
 }
 
 // ============================================================================

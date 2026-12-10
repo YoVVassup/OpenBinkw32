@@ -30,6 +30,9 @@
 int decode_only(const char* path);
 int decode_audio(const char* path);
 int fuzz_audio_decode(int iters, unsigned seed);
+int fuzz_container(const char* corpusDir, int iters, unsigned seed, int maxfaults);
+int container_one(const char* bikPath, unsigned rng);
+int fuzz_bits(int iters, unsigned seed);
 
 typedef void*  (__stdcall *PFN_Open)(const char*, unsigned);
 typedef int    (__stdcall *PFN_Close)(void*);
@@ -422,6 +425,12 @@ static int is_env_file(const char* path) {
     return 0;
 }
 
+/* [iters] [seed] tail of the --fuzz-* modes: default, never below 1. */
+static int run_arg(const char* s, int def) {
+    int v = s ? atoi(s) : def;
+    return v < 1 ? 1 : v;
+}
+
 int main(int argc, char** argv) {
     if (argc == 3 && strcmp(argv[1], "--decode-only") == 0)
         return decode_only(argv[2]);
@@ -434,6 +443,19 @@ int main(int argc, char** argv) {
         if (iters < 1) iters = 1;
         if (argc >= 4) seed = (unsigned)strtoul(argv[3], NULL, 0);
         return fuzz_audio_decode(iters, seed);
+    }
+    if (argc == 4 && strcmp(argv[1], "--fuzz-container-one") == 0)
+        return container_one(argv[2], (unsigned)strtoul(argv[3], NULL, 0));
+    if (argc >= 3 && strcmp(argv[1], "--fuzz-container") == 0) {
+        int iters = run_arg(argc > 3 ? argv[3] : NULL, 300);
+        unsigned seed = argc > 4 ? (unsigned)strtoul(argv[4], NULL, 0) : 0xC0DEu;
+        int maxfaults = argc > 5 ? atoi(argv[5]) : 8;  /* 0 = no cap */
+        return fuzz_container(argv[2], iters, seed, maxfaults);
+    }
+    if (argc >= 2 && strcmp(argv[1], "--fuzz-bits") == 0) {
+        int iters = run_arg(argc > 2 ? argv[2] : NULL, 200);
+        unsigned seed = (unsigned)run_arg(argc > 3 ? argv[3] : NULL, 0xB175u);
+        return fuzz_bits(iters, seed);
     }
     if (argc >= 2 && strcmp(argv[1], "--child") == 0) {
         if (argc < 5) { printf("usage: fuzz --child <dll> <bik> <res>\n"); return 2; }
@@ -610,6 +632,10 @@ int main(int argc, char** argv) {
            "  fuzz --campaign <corpus_dir> <our_dll> <orig_dll> [iters] [seed]\n"
            "  fuzz --decode-only <bik>     (video frames)\n"
            "  fuzz --decode-audio <bik>    (audio container walk + bink_audio_*)\n"
-           "  fuzz --fuzz-audio-decode [iters] [seed]  (structured bitstream fuzzer)\n");
+           "  fuzz --fuzz-audio-decode [iters] [seed]  (structured bitstream fuzzer)\n"
+           "  fuzz --fuzz-container <dir> [iters] [seed] [maxfaults]  (container/index mutations;\n"
+           "       nonzero on a real ASan bug in our .c, green on the Win32/SEH false report)\n"
+           "  fuzz --fuzz-container-one <bik> <rng>  (internal: one mutant in a child)\n"
+           "  fuzz --fuzz-bits [iters] [seed]  (bitstream + Huffman)\n");
     return 2;
 }

@@ -147,7 +147,11 @@ static DWORD WINAPI bink_io_read_block(void* state, int reserved,
         locked = 1;
         bink_lock_inc(&io->lock);
         bink_io_wait(io);
-        if (target <= io->lastReadPos || target > io->filePos) {
+        // Hard seek unless the target is still covered by the buffered ring.
+        // (A zero-size ring, e.g. the preload setup path, can never slide.)
+        if (io->bufferSize == 0 || target <= io->lastReadPos ||
+            target > io->filePos ||
+            (target - io->lastReadPos) > io->unread) {
             // Outside the buffered window: hard seek and drop the ring.
             SetFilePointer(io->hFile, (LONG)(target + io->baseOffset), NULL, FILE_BEGIN);
             io->filePos = target;
@@ -180,13 +184,13 @@ static DWORD WINAPI bink_io_read_block(void* state, int reserved,
             total += n;
             toEnd = io->bufEnd - (DWORD)(intptr_t)src;
             if (toEnd > n) {
-                memcpy(dst, src, n);
+                memmove(dst, src, n);
                 dst += n;
                 io->bufReadPtr += n;
                 io->unread -= n;
                 io->bufRemaining += n;
             } else {
-                memcpy(dst, src, toEnd);
+                memmove(dst, src, toEnd);
                 dst += toEnd;
                 io->bufReadPtr = io->bufStart;
                 n -= toEnd;
@@ -194,7 +198,7 @@ static DWORD WINAPI bink_io_read_block(void* state, int reserved,
                 io->bufRemaining += toEnd;
                 if (n) {
                     src = (uint8_t*)(intptr_t)io->bufReadPtr;
-                    memcpy(dst, src, n);
+                    memmove(dst, src, n);
                     dst += n;
                     io->bufReadPtr += n;
                     io->unread -= n;

@@ -66,6 +66,24 @@ jobs:
           ctest --test-dir "$BUILD_DIR" -C Release --output-on-failure \
             -R "^(openbinkw32_tests|openbinkw32_apitests|openbinkw32_nolat|openbinkw32_csrace|openbinkw32_miles|test_dll_api|test_bink_player)$"
 
+      - name: Fuzz modes (ASan)
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:allocator_may_return_null=1:handle_segv=0
+        run: |
+          set -euo pipefail
+          BIN="$BUILD_DIR/Release/fuzz.exe"
+          [ -f "$BIN" ] || { echo "::error::missing $BIN"; exit 1; }
+          rc=0
+          timeout 600 "$BIN" --fuzz-container tests/fixtures 300 0xC0DE0B1 || rc=$?
+          if [ "$rc" -eq 124 ]; then echo "::error::timeout: --fuzz-container"; exit 1; fi
+          if [ "$rc" -ne 0 ]; then echo "::error::--fuzz-container failed ($rc)"; exit 1; fi
+          echo "ok: --fuzz-container under ASan"
+          timeout 300 "$BIN" --fuzz-bits 500 0xB17F00D || rc=$?
+          if [ "$rc" -eq 124 ]; then echo "::error::timeout: --fuzz-bits"; exit 1; fi
+          if [ "$rc" -ne 0 ]; then echo "::error::--fuzz-bits failed ($rc)"; exit 1; fi
+          echo "ok: --fuzz-bits under ASan"
+
       - name: Upload ASan artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -175,6 +193,20 @@ jobs:
             if [ "$rc" -ne 0 ]; then echo "::error::audio_correctness failed ($rc): $f"; exit 1; fi
             echo "ok: audio_correctness --internal $f"
           done
+
+      - name: Fuzz container parser (structured mutations)
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="$BUILD_DIR/Debug/fuzz.exe"
+          timeout 300 "$BIN" --fuzz-container tests/fixtures 300 0xC0DE0B1
+
+      - name: Fuzz bitstream and Huffman
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="$BUILD_DIR/Debug/fuzz.exe"
+          timeout 120 "$BIN" --fuzz-bits 500 0xB17F00D
 
       - name: Upload fuzz artifacts
         if: always()

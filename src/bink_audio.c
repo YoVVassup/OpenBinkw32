@@ -225,7 +225,7 @@ static BINK_NOINLINE void idct3(BINKAUDIO* audio, float* out, const float* in, i
 // ============================================================================
 
 int bink_audio_init(BINKAUDIO* audio, int sampleRate, int channels, int useDct) {
-    if (!audio) return 0;
+    if (!audio || sampleRate <= 0 || channels <= 0) return 0;
 
     memset(audio, 0, sizeof(BINKAUDIO));
     audio->channels = channels;
@@ -278,6 +278,7 @@ int bink_audio_init(BINKAUDIO* audio, int sampleRate, int channels, int useDct) 
 
     // Calculate number of frequency bands
     int sampleRateHalf = (sampleRate + 1) / 2;
+    if (sampleRateHalf <= 0) sampleRateHalf = 1;
     audio->numBands = 1;
     for (int i = 1; i < 25; i++) {
         if (sampleRateHalf <= wma_critical_freqs[i - 1])
