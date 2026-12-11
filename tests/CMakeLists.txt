@@ -57,6 +57,20 @@ set(UNIT_TEST_IMPL_SOURCES
     ${CMAKE_SOURCE_DIR}/src/bink_container.c
     ${CMAKE_SOURCE_DIR}/src/bink_video.c
     ${CMAKE_SOURCE_DIR}/src/bink_audio.c
+    ${CMAKE_SOURCE_DIR}/src/bink_audio_pending.c
+    ${CMAKE_SOURCE_DIR}/src/bink_audio_device.c
+    ${CMAKE_SOURCE_DIR}/src/bink_audio_state.c
+    ${CMAKE_SOURCE_DIR}/src/bink_thread.c
+    ${CMAKE_SOURCE_DIR}/src/bink_ddraw.c
+    ${CMAKE_SOURCE_DIR}/src/bink_deblock.c
+    ${CMAKE_SOURCE_DIR}/src/bink_info.c
+    ${CMAKE_SOURCE_DIR}/src/bink_lifecycle.c
+    ${CMAKE_SOURCE_DIR}/src/bink_pacing.c
+    ${CMAKE_SOURCE_DIR}/src/bink_stubs.c
+    ${CMAKE_SOURCE_DIR}/src/bink_timer.c
+    ${CMAKE_SOURCE_DIR}/src/bink_error.c
+    ${CMAKE_SOURCE_DIR}/src/bink_memory.c
+    ${CMAKE_SOURCE_DIR}/src/bink_cs.c
          ${CMAKE_SOURCE_DIR}/src/bink_rdft.c
      ${CMAKE_SOURCE_DIR}/src/bink_rdft_orig.c
      # MASM rdft kernels, shared with the DLL target (defined in the top-level
@@ -93,12 +107,13 @@ target_compile_definitions(openbinkw32_tests PRIVATE
     # test_audio_golden.cpp pins their audio by digest instead.
     "BINK_TEST_THIRD_PARTY_DIR=\"${CMAKE_SOURCE_DIR}/third-party\""
 )
-target_compile_options(openbinkw32_tests PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:/W3 /WX- >)
+target_compile_options(openbinkw32_tests PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:/W4 /we4013 /analyze>)
 # Match the DLL: audio sources keep orig's x87 float semantics (see top-level
 # CMakeLists) so unit tests and the shipped DLL agree bit-for-bit.
 set_source_files_properties(
     ${CMAKE_SOURCE_DIR}/src/bink_rdft.c
     ${CMAKE_SOURCE_DIR}/src/bink_audio.c
+    ${CMAKE_SOURCE_DIR}/src/bink_audio_pending.c
     PROPERTIES COMPILE_OPTIONS "/arch:IA32"
 )
 target_link_libraries(openbinkw32_tests PRIVATE GTest::gtest_main kernel32 user32 winmm)

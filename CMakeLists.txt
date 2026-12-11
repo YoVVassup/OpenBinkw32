@@ -81,6 +81,20 @@ set(SOURCES
     src/bink_container.c
     src/bink_video.c
     src/bink_audio.c
+    src/bink_audio_pending.c
+    src/bink_audio_device.c
+    src/bink_audio_state.c
+    src/bink_thread.c
+    src/bink_ddraw.c
+    src/bink_deblock.c
+    src/bink_info.c
+    src/bink_lifecycle.c
+    src/bink_pacing.c
+    src/bink_stubs.c
+    src/bink_timer.c
+    src/bink_error.c
+    src/bink_memory.c
+    src/bink_cs.c
     src/bink_rdft.c
     src/bink_rdft_orig.c
     ${BINK_RDFT_ASM_SOURCES}
@@ -155,6 +169,7 @@ set_source_files_properties(
     PROPERTIES COMPILE_OPTIONS "/arch:IA32"
 )
 target_link_libraries(openbinkw32 PRIVATE kernel32 user32 winmm)
+target_compile_options(openbinkw32 PRIVATE /W4 /we4013 /analyze)
 # MASM object files lack SAFESEH handlers; disable SAFESEH for the 32-bit
 # DLL to avoid LNK2026/LNK1281 in Debug builds.
 target_link_options(openbinkw32 PRIVATE /SAFESEH:NO)

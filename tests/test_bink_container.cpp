@@ -1517,7 +1517,7 @@ TEST(BinkContainer, AlphaFlagAllocatesAlphaPlanesAtOpen) {
 // ============================================================================
 // Alpha decode paths (bink_video_decoder.c:2114-2156): the keyframe refA
 // clear, the alpha ping-pong swap, the 32-bit size skip, decode_plane and
-// the 128-fill fallback when it fails, then the trailing 32-bit align.
+// the 255-fill fallback when it fails, then the trailing 32-bit align.
 // ============================================================================
 
 // Append n LSB-first bits of val at bit position *pos inside frame.
@@ -1535,7 +1535,7 @@ static void PutBitsLsb(u8* frame, int* pos, u32 val, int n) {
 // CLR/PAT/X/Y t=0 (10-bit lens), IDC/IEDC t=0 (10-bit bundle lens), RUN
 // huffman t=5 with values 15,15,15,13,3 -> run lengths 16,16,16,14,4; the
 // SCALED block then pattern=0 and four colour-mode bits; i walks
-// 16,32,48,62,66 -> decode_sub_block's i>64 -> -1 -> alphaRet<0 -> 128-fill
+// 16,32,48,62,66 -> decode_sub_block's i>64 -> -1 -> alphaRet<0 -> 255-fill
 // (2147-2150). Bit layout verified against BINK_LOG.
 static void CraftAlphaFailFrame(u8* frame, int len) {
     memset(frame, 0, len);
@@ -1593,6 +1593,126 @@ TEST(BinkContainer, AlphaFlagDecodeRunsAlphaPlanePaths) {
     }
     BinkClose(b);
     DeleteFileA(path);
+}
+
+// Alpha plane that DECODES: four BINK_FILL blocks (16x16 -> bw = bh = 2),
+// so every alpha byte becomes alphaVal. Frame layout for a 1-track file is
+// [32 audioSize][32 alpha size][alpha plane][Y size][Y][V][U]; Y/U/V stay
+// empty and their failed decode fills 128 without touching alpha.
+static void CraftAlphaFillFrame(u8* frame, int len, u8 alphaVal) {
+    memset(frame, 0, len);
+    int pos = 0;
+    PutBitsLsb(frame, &pos, 0, 32);   // audioSize = 0
+    PutBitsLsb(frame, &pos, 0, 32);   // alpha plane size (skipped)
+    pos += 92;                        // 23 literal bundle trees
+    for (int row = 0; row < 2; row++) {
+        PutBitsLsb(frame, &pos, 2, 10);   // BT t = bw = 2
+        PutBitsLsb(frame, &pos, 1, 1);    // fill mode
+        PutBitsLsb(frame, &pos, 6, 4);    // v = 6 (BINK_FILL)
+        if (row == 0)
+            PutBitsLsb(frame, &pos, 0, 10);   // SBT t = 0 (gates row 1)
+        PutBitsLsb(frame, &pos, 2, 10);   // CLR t = 2
+        PutBitsLsb(frame, &pos, 1, 1);    // one colour, run fill
+        PutBitsLsb(frame, &pos, alphaVal >> 4, 4);
+        PutBitsLsb(frame, &pos, alphaVal & 15, 4);
+        if (row == 0) {
+            for (int k = 0; k < 6; k++)
+                PutBitsLsb(frame, &pos, 0, 10);  // PAT/X/Y/IDC/IEDC/RUN
+        }
+    }
+    while (pos & 31)
+        PutBitsLsb(frame, &pos, 0, 1);
+    PutBitsLsb(frame, &pos, 0, 32);   // Y size prefix
+}
+
+// The decoded alpha plane must reach bink->APlane, so BinkCopyToBuffer with
+// an alpha surface returns the file's alpha instead of 0.
+TEST(BinkContainer, DecodedAlphaReachesBinkCopyToBuffer) {
+    BinkSetSoundSystem((void*)dummy_sound_system, 0);
+
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_alpha_copy.bik");
+    CreateBikWithTrack(path, 16, 16, 4, 0x8000, 0x100000, 30, 1, 512);
+
+    u8 frame[512];
+    CraftAlphaFillFrame(frame, (int)sizeof(frame), 0x9C);
+    FILE* f = fopen(path, "r+b");
+    ASSERT_NE(f, (FILE*)NULL);
+    for (u32 i = 0; i < 4; i++) {
+        fseek(f, (long)(4 + 40 + 12 + (4 + 1) * 4 + i * sizeof(frame)), SEEK_SET);
+        fwrite(frame, 1, sizeof(frame), f);
+    }
+    fclose(f);
+
+    HBINK b = BinkOpen(path, 0);
+    ASSERT_NE(b, (HBINK)NULL) << BinkGetErrorString();
+    EXPECT_EQ(BinkDoFrame(b), 0);
+    EXPECT_NE(b->APlane, (u8*)NULL) << "decoded alpha must be published";
+
+    // A real keyframe marks every cell dirty; do the same so the blit takes
+    // the full-frame path like decoded data does.
+    {
+        u32* u = (u32*)b;
+        u8* map = (u8*)(uintptr_t)u[55];
+        if (map) memset(map, 1, u[57]);
+    }
+
+    const int pitch = 64;
+    u8* buf = (u8*)calloc(1, pitch * 16);
+    ASSERT_NE(buf, (u8*)NULL);
+
+    EXPECT_EQ(BinkCopyToBuffer(b, buf, pitch, 16, 0, 0, BINKSURFACE32A), 0);
+    EXPECT_EQ((int)(((u32*)buf)[0] >> 24), 0x9C) << "first pixel alpha";
+    EXPECT_EQ((int)(((u32*)(buf + 15 * pitch))[15] >> 24), 0x9C)
+        << "last pixel alpha";
+
+    memset(buf, 0, pitch * 16);
+    EXPECT_EQ(BinkCopyToBuffer(b, buf, pitch, 16, 0, 0, BINKSURFACE4444), 0);
+    EXPECT_EQ((int)(((u16*)buf)[0] >> 12), 0x9) << "4-bit alpha from APlane";
+
+    free(buf);
+    BinkClose(b);
+    DeleteFileA(path);
+}
+
+// Real Bink file with an alpha plane (generated from alpha_test.png via RAD
+// Video Tools, flag 0x100000). Verifies that the decoded alpha reaches
+// BinkCopyToBuffer instead of being dropped to 0.
+TEST(BinkContainer, RealAlphaFixturePublishesDecodedAlpha) {
+    char path[MAX_PATH];
+    snprintf(path, sizeof(path), "%s/bik_alpha_real.bik", BINK_TEST_FIXTURE_DIR);
+    FILE* fp = fopen(path, "rb");
+    if (!fp) { GTEST_SKIP() << "fixture missing: " << path; return; }
+    fclose(fp);
+
+    HBINK b = BinkOpen(path, 0);
+    if (!b) { GTEST_SKIP() << "BinkOpen failed: " << BinkGetErrorString(); return; }
+    ASSERT_NE(b->VideoDecoder, (void*)NULL);
+    EXPECT_EQ(BinkDoFrame(b), 0);
+    EXPECT_NE(b->APlane, (u8*)NULL) << "decoded APlane must be published";
+
+    {
+        u32* u = (u32*)b;
+        u8* map = (u8*)(uintptr_t)u[55];
+        if (map) memset(map, 1, u[57]);
+    }
+
+    const int pitch = 128 * 4;
+    u8* buf = (u8*)calloc(1, pitch * 128);
+    ASSERT_NE(buf, (u8*)NULL);
+    EXPECT_EQ(BinkCopyToBuffer(b, buf, pitch, 128, 0, 0, BINKSURFACE32A), 0);
+
+    int nonzero = 0, zero = 0;
+    for (int i = 0; i < 128 * 128; i++) {
+        if (((u32*)buf)[i] >> 24) nonzero++;
+        else zero++;
+    }
+    EXPECT_GT(nonzero, 0) << "alpha plane was dropped to zero";
+    EXPECT_GT(zero, 0) << "expected transparent background";
+
+    free(buf);
+    BinkClose(b);
 }
 
 // ============================================================================

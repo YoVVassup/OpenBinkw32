@@ -415,7 +415,8 @@ TEST_F(StubsTest, BinkShouldSkip_ReturnsZeroOrOne) {
     fn_t fn = (fn_t)GetProcAddress(LoadBink(), "_BinkShouldSkip@4");
     if (!fn) { SUCCEED() << "not exported"; return; }
     s32 result = fn(bink);
-    EXPECT_TRUE(result == 0 || result == 1);
+    // Per-handle lastTime starts at 0, so the first call never skips.
+    EXPECT_EQ(result, 0);
 }
 
 // orig 10007EA0: void BinkSetFrameRate(s32 rate, s32 div) — writes the

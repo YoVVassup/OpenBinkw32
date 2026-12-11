@@ -2502,7 +2502,9 @@ int bink_video_decoder_decode_frame(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, in
         memset(dec->refU, 128, dec->uvStride * (dec->height / 2));
         memset(dec->refV, 128, dec->uvStride * (dec->height / 2));
         if (dec->hasAlpha && dec->refA) {
-            memset(dec->refA, 128, dec->yStride * ((dec->height + 7) & ~7));
+            // 255 = opaque: a SKIP/MOTION block that reads refA on the first
+            // frame must not make the picture transparent.
+            memset(dec->refA, 255, dec->yStride * ((dec->height + 7) & ~7));
         }
     }
 
@@ -2541,7 +2543,7 @@ int bink_video_decoder_decode_frame(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, in
         if (alphaRet < 0) {
             int y, yRowsA = (dec->height + 7) & ~7;
             for (y = 0; y < yRowsA; y++)
-                memset(dec->aPlane + y * dec->yStride, 128, dec->width);
+                memset(dec->aPlane + y * dec->yStride, 255, dec->width);
         }
         {
             int bits_read = bink_bs_bits_read(bs);

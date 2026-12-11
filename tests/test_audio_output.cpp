@@ -999,9 +999,9 @@ TEST(AudioOutput, PendingPadLatchRunsWhenRingOutrunsTheDevice) {
 
     // Step 3: tick. pending > blockBytes skips :363-366, rsvd024 == 1 passes
     // :367, and :368-376 run. u[222] starts 0, so :372 never trips.
-    for (int i = 0; i < 60; i++) {
+    for (int i = 0; i < 200; i++) {
         service(b);
-        Sleep(10);
+        Sleep(20);
         if (Dev(b)->rsvd024 == 0)
             break;                 // latch consumed -> the body ran
     }

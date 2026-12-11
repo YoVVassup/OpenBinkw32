@@ -20,6 +20,9 @@ Source: comprehensive audit (architecture, security, testing, docs).
 - [x] Reduce long lines (>120 chars) in `src/binkw32.c` (already none; remaining long lines are in other modules).
 - [x] Use `calloc` instead of `malloc`+`memset` for hashed/test buffers (no adjacent malloc+memset pairs remain in src; non-zero fills are intentional).
 - [x] Document or remove the `third-party/*.bik` binaries in git (size impact).
+- [x] Add decode-throughput benchmarks against the original DLL. The FFmpeg
+comparison is optional (it runs only when `ffmpeg` is on `PATH`) and was
+verified manually with a real ffmpeg build. See `docs/benchmarks.md`.
 - [x] Make build less tied to VS2026 (document minimum toolchain; consider portability of inline asm).
 
 ## Verification

@@ -281,7 +281,10 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
     // Orig BinkOpen also stores the *open* flags argument at handle+0x20
     // (BINKSTRUCT.OpenFlags). This is separate from the file-header Flags
     // and is what the track-select logic at 10008810..10008A62 reads.
-    bink->OpenFlags = flags;
+    // Orig keeps hdr.Flags (grayscale 0x20000, alpha 0x100000, ...) in the
+    // same handle slot as the open flags, so BinkGetRects's skipped-status
+    // gate and cmp8's stat slot see the combined value.
+    bink->OpenFlags = flags | (hdr.Flags & 0x00120000u);
     ((u32*)bink)[147] = hdr.FrameRate;
     ((u32*)bink)[148] = hdr.FrameRateDiv;
     // hdr[4] duplicate frame count -> handle+0xEC (orig 10008138). Feeds the
