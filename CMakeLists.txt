@@ -166,7 +166,7 @@ endif()
 set_source_files_properties(
     src/bink_rdft.c
     src/bink_audio.c
-    PROPERTIES COMPILE_OPTIONS "/arch:IA32"
+    PROPERTIES COMPILE_OPTIONS "$<$<C_COMPILER_ID:MSVC>:/arch:IA32>;$<$<C_COMPILER_ID:Clang>:-msse>"
 )
 # AVX2 intrinsics need the matching target feature under clang-cl; MSVC
 # allows them without it, but setting it explicitly is harmless.
