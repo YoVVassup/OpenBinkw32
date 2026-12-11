@@ -31,6 +31,10 @@ int decode_audio(const char* path)
                 path, rc, res.numTracks);
         return 1;
     }
+    if (res.numTracks == 0) {
+        fprintf(stderr, "decode_audio: %s has no audio tracks; skipping\n", path);
+        return 0;
+    }
     if (res.samples == 0) {
         fprintf(stderr, "decode_audio: %s decoded no audio samples\n", path);
         return 1;
