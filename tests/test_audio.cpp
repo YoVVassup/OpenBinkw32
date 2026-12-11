@@ -12,6 +12,7 @@
 #include <cstring>
 #include <vector>
 #include "../include/bink_audio.h"
+#include "../include/bink_audio_pending.h"
 #include "../include/bink_bitstream.h"
 
 // Declared in src/binkw32.c (not in any public header).
@@ -326,4 +327,29 @@ TEST(Audio, LegacyCloseNoCrash) {
     bink_audio_close_legacy(NULL);
     int dummy = 0;
     bink_audio_close_legacy(&dummy);
+}
+
+
+// ============================================================================
+// Hardening: out-of-range inputs
+// ============================================================================
+
+TEST(Audio, InitRejectsOutOfRangeSampleRate) {
+    BINKAUDIO a;
+    EXPECT_EQ(bink_audio_init(&a, 0, 2, 1), 0);
+    EXPECT_EQ(bink_audio_init(&a, -1, 2, 1), 0);
+    EXPECT_EQ(bink_audio_init(&a, 192001, 2, 1), 0);
+}
+
+TEST(Audio, InitRejectsOutOfRangeChannels) {
+    BINKAUDIO a;
+    EXPECT_EQ(bink_audio_init(&a, 44100, 0, 1), 0);
+    EXPECT_EQ(bink_audio_init(&a, 44100, -1, 1), 0);
+    EXPECT_EQ(bink_audio_init(&a, 44100, BINK_AUDIO_MAX_CHANNELS + 1, 1), 0);
+}
+
+TEST(Audio, InitAcceptsBoundaryChannels) {
+    BINKAUDIO a;
+    ASSERT_EQ(bink_audio_init(&a, 44100, BINK_AUDIO_MAX_CHANNELS, 1), 1);
+    bink_audio_free(&a);
 }

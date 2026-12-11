@@ -36,6 +36,7 @@ void bink_pending_ring_close(void) {
 
 BINK_NOINLINE void bink_audio_pending_write(const s16* samples, int numSamples) {
     if (numSamples <= 0) return;
+    if (g_waveChannels < 1 || g_waveChannels > BINK_AUDIO_MAX_CHANNELS) return;
     audio_cs_enter();
     // A channel-count change (a second handle opening mono vs stereo) changes
     // every frame's byte stride; the old block cannot follow it, so rebuild
