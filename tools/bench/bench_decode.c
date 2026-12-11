@@ -2,7 +2,8 @@
 //
 // Usage: bench_decode <dll> <file.bik> [frames] [surface]
 //   frames  default: all frames in the file
-//   surface default: 10 (BINKSURFACE565); 3=32bpp, 1=24bpp
+//   surface default: 10 (BINKSURFACE565); 3=32bpp, 1=24bpp, 0=decode only
+//           (0 skips BinkCopyToBuffer, so the number is comparable to FFmpeg)
 //
 // The loop runs at maximum speed: BinkWait is skipped, so the number is
 // decode + blit throughput, not playback rate. Run each DLL in its own
@@ -36,6 +37,7 @@ int main(int argc, char** argv) {
     const char* bikPath = argv[2];
     int maxFrames = (argc > 3) ? atoi(argv[3]) : 0;
     int surface = (argc > 4) ? atoi(argv[4]) : 10;
+    int blit = (surface != 0);
     int bpp = (surface == 3) ? 4 : (surface == 1) ? 3 : 2;
 
     HMODULE h = LoadLibraryA(dllPath);
@@ -82,10 +84,14 @@ int main(int argc, char** argv) {
     }
     if (maxFrames <= 0 || (unsigned)maxFrames > total) maxFrames = (int)total;
 
-    int pitch = (int)((w * (unsigned)bpp + 15) & ~15u);
-    void* buffer = VirtualAlloc(NULL, (SIZE_T)pitch * hgt, MEM_COMMIT, PAGE_READWRITE);
+    int pitch = 0;
+    void* buffer = NULL;
+    if (blit) {
+        pitch = (int)((w * (unsigned)bpp + 15) & ~15u);
+        buffer = VirtualAlloc(NULL, (SIZE_T)pitch * hgt, MEM_COMMIT, PAGE_READWRITE);
+    }
     long long* ticks = (long long*)malloc(sizeof(long long) * (size_t)maxFrames);
-    if (!buffer || !ticks) {
+    if ((blit && !buffer) || !ticks) {
         printf("ERROR: allocation failed\n");
         if (buffer) VirtualFree(buffer, 0, MEM_RELEASE);
         free(ticks);
@@ -102,7 +108,8 @@ int main(int argc, char** argv) {
         QueryPerformanceCounter(&t0);
         int r = BinkDoFrame(bink);
         if (r) break;
-        BinkCopyToBuffer(bink, buffer, pitch, (int)hgt, 0, 0, surface);
+        if (blit)
+            BinkCopyToBuffer(bink, buffer, pitch, (int)hgt, 0, 0, surface);
         QueryPerformanceCounter(&t1);
         ticks[done++] = t1.QuadPart - t0.QuadPart;
         BinkNextFrame(bink);
@@ -117,7 +124,9 @@ int main(int argc, char** argv) {
     double p95Ms = (done > 0) ? 1000.0 * (double)ticks[(done * 95) / 100] / (double)freq.QuadPart : 0.0;
     double minMs = (done > 0) ? 1000.0 * (double)ticks[0] / (double)freq.QuadPart : 0.0;
     double fileMB = (double)fileSize / (1024.0 * 1024.0);
-    double outMB = (double)w * (double)hgt * (double)bpp * (double)done / (1000.0 * 1000.0);
+    double outMB = blit
+        ? (double)w * (double)hgt * (double)bpp * (double)done / (1000.0 * 1000.0)
+        : 0.0;
 
     printf("dll=%s\n", dllPath);
     printf("file=%s size=%ld bytes\n", bikPath, fileSize);
@@ -126,7 +135,7 @@ int main(int argc, char** argv) {
            (double)done / seconds, seconds * 1000.0, fileMB / seconds, outMB / seconds,
            medMs, p95Ms, minMs);
 
-    VirtualFree(buffer, 0, MEM_RELEASE);
+    if (buffer) VirtualFree(buffer, 0, MEM_RELEASE);
     free(ticks);
     BinkClose(bink);
     return done > 0 ? 0 : 1;
