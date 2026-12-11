@@ -64,7 +64,12 @@ int audio_walk(const char* path, int maxFrames, int track,
     }
 
     nt = b->NumTracks;
-    if (nt == 0 || nt > AUDIO_WALK_MAX_TRACKS || !b->TrackSizes || !b->FrameOffsets) {
+    if (nt == 0) {
+        /* No audio tracks: nothing to decode, treat as success. */
+        BinkClose(b);
+        return 0;
+    }
+    if (nt > AUDIO_WALK_MAX_TRACKS || !b->TrackSizes || !b->FrameOffsets) {
         fprintf(stderr, "audio_walk: no readable audio tracks in %s (NumTracks=%u)\n",
                 path, nt);
         BinkClose(b);
