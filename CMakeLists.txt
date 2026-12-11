@@ -244,6 +244,7 @@ target_include_directories(fuzz PRIVATE include tools)
 target_compile_definitions(fuzz PRIVATE
     _CRT_SECURE_NO_WARNINGS
     BINK_STATIC_BUILD
+    $<$<BOOL:${ENABLE_ASAN}>:BINK_ASAN=1>
 )
 target_compile_options(fuzz PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:/W3 /WX- >)
 target_link_libraries(fuzz PRIVATE kernel32 user32 winmm)

@@ -2185,22 +2185,32 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
             }
             case BINK_RUN: {
                 int _pat = bs_getbits(bs, 4);
-                scan = bink_patterns[_pat];
+                const uint8_t* pat = bink_patterns[_pat];
+                int si = 0;
                 i = 0;
                 do {
                     int run = get_value(dec, BINK_SRC_RUN) + 1;
                     i += run;
                     if (bs_getbit(bs)) {
                         v = get_value(dec, BINK_SRC_COLORS);
-                        for (j = 0; j < run; j++)
-                            row_dst[coordmap[*scan++]] = (uint8_t)v;
+                        for (j = 0; j < run; j++) {
+                            int idx = (si < 64) ? si : 63;
+                            row_dst[coordmap[pat[idx]]] = (uint8_t)v;
+                            si++;
+                        }
                     } else {
-                        for (j = 0; j < run; j++)
-                            row_dst[coordmap[*scan++]] = get_value(dec, BINK_SRC_COLORS);
+                        for (j = 0; j < run; j++) {
+                            int idx = (si < 64) ? si : 63;
+                            row_dst[coordmap[pat[idx]]] = get_value(dec, BINK_SRC_COLORS);
+                            si++;
+                        }
                     }
                 } while (i < 63);
-                if (i == 63)
-                    row_dst[coordmap[*scan++]] = get_value(dec, BINK_SRC_COLORS);
+                if (i == 63) {
+                    int idx = (si < 64) ? si : 63;
+                    row_dst[coordmap[pat[idx]]] = get_value(dec, BINK_SRC_COLORS);
+                    si++;
+                }
                 break;
             }
             case BINK_RESIDUE: {

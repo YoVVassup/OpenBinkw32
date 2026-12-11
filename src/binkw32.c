@@ -2424,14 +2424,18 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
             u32* fo = bink->FrameOffsets;
             u32 win = fps;
             u32 best = 0, bestI = 0;
-            if ((s32)(nf - win) > 0) {
-                for (u32 i = 0; i < nf - win; i++) {
+            u32 slots = bink_index_slots(bink);
+            u32 limit = (nf < slots) ? nf : slots;
+            if (slots && win > 0 && win < limit) {
+                for (u32 i = 0; i + win < limit; i++) {
                     u32 d = fo[i + win] - fo[i];
                     if (d > best) { best = d; bestI = i; }
                 }
             }
-            if (!best)
-                best = (u32)((unsigned long long)win * (fo[nf] - fo[0]) / nf);
+            if (!best && slots) {
+                u32 end = (nf < slots) ? fo[nf] : fo[slots - 1];
+                best = (u32)((unsigned long long)win * (end - fo[0]) / nf);
+            }
             u[61] = best;                       // Highest1SecRate (+244)
             u[62] = bestI;                      // Highest1SecFrame (+248)
             u[120] = best;                      // IO size seed (+1E0)
@@ -3784,8 +3788,12 @@ s32 __stdcall BinkGoto(HBINK bink, s32 frame, s32 flags) { LOG_ORD(30);
     //   stays stale (verified: +16 moved 10->1, +640 untouched).
     s32 target = frame - 1;
     if (target < 0) target = 0;
-    if (bink->NumFrames > 0 && target >= (s32)bink->NumFrames)
-        target = (s32)bink->NumFrames - 1;
+    {
+        u32 slots = bink_index_slots(bink);
+        u32 cap = (bink->NumFrames < slots) ? bink->NumFrames : slots;
+        if (cap > 0 && target >= (s32)cap)
+            target = (s32)cap - 1;
+    }
     if (flags & 1) {  // BINKGOTOQUICK — orig :15963: 8AF0(clamped) stages target
         bink_stage_frame(bink, (u32)target, 1);   // 8AF0 always reads (no cache)
         bink->LastFrameNum = bink->FrameNum + 1;
