@@ -236,7 +236,8 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
     // a mutated header cannot force a multi-GB allocation / overrun. These
     // limits (<=256 tracks, <=32767x32767) are far above any real Bink file,
     // so no valid file is rejected (verified against cmp8 on both fixtures).
-    if (hdr.NumTracks > 256u || hdr.Width > 32767u || hdr.Height > 32767u) {
+    if (hdr.NumTracks > 256u || hdr.Width > 32767u || hdr.Height > 32767u ||
+        hdr.NumFrames > (1u << 20) || hdr.NumFrames2 > (1u << 20)) {
         BinkSetError("Out of memory.");
         container_io_close(bink);
         return 0;

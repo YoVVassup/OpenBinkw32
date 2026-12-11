@@ -345,6 +345,7 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
         u32 fr = u[147], frd = u[148];
         u32 fps = (frd > 0) ? (fr + frd / 2) / frd : 1;
         if (fps == 0) fps = 1;
+        if (fps > 240) fps = 240;
         u[150] = fps;
         if (!bink_realtime_rings_init(bink)) {
             // orig 100083AB: the combined handle+pool malloc returned NULL ->

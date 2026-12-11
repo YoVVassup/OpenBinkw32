@@ -454,6 +454,7 @@ static inline u32 bink_native_h(const BINKSTRUCT* b) {
 // bink_container_open() allocates the table with it and BinkOpen() re-derives
 // it when moving the table into the bundle pool.
 static inline u32 bink_index_cap(u32 numFrames2) {
+    if (numFrames2 > (1u << 20)) numFrames2 = (1u << 20);
     u32 indexSize = (numFrames2 + 1u) * 4u;
     return ((indexSize + 15u) & ~15u) + 992u;
 }
