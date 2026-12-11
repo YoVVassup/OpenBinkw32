@@ -25,13 +25,8 @@ int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     /* BINKFROMMEMORY: the filename argument is the caller's file image. */
     HBINK b = BinkOpen((const char*)data, 0x4000000u);
     if (b) {
-        __try {
-            BinkDoFrame(b);
-            if (b->NumFrames > 1) BinkGoto(b, 0, 0);
-            BinkDoFrame(b);
-            BinkGetRects(b, 0);
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
-        }
+        BinkDoFrame(b);
+        BinkGetRects(b, 0);
         BinkClose(b);
     }
     return 0;
