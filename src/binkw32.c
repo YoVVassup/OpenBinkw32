@@ -2314,7 +2314,12 @@ static BINK_NOINLINE int bink_realtime_rings_init(HBINK bink) {
 // no separate goto seek).
 static void bink_stage_frame(HBINK bink, u32 k, int force) {
     u32* u = (u32*)bink;
+    // k and k+1 are both read below. Bound both by the allocated index block,
+    // not by NumFrames: a mutated header can make NumFrames larger than the
+    // table (the BinkGoto clamp lands on the last slot, so k+1 would be one
+    // past the allocation).
     if (!bink->FrameOffsets || k >= bink->NumFrames) return;
+    if (k + 1u >= bink_index_slots(bink)) return;
     if (u[66]) {
         u32 off0 = bink->FrameOffsets[0] & ~1u;
         u[65] = u[66] + ((bink->FrameOffsets[k] & ~1u) - off0);

@@ -593,6 +593,42 @@ TEST(VideoDecoder, DecodeFrameScaledRunOverflowFailsPlaneAndFills128) {
     bink_video_decoder_free(&dec);
 }
 
+// BT=RUN with pattern 15 and a RUN bundle that decoded only one byte. The
+// second get_value reads the byte past the decoded run count; 0xFF makes that
+// run 256. The old `*scan++` loop read past bink_patterns[15]. ASan fails the
+// old code at pat[64]; this test is skipped without ASan because the clamped
+// and unclamped decodes can still finish without a fault.
+TEST(VideoDecoder, DecodePlaneRunPatternOverrunClampsToLastByte) {
+#ifndef BINK_ASAN
+    GTEST_SKIP() << "detects the pattern over-read only under ASan";
+#endif
+    BINKVIDEODECODER dec;
+    ASSERT_EQ(bink_video_decoder_init(&dec, 8, 8, 30, 1), 1);
+    // read_runs writes only data[0]; data[1] must be 0xFF to get run 256.
+    memset(dec.bundle[BINK_SRC_RUN].data, 0xFF, 512);
+
+    BitPacker p;
+    PutTrees(p, 0);                                      // 92
+    p.put(1, 10); p.put(1, 1); p.put(3, 4);              // BT  -> RUN, 107
+    p.put(0, 9);                                         // SBT -> 116
+    p.put(0, 10);                                        // CLR -> 126
+    p.put(0, 10);                                        // PAT -> 136
+    p.put(0, 10);                                        // X   -> 146
+    p.put(0, 10);                                        // Y   -> 156
+    p.put(0, 10);                                        // IDC -> 166
+    p.put(0, 10);                                        // IEDC -> 176
+    p.put(1, 10); p.put(1, 1); p.put(15, 4);             // RUN t=1, fill 15
+    p.put(15, 4);                                        // pattern 15
+    p.put(1, 1); p.put(0, 4);                            // fill bit + color
+
+    BINKBITSTREAM bs;
+    InitBs(&bs, p);
+    EXPECT_EQ(bink_decode_plane(&dec, dec.yPlane, dec.refY,
+                                dec.yStride, 8, 8, 0, &bs), 0);
+
+    bink_video_decoder_free(&dec);
+}
+
 TEST(VideoDecoder, DecodePlaneScaledDefaultSubBlockUpscalesWithScaleBlock) {
     BINKVIDEODECODER dec;
     ASSERT_EQ(bink_video_decoder_init(&dec, 16, 16, 30, 1), 1);

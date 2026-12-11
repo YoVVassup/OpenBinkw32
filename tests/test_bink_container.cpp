@@ -80,6 +80,42 @@ static void CreateMinimalBik(const char* path, u32 width, u32 height, u32 numFra
     fclose(f);
 }
 
+// Header whose NumFrames and NumFrames2 disagree. The index block holds
+// NumFrames2+1 entries; NumFrames is a separate field and can be larger.
+static void CreateBikWithSplitFrameCounts(const char* path, u32 width,
+                                          u32 height, u32 numFrames,
+                                          u32 numFrames2) {
+    FILE* f = fopen(path, "wb");
+    ASSERT_NE(f, (FILE*)NULL);
+
+    u8 marker[4] = {0x42, 0x49, 0x4B, 0x69};
+    fwrite(marker, 1, 4, f);
+
+    u32 fileSize = 40 + (numFrames2 + 1) * 4;
+    u32 largestFrame = 1024;
+    u32 frameRate = 30;
+    u32 frameRateDiv = 1;
+
+    fwrite(&fileSize, 4, 1, f);
+    fwrite(&numFrames, 4, 1, f);
+    fwrite(&largestFrame, 4, 1, f);
+    fwrite(&numFrames2, 4, 1, f);
+    fwrite(&width, 4, 1, f);
+    fwrite(&height, 4, 1, f);
+    fwrite(&frameRate, 4, 1, f);
+    fwrite(&frameRateDiv, 4, 1, f);
+    u32 flags = 0;
+    fwrite(&flags, 4, 1, f);
+    u32 numTracks = 0;
+    fwrite(&numTracks, 4, 1, f);
+
+    for (u32 i = 0; i <= numFrames2; i++) {
+        u32 offset = 0;
+        fwrite(&offset, 4, 1, f);
+    }
+    fclose(f);
+}
+
 // ============================================================================
 // Tests
 // ============================================================================
@@ -821,6 +857,58 @@ TEST(BinkContainer, HugeHeightDirtyMapDoesNotOverflow) {
     // rejected up front.
     HBINK b = BinkOpen(path, 0);
     EXPECT_EQ(b, (HBINK)NULL);
+    DeleteFileA(path);
+}
+
+// ============================================================================
+// Regression: NumFrames is not the size of the index block. The
+// highest-1-second walk must stop at bink_index_slots(), not at NumFrames.
+// Before the fix, NumFrames=300 with a 1-entry index read FrameOffsets[252]
+// and beyond (ASan: heap-buffer-overflow after the 1008-byte block).
+// ============================================================================
+
+TEST(BinkContainer, HighestOneSecondWalkStopsAtIndexSlots) {
+#ifndef BINK_ASAN
+    GTEST_SKIP() << "detects the index walk over-read only under ASan";
+#endif
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_huge_nf.bik");
+
+    // One index entry, 300 advertised frames: the walk must stop at the
+    // block's 252 slots, not at NumFrames.
+    CreateBikWithSplitFrameCounts(path, 64, 64, 300, 0);
+
+    HBINK b = BinkOpen(path, 0);
+    ASSERT_NE(b, (HBINK)NULL);
+    BinkClose(b);
+    DeleteFileA(path);
+}
+
+// ============================================================================
+// Regression: BinkGoto must clamp to the index block, not to NumFrames.
+// A mutated NumFrames larger than the block used to make BinkGoto and
+// bink_stage_frame read FrameOffsets[target] past the allocation. The file
+// path also reads FrameOffsets[k + 1], so k = slots - 1 needs the stage guard.
+// ============================================================================
+
+TEST(BinkContainer, GotoClampsToIndexSlots) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_goto_slots.bik");
+    CreateMinimalBik(path, 64, 64, 4);
+
+    HBINK b = BinkOpen(path, 0);
+    ASSERT_NE(b, (HBINK)NULL);
+    u32 slots = bink_index_slots(b);
+    ASSERT_GT(slots, 1u);
+
+    b->NumFrames = 0x7FFFFFFFu;
+    EXPECT_EQ(BinkGoto(b, 0x7FFFFFFF, 1), 0);   // BINKGOTOQUICK
+    EXPECT_EQ(b->FrameNum, slots - 1)
+        << "target must clamp to the last frame-index slot";
+
+    BinkClose(b);
     DeleteFileA(path);
 }
 
