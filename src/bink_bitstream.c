@@ -457,7 +457,11 @@ int bink_io_init(BINKIO_STATE* io, const char* filename, uint32_t flags) {
         DWORD lo = GetFileSize(hFile, &hi);
         io->reserved[2] = lo;
         io->reserved[3] = hi;
-        if ((((unsigned long long)hi << 32) | (unsigned long long)lo) >= (1u << 20)) {
+        unsigned long long sz = (((unsigned long long)hi << 32) | (unsigned long long)lo);
+        // Map only medium files: small ones keep the buffered path, and very
+        // large ones (500-700 MB cutscenes) would exhaust the 32-bit address
+        // space, so they stay on buffered I/O.
+        if (sz >= (1u << 20) && sz <= (1u << 28)) {
             HANDLE hMap = CreateFileMappingA(hFile, NULL, PAGE_READONLY, hi, lo, NULL);
             if (hMap) {
                 void* view = MapViewOfFile(hMap, FILE_MAP_READ, 0, 0, 0);
