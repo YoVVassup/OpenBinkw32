@@ -45,6 +45,7 @@ static void bink_audio_output_init(int sampleRate, int channels) {
         sampleRate, channels, (void*)(uintptr_t)g_waveOut); BINK_FFLUSH(); }
     if (g_waveOut) return;
     g_waveSampleRate = sampleRate;
+    if (channels < 1 || channels > BINK_AUDIO_MAX_CHANNELS) channels = 1;
     g_waveChannels = channels;
 
     WAVEFORMATEX wfx = {0};
@@ -1014,6 +1015,7 @@ static s32 __stdcall bink_ds_devopen(void* devv, u32 freq, u32 bits,
     // g_waveChannels for its frame stride).
     g_dsDev = dev;
     g_waveSampleRate = (int)freq;
+    if (channels < 1 || channels > BINK_AUDIO_MAX_CHANNELS) channels = 1;
     g_waveChannels = (int)channels;
     g_soundOnOff = 1;
     if (g_binkLog) { BINK_LOG("  DirectSound DEVOPEN OK: %uHz %ubit %uch chunk=%u\n",
@@ -1379,6 +1381,7 @@ static s32 __stdcall bink_miles_devopen(void* devv, u32 freq, u32 bits,
     // port: seed the pending-ring globals the feed path reads (same as the DS
     // DEVOPEN) — orig has no such ring and never touches them.
     g_waveSampleRate = (int)freq;
+    if (channels < 1 || channels > BINK_AUDIO_MAX_CHANNELS) channels = 1;
     g_waveChannels = (int)channels;
     g_soundOnOff = 1;
     g_milesDev = dev;                        // port: arm the pending-ring drain

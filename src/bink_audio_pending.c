@@ -58,7 +58,7 @@ BINK_NOINLINE void bink_audio_pending_write(const s16* samples, int numSamples) 
     int needed = (int)bink_pending_audio_write_get() + numSamples;
     if (needed > bink_pending_audio_cap_get()) {
         int newCap = bink_pending_audio_cap_get();
-        while (newCap < needed) newCap *= 2;
+        while (newCap < needed && newCap < (1 << 18)) newCap *= 2;
         s16* nb = (s16*)bink_malloc(newCap * g_waveChannels * sizeof(s16));
         if (nb) {
             memcpy(nb, bink_pending_audio_get(), bink_pending_audio_write_get() * g_waveChannels * sizeof(s16));

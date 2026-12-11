@@ -225,7 +225,8 @@ static BINK_NOINLINE void idct3(BINKAUDIO* audio, float* out, const float* in, i
 // ============================================================================
 
 int bink_audio_init(BINKAUDIO* audio, int sampleRate, int channels, int useDct) {
-    if (!audio || sampleRate <= 0 || channels <= 0) return 0;
+    if (!audio || sampleRate <= 0 || sampleRate > 192000 ||
+        channels < 1 || channels > BINK_AUDIO_MAX_CHANNELS) return 0;
 
     memset(audio, 0, sizeof(BINKAUDIO));
     audio->channels = channels;
