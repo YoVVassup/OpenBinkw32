@@ -271,6 +271,22 @@ target_link_libraries(fuzz PRIVATE kernel32 user32 winmm)
 target_link_options(fuzz PRIVATE /SAFESEH:NO)
 bink_copy_asan_runtime(fuzz)
 
+# libFuzzer harness for the container parser. Only usable with clang-cl
+# (-fsanitize=fuzzer); MSVC builds skip it.
+option(BUILD_LIBFUZZER "Build libFuzzer harnesses (requires clang)" OFF)
+if(BUILD_LIBFUZZER AND CMAKE_C_COMPILER_ID MATCHES "Clang")
+    add_executable(container_libfuzzer tools/fuzz/container_libfuzzer.c ${SOURCES})
+    target_include_directories(container_libfuzzer PRIVATE include tools)
+    target_compile_definitions(container_libfuzzer PRIVATE
+        _CRT_SECURE_NO_WARNINGS
+        BINK_STATIC_BUILD
+    )
+    target_compile_options(container_libfuzzer PRIVATE
+        -fsanitize=fuzzer,address -g)
+    target_link_options(container_libfuzzer PRIVATE
+        -fsanitize=fuzzer,address)
+endif()
+
 # Audio-correctness tool. Links the sources directly (like the unit tests), so
 # --internal can drive bink_audio_* on tracks the public BinkOpenTrack gate
 # rejects: that gate requires flags bit 15 (0x8000) and every DCT track (0x1000)
