@@ -101,6 +101,32 @@ static DWORD WINAPI bink_io_read(void* state, int8_t* seekPos, void* buffer, DWO
     DWORD avail;
 
     bink_lock_inc(&io->lock);
+
+    // Memory-mapped path: serve bytes directly from the mapped view.
+    if (io->reserved[4]) {
+        const unsigned char* view = (const unsigned char*)(uintptr_t)io->reserved[0];
+        unsigned long long fileSize = ((unsigned long long)io->reserved[3] << 32) | (unsigned long long)io->reserved[2];
+        if (seekPos != (int8_t*)-1 && io->filePos != (DWORD)(intptr_t)seekPos) {
+            io->filePos = (DWORD)(intptr_t)seekPos;
+        }
+        unsigned long long pos = (unsigned long long)io->baseOffset + io->filePos;
+        if (pos < fileSize) {
+            DWORD availBytes = (DWORD)(fileSize - pos);
+            DWORD n = (size < availBytes) ? size : availBytes;
+            if (n > 0) {
+                memcpy(buffer, view + pos, n);
+                bytesRead = n;
+            }
+        }
+        io->filePos += bytesRead;
+        io->lastReadPos = io->filePos;
+        avail = io->readAhead - io->filePos;
+        if (avail >= io->bufferSize) avail = io->bufferSize;
+        io->available = avail;
+        bink_lock_dec(&io->lock);
+        return bytesRead;
+    }
+
     bink_io_wait(io);
 
     // Seek if needed (absolute seeks are biased by the handle's base offset)
@@ -139,6 +165,27 @@ static DWORD WINAPI bink_io_read_block(void* state, int reserved,
     (void)reserved;
 
     if (io->eofFlag) return 0;
+
+    // Memory-mapped path: serve the whole request from the mapped view.
+    if (io->reserved[4]) {
+        const unsigned char* view = (const unsigned char*)(uintptr_t)io->reserved[0];
+        unsigned long long fileSize = ((unsigned long long)io->reserved[3] << 32) | (unsigned long long)io->reserved[2];
+        if (seekPos != (int8_t*)-1 && io->lastReadPos != (DWORD)(intptr_t)seekPos) {
+            io->filePos = (DWORD)(intptr_t)seekPos;
+            io->lastReadPos = io->filePos;
+        }
+        unsigned long long pos = (unsigned long long)io->baseOffset + io->filePos;
+        DWORD n = size;
+        if (pos + n > fileSize) {
+            if (pos >= fileSize) { io->eofFlag = 1; return 0; }
+            n = (DWORD)(fileSize - pos);
+            io->eofFlag = 1;
+        }
+        if (n > 0) memcpy(buffer, view + pos, n);
+        io->filePos += n;
+        io->lastReadPos = io->filePos;
+        return n;
+    }
 
     t0 = RADTimerRead();
 
@@ -282,6 +329,15 @@ static int WINAPI bink_io_close(void* state) {
     BINKIO_STATE* io = (BINKIO_STATE*)state;
     bink_lock_inc(&io->lock);
     bink_io_wait(io);
+    if (io->reserved[4]) {
+        void* view = (void*)(uintptr_t)io->reserved[0];
+        HANDLE hMap = (HANDLE)(uintptr_t)io->reserved[5];
+        if (view) UnmapViewOfFile(view);
+        if (hMap) CloseHandle(hMap);
+        io->reserved[0] = io->reserved[2] = io->reserved[3] = 0;
+        io->reserved[4] = 0;
+        io->reserved[5] = 0;
+    }
     if (!io->noClose)
         CloseHandle(io->hFile);
     bink_lock_dec(&io->lock);
@@ -292,6 +348,7 @@ static int WINAPI bink_io_close(void* state) {
 static DWORD WINAPI bink_io_prefetch(void* state) {
     BINKIO_STATE* io = (BINKIO_STATE*)state;
     DWORD result = 0;
+    if (io->reserved[4]) return 0; // memory-mapped: no prefetch needed
     DWORD prefetchFlag = io->prefetchFlag;   // +40 read before locking
     int contended = 0;
     int bogus;
@@ -390,6 +447,29 @@ int bink_io_init(BINKIO_STATE* io, const char* filename, uint32_t flags) {
             return 0;
         }
         io->hFile = hFile;
+    }
+
+    // Memory-map the file for direct reads (optimization for large files).
+    // Falls back to ReadFile automatically if mapping fails. Only files >= 1MB
+    // are mapped, so small fixtures keep the buffered/ring path (and its tests).
+    {
+        DWORD hi = 0;
+        DWORD lo = GetFileSize(hFile, &hi);
+        io->reserved[2] = lo;
+        io->reserved[3] = hi;
+        if ((((unsigned long long)hi << 32) | (unsigned long long)lo) >= (1u << 20)) {
+            HANDLE hMap = CreateFileMappingA(hFile, NULL, PAGE_READONLY, hi, lo, NULL);
+            if (hMap) {
+                void* view = MapViewOfFile(hMap, FILE_MAP_READ, 0, 0, 0);
+                if (view) {
+                    io->reserved[0] = (DWORD)(uintptr_t)view;
+                    io->reserved[4] = 1;
+                    io->reserved[5] = (DWORD)(uintptr_t)hMap;
+                } else {
+                    CloseHandle(hMap);
+                }
+            }
+        }
     }
 
     // orig assigns all six slots before returning success

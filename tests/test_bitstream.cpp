@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <string.h>
 #include <thread>
+#include <vector>
 #include "../include/bink_bitstream.h"
 
 // ============================================================================
@@ -799,5 +800,157 @@ TEST(Bitstream, IoReadWaitsAndServicesWhileLockCountIsParked) {
 
     clearer.join();
     io.close(&io);
+    DeleteFileA(path);
+}
+
+// ============================================================================
+// Memory-mapped I/O path (files >= 1MB)
+// ============================================================================
+
+static const DWORD kMappedSize = 2 * 1024 * 1024;
+
+static void MakeMappedFile(const char* path) {
+    std::vector<uint8_t> data(kMappedSize);
+    for (DWORD i = 0; i < kMappedSize; i++) data[i] = (uint8_t)(i * 7 + 3);
+    ASSERT_TRUE(WriteFileBytes(path, data.data(), kMappedSize));
+}
+
+TEST(Bitstream, IoSmallFileIsNotMapped) {
+    char path[MAX_PATH];
+    MakeTempFilePath(path, "bink_io_small.bik");
+    FillPattern(4096);
+    ASSERT_TRUE(WriteFileBytes(path, g_pattern, 4096));
+
+    BINKIO_STATE io;
+    memset(&io, 0, sizeof(io));
+    ASSERT_EQ(bink_io_init(&io, path, 0), 1);
+    EXPECT_EQ(io.reserved[4], 0u) << "small files stay on the buffered path";
+    io.close(&io);
+    DeleteFileA(path);
+}
+
+TEST(Bitstream, IoMappedActivatesForLargeFile) {
+    char path[MAX_PATH];
+    MakeTempFilePath(path, "bink_io_mapped_act.bik");
+    MakeMappedFile(path);
+
+    BINKIO_STATE io;
+    memset(&io, 0, sizeof(io));
+    ASSERT_EQ(bink_io_init(&io, path, 0), 1);
+    EXPECT_EQ(io.reserved[4], 1u) << "large file should be memory-mapped";
+    EXPECT_NE(io.reserved[0], 0u);
+    EXPECT_NE(io.reserved[5], 0u);
+
+    io.close(&io);
+    EXPECT_EQ(io.reserved[4], 0u) << "close must clear the mapped flag";
+    EXPECT_EQ(io.reserved[0], 0u) << "close must clear the view pointer";
+    EXPECT_EQ(io.reserved[5], 0u) << "close must close the mapping handle";
+
+    DeleteFileA(path);
+}
+
+TEST(Bitstream, IoMappedReadsCorrectBytes) {
+    char path[MAX_PATH];
+    MakeTempFilePath(path, "bink_io_mapped_read.bik");
+    MakeMappedFile(path);
+
+    BINKIO_STATE io;
+    memset(&io, 0, sizeof(io));
+    ASSERT_EQ(bink_io_init(&io, path, 0), 1);
+    ASSERT_EQ(io.reserved[4], 1u);
+
+    uint8_t buf[1024];
+    EXPECT_EQ(io.read(&io, (int8_t*)0, buf, 1024), 1024u);
+    for (int i = 0; i < 1024; i++)
+        EXPECT_EQ(buf[i], (uint8_t)(i * 7 + 3));
+    EXPECT_EQ(io.filePos, 1024u);
+    EXPECT_EQ(io.lastReadPos, 1024u);
+
+    // continue reading without seek (seekPos == -1)
+    EXPECT_EQ(io.read(&io, (int8_t*)-1, buf, 512), 512u);
+    for (int i = 0; i < 512; i++)
+        EXPECT_EQ(buf[i], (uint8_t)((1024 + i) * 7 + 3));
+    EXPECT_EQ(io.filePos, 1536u);
+
+    io.close(&io);
+    DeleteFileA(path);
+}
+
+TEST(Bitstream, IoMappedSeek) {
+    char path[MAX_PATH];
+    MakeTempFilePath(path, "bink_io_mapped_seek.bik");
+    MakeMappedFile(path);
+
+    BINKIO_STATE io;
+    memset(&io, 0, sizeof(io));
+    ASSERT_EQ(bink_io_init(&io, path, 0), 1);
+    ASSERT_EQ(io.reserved[4], 1u);
+
+    uint8_t buf[8];
+    EXPECT_EQ(io.read(&io, (int8_t*)1000, buf, 8), 8u);
+    for (int i = 0; i < 8; i++)
+        EXPECT_EQ(buf[i], (uint8_t)((1000 + i) * 7 + 3));
+    EXPECT_EQ(io.filePos, 1008u);
+    EXPECT_EQ(io.lastReadPos, 1008u);
+
+    // seek to end region
+    EXPECT_EQ(io.read(&io, (int8_t*)(kMappedSize - 4), buf, 8), 4u)
+        << "read past EOF returns only remaining bytes";
+    EXPECT_EQ(io.filePos, kMappedSize);
+
+    io.close(&io);
+    DeleteFileA(path);
+}
+
+TEST(Bitstream, IoMappedReadBlockAndEof) {
+    char path[MAX_PATH];
+    MakeTempFilePath(path, "bink_io_mapped_rb.bik");
+    MakeMappedFile(path);
+
+    BINKIO_STATE io;
+    memset(&io, 0, sizeof(io));
+    ASSERT_EQ(bink_io_init(&io, path, 0), 1);
+    ASSERT_EQ(io.reserved[4], 1u);
+
+    uint8_t buf[32];
+    // read near EOF
+    DWORD tail = kMappedSize - 10;
+    EXPECT_EQ(io.read_block(&io, 0, (int8_t*)tail, buf, 32), 10u)
+        << "read_block returns only remaining bytes at EOF";
+    EXPECT_EQ(io.eofFlag, 1u) << "short read marks EOF";
+    EXPECT_EQ(io.filePos, kMappedSize);
+
+    // further read_block returns 0
+    EXPECT_EQ(io.read_block(&io, 0, (int8_t*)-1, buf, 32), 0u);
+
+    io.close(&io);
+    DeleteFileA(path);
+}
+
+TEST(Bitstream, IoMappedBorrowedHandle) {
+    char path[MAX_PATH];
+    MakeTempFilePath(path, "bink_io_mapped_bh.bik");
+    MakeMappedFile(path);
+
+    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    ASSERT_NE(h, INVALID_HANDLE_VALUE);
+
+    BINKIO_STATE io;
+    memset(&io, 0, sizeof(io));
+    ASSERT_EQ(bink_io_init(&io, (const char*)(intptr_t)h, 0x800000), 1);
+    // borrowed handle may or may not map depending on size; here it should map
+    EXPECT_EQ(io.reserved[4], 1u);
+
+    uint8_t buf[4];
+    EXPECT_EQ(io.read(&io, (int8_t*)0, buf, 4), 4u);
+    for (int i = 0; i < 4; i++)
+        EXPECT_EQ(buf[i], (uint8_t)(i * 7 + 3));
+
+    io.close(&io);
+    // borrowed: handle stays open
+    DWORD flags = 0;
+    EXPECT_TRUE(GetHandleInformation(h, &flags));
+    CloseHandle(h);
     DeleteFileA(path);
 }
