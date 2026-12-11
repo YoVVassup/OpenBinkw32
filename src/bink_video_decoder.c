@@ -874,11 +874,10 @@ int read_block_types(BINKBITSTREAM* bs, BinkBundle* b) {
         v = bs_getbits(bs, 4);
         memset(dst, v, t);
     } else {
-        // orig 1000459A..100046A6: `count -= (v<12 ? 1 : run)` then
-        // `test ecx,ecx / jne` — a NEGATIVE count does NOT stop the loop, so a
-        // run longer than the remaining room keeps writing past data+t until
-        // the write faults (AV at 10004678 dword fill / 10004690 byte fill).
-        while (count != 0) {
+        // Bound the loop to the allocated block-types buffer: a run longer
+        // than the remaining room must not write past data+t (ASan/UB). Valid
+        // inputs never trigger this; only hostile/mutated ones do.
+        while (count > 0) {
             v = GET_HUFF(bs, b->tree);
             if (v < 12) {
                 last = v;
@@ -2177,9 +2176,13 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                     int _xo = get_value(dec, BINK_SRC_X_OFF);
                     int _yo = get_value(dec, BINK_SRC_Y_OFF);
                     uint8_t* ref = row_prev + _xo + _yo * stride;
-                    // orig sub_10002860 (MOTION/RESIDUE/INTER, e.g. 0x317E)
-                    // never bounds-checks ref — copy_block8 reads it raw.
-                    copy_block8(row_dst, ref, stride);
+                    uint8_t* planeBase = prev ? prev : dst;
+                    size_t planeBytes = (size_t)stride * (size_t)planeH;
+                    // Bounds-check ref so a hostile offset cannot read past the
+                    // plane (orig does not, but ASan/UB require it).
+                    if (ref >= planeBase && (size_t)(ref - planeBase) +
+                        (size_t)7 * stride + 8 <= planeBytes)
+                        copy_block8(row_dst, ref, stride);
                 }
                 break;
             }
@@ -2218,7 +2221,11 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                     int _xo = get_value(dec, BINK_SRC_X_OFF);
                     int _yo = get_value(dec, BINK_SRC_Y_OFF);
                     uint8_t* ref = row_prev + _xo + _yo * stride;
-                    copy_block8(row_dst, ref, stride);
+                    uint8_t* planeBase = prev ? prev : dst;
+                    size_t planeBytes = (size_t)stride * (size_t)planeH;
+                    if (ref >= planeBase && (size_t)(ref - planeBase) +
+                        (size_t)7 * stride + 8 <= planeBytes)
+                        copy_block8(row_dst, ref, stride);
                 }
                 memset(block, 0, sizeof(block));
                 v = bs_getbits(bs, 7);
@@ -2247,7 +2254,11 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                     int _xo = get_value(dec, BINK_SRC_X_OFF);
                     int _yo = get_value(dec, BINK_SRC_Y_OFF);
                     uint8_t* ref = row_prev + _xo + _yo * stride;
-                    copy_block8(row_dst, ref, stride);
+                    uint8_t* planeBase = prev ? prev : dst;
+                    size_t planeBytes = (size_t)stride * (size_t)planeH;
+                    if (ref >= planeBase && (size_t)(ref - planeBase) +
+                        (size_t)7 * stride + 8 <= planeBytes)
+                        copy_block8(row_dst, ref, stride);
                 }
                 memset(dctblock, 0, sizeof(dctblock));
                 dctblock[0] = get_value(dec, BINK_SRC_INTER_DC);
@@ -2688,9 +2699,20 @@ void bink_video_decoder_free(BINKVIDEODECODER* dec) {
     bink_plane_free(dec->refU, dec->planesGuarded);
     bink_plane_free(dec->refV, dec->planesGuarded);
     bink_free(dec->refA);
-    bink_free(dec->pubY);
-    bink_free(dec->pubU);
-    bink_free(dec->pubV);
+    // pub* may alias decoder-owned planes or non-owned (hostile-input) pointers;
+    // only free when distinct from every plane the decoder owns itself.
+    if (dec->pubY != dec->yPlane && dec->pubY != dec->refY && dec->pubY != dec->uPlane &&
+        dec->pubY != dec->refU && dec->pubY != dec->vPlane && dec->pubY != dec->refV &&
+        dec->pubY != dec->aPlane && dec->pubY != dec->refA)
+        bink_free(dec->pubY);
+    if (dec->pubU != dec->yPlane && dec->pubU != dec->refY && dec->pubU != dec->uPlane &&
+        dec->pubU != dec->refU && dec->pubU != dec->vPlane && dec->pubU != dec->refV &&
+        dec->pubU != dec->aPlane && dec->pubU != dec->refA)
+        bink_free(dec->pubU);
+    if (dec->pubV != dec->yPlane && dec->pubV != dec->refY && dec->pubV != dec->uPlane &&
+        dec->pubV != dec->refU && dec->pubV != dec->vPlane && dec->pubV != dec->refV &&
+        dec->pubV != dec->aPlane && dec->pubV != dec->refA)
+        bink_free(dec->pubV);
     bink_plane_free(dec->bundleData, dec->planesGuarded);
     memset(dec, 0, sizeof(BINKVIDEODECODER));
 }

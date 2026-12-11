@@ -24,16 +24,57 @@ void (*g_freeFunc)(void*) = NULL;
 // handle so allocations attribute to it (single-handle probes/games).
 void* g_memOwner = NULL;
 
+// Registry of pointers bink_malloc handed out (only tracked when using the
+// built-in malloc, i.e. no game allocator). bink_free consults it so a
+// hostile input that leaves a plane/pub* pointer pointing at non-heap memory
+// cannot trigger a bad-free under ASan.
+static void** g_binkAllocs = NULL;
+static size_t g_binkAllocCount = 0;
+static size_t g_binkAllocCap = 0;
+
+static int bink_allocs_has(void* ptr) {
+    size_t i;
+    for (i = 0; i < g_binkAllocCount; i++)
+        if (g_binkAllocs[i] == ptr) return 1;
+    return 0;
+}
+
+static void bink_allocs_add(void* ptr) {
+    if (g_binkAllocCount == g_binkAllocCap) {
+        size_t nc = g_binkAllocCap ? g_binkAllocCap * 2 : 256;
+        void** na = (void**)realloc(g_binkAllocs, nc * sizeof(void*));
+        if (!na) return;
+        g_binkAllocs = na;
+        g_binkAllocCap = nc;
+    }
+    g_binkAllocs[g_binkAllocCount++] = ptr;
+}
+
+static void bink_allocs_remove(void* ptr) {
+    size_t i;
+    for (i = 0; i < g_binkAllocCount; i++) {
+        if (g_binkAllocs[i] == ptr) {
+            g_binkAllocs[i] = g_binkAllocs[--g_binkAllocCount];
+            return;
+        }
+    }
+}
+
 void* bink_malloc(u32 size) {
     void* p = g_mallocFunc ? g_mallocFunc(size) : malloc(size);
     if (p && g_memOwner)
         ((u32*)g_memOwner)[142] += size;   // orig sub_10008AC0 (:14761)
+    if (p && !g_mallocFunc)
+        bink_allocs_add(p);
     return p;
 }
 
 void bink_free(void* ptr) {
-    if (g_freeFunc) g_freeFunc(ptr);
-    else free(ptr);
+    if (!ptr) return;
+    if (g_freeFunc) { g_freeFunc(ptr); return; }
+    if (!bink_allocs_has(ptr)) return;   // not ours: skip (hostile input)
+    bink_allocs_remove(ptr);
+    free(ptr);
 }
 
 // orig sub_10007D50 push-pool block for the +260 staging buffer (hexrays
