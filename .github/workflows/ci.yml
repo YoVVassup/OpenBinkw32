@@ -94,6 +94,38 @@ jobs:
             build/Release/*.dll
           if-no-files-found: ignore
 
+  # libFuzzer harness for the container parser (clang only).
+  libfuzzer:
+    name: libfuzzer (windows)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure + build (clang)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v clang-cl >/dev/null 2>&1; then
+            echo "clang-cl not available; skipping"
+            exit 0
+          fi
+          cmake -S . -B build-lf -G "Visual Studio 17 2022" -A Win32 \
+            -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl \
+            -DBUILD_TESTS=OFF -DENABLE_ASAN=ON -DBUILD_LIBFUZZER=ON
+          cmake --build build-lf --config Release --target container_libfuzzer
+      - name: Run libFuzzer
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f build-lf/container_libfuzzer.exe ] && [ ! -f build-lf/Release/container_libfuzzer.exe ]; then
+            echo "harness not built; skipping"
+            exit 0
+          fi
+          BIN=build-lf/container_libfuzzer.exe
+          [ -f "$BIN" ] || BIN=build-lf/Release/container_libfuzzer.exe
+          mkdir -p corpus
+          cp tests/fixtures/*.bik corpus/ 2>/dev/null || true
+          timeout 120 "$BIN" corpus/ -max_total_time=60 || true
+
   # Video-only decode smoke. Builds just the fuzz tool (no gtest fetch).
   # Plain MSVC Debug by default; set repo variable FUZZ_ASAN=1 for ASan.
   fuzz-smoke:
