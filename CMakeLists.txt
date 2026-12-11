@@ -168,6 +168,13 @@ set_source_files_properties(
     src/bink_audio.c
     PROPERTIES COMPILE_OPTIONS "/arch:IA32"
 )
+# AVX2 intrinsics need the matching target feature under clang-cl; MSVC
+# allows them without it, but setting it explicitly is harmless.
+set_source_files_properties(
+    src/bink_blit.c
+    src/bink_video_decoder.c
+    PROPERTIES COMPILE_OPTIONS "$<$<C_COMPILER_ID:Clang>:-mavx2>;$<$<C_COMPILER_ID:MSVC>:/arch:AVX2>"
+)
 target_link_libraries(openbinkw32 PRIVATE kernel32 user32 winmm)
 target_compile_options(openbinkw32 PRIVATE /W4 /we4013 /analyze)
 # MASM object files lack SAFESEH handlers; disable SAFESEH for the 32-bit
