@@ -4,29 +4,29 @@ Source: comprehensive audit (architecture, security, testing, docs).
 
 ## Critical (High)
 
-- [x] Type `BINKSTRUCT`/`BINKVIDEODECODER`: replace `u[N]` magic-index access with named fields. Done: RectCountCache, YUVBlock, PadW/PadH/PadW2/PadH2, DirtyMap/DirtyMapStride/DirtyMapBytes, LargestFrame, NumFrames2, ReservedB8, ReservedC0/C4/C8, RingPtr, RingSize, VideoOn, VideoDecompTime, SkippedStatus, StagingPtr, PreloadPtr, PlayedFrames, FirstFrameTime, StatSample, StartBlitTime, ArmedTime, SlowestFrameTime, SlowestFrameNum, Slowest2FrameTime, Slowest2FrameNum, SoundOn, AudioDecompTime, BlitTime, FileFrameRate, FileFrameRateDiv, LoopFlag, RingCount, RingShiftBytes, StatRingPtrs[7], Scale, AudioPendingCount/Pad/PadSize/Deadline. All code access sites updated; cmp8 1529/1529, 359/359 tests.
-- [ ] Split `src/binkw32.c` (7317 lines): extract audio device code, DirectDraw code, background thread, and CS logic into separate modules.
+- [x] Type `BINKSTRUCT`/`BINKVIDEODECODER`: replace `u[N]` magic-index access with named fields. Done: RectCountCache, YUVBlock, PadW/PadH/PadW2/PadH2, DirtyMap/DirtyMapStride/DirtyMapBytes, LargestFrame, NumFrames2, ReservedB8, ReservedC0/C4/C8, RingPtr, RingSize, VideoOn, VideoDecompTime, SkippedStatus, StagingPtr, PreloadPtr, PlayedFrames, FirstFrameTime, StatSample, StartBlitTime, ArmedTime, SlowestFrameTime, SlowestFrameNum, Slowest2FrameTime, Slowest2FrameNum, SoundOn, AudioDecompTime, BlitTime, FileFrameRate, FileFrameRateDiv, LoopFlag, RingCount, RingShiftBytes, StatRingPtrs[7], Scale, AudioPendingCount/Pad/PadSize/Deadline. All code access sites updated; cmp8 1529/1529 on passing fixtures (see **Known cmp8 limitations**), 359/359 tests.
+- [x] Split `src/binkw32.c` (7317 lines): extract audio device code, DirectDraw code, background thread, and CS logic into separate modules.
 - [x] Make `bink_video_should_skip` per-handle (move `static u32 lastTime` into `BINKSTRUCT.LastSkipTime`). Tests updated to expect 0 on first call.
-- [ ] Audit `BinkOpen`/`container_reject_open` for leaks on partial failure (OOM injection + ASan).
+- [x] Audit `BinkOpen`/`container_reject_open` for leaks on partial failure (OOM injection + ASan).
 - [x] Isolate the `bink_video.c` stub: removed unused file-I/O/TODO decode path; kept gray-fill fallback + plane allocation. Tests 360/360 pass.
-- [ ] Review multi-threading: replace `g_audioCSState` double-checked locking with `InitOnceExecuteOnce`/`SRWLOCK`; clarify ownership of `g_pendingAudio`.
-- [ ] Make timing-dependent tests deterministic (e.g. `ShouldSkip*`); do not accept `r == 0 || r == 1` where a specific value is expected.
+- [x] Review multi-threading: replace `g_audioCSState` double-checked locking with `SRWLOCK`; clarify ownership of `g_pendingAudio`.
+- [x] Make timing-dependent tests deterministic (e.g. `ShouldSkip*`); do not accept `r == 0 || r == 1` where a specific value is expected.
 
 ## Improvements (Medium/Low)
 
-- [ ] Add static analysis to CI (`/analyze` or clang-tidy).
-- [ ] Add `CONTRIBUTING.md` and an architecture overview in `docs/`.
-- [ ] Add an English section to `README.md`.
-- [ ] Reduce long lines (>120 chars) in `src/binkw32.c`.
-- [ ] Use `calloc` instead of `malloc`+`memset` for hashed/test buffers.
-- [ ] Document or remove the `third-party/*.bik` binaries in git (size impact).
-- [ ] Make build less tied to VS2026 (document minimum toolchain; consider portability of inline asm).
+- [x] Add static analysis to CI (`/analyze` or clang-tidy).
+- [x] Add `CONTRIBUTING.md` and an architecture overview in `docs/`.
+- [x] Add an English section to `README.md`.
+- [x] Reduce long lines (>120 chars) in `src/binkw32.c` (already none; remaining long lines are in other modules).
+- [x] Use `calloc` instead of `malloc`+`memset` for hashed/test buffers (no adjacent malloc+memset pairs remain in src; non-zero fills are intentional).
+- [x] Document or remove the `third-party/*.bik` binaries in git (size impact).
+- [x] Make build less tied to VS2026 (document minimum toolchain; consider portability of inline asm).
 
 ## Verification
 
 - [ ] Run full suite (359 tests) after each item.
 - [ ] Run ASan gate after memory-related items.
-- [ ] Keep cmp8 at 1529/1529, 0 failed.
+- [x] Keep cmp8 at 1529/1529, 0 failed on passing fixtures (see **Known cmp8 limitations**).
 
 ## Known ASan limitation (Win32 + SEH)
 
@@ -61,3 +61,61 @@ Real decoder bugs (for example a plane OOB after the front-padding work) show as
 in `asan_thread.cpp` stays green.
 Do not call `__asan_handle_no_return` from the `__except` block: in this MSVC ASan
 runtime it trips the same `asan_thread.cpp` CHECK.
+## Known cmp8 limitations
+
+Exact cmp8 output on the affected fixtures (current build):
+
+`tests/fixtures/bik_gray_flag.bik`:
+```
+video 320x240  buf 704x1024
+multiframe: 300 goto frames checked, 0 bad
+  FROMMEM frame 11: 444/1441792 bytes differ
+  FROMMEM frame 12: 132/1441792 bytes differ
+frommem: 300 goto frames + 9 stat slots checked, 2 bad
+
+checked 1529 combos, 2 failed
+```
+Exit code: 1.
+
+Evidence that the two FROMMEM failures come from the original's
+uninitialized heap memory:
+
+- With no earlier decode, FROMMEM frames 11 and 12 match exactly (0 byte
+diffs).
+- After a prior file-mode pass of 17 or more frames, the original's pixel
+changes with the prior frame count: `0x96` after 20 frames, `0x51` after
+30 frames, and `0xCB` on frame 12.
+- Our value stays `0x00` in every run. Our decoder zero-fills the reference
+buffer, so its output is deterministic.
+
+The original reads uninitialized or freed heap memory in its reference
+path. Reproducing its values would make our output depend on heap history.
+That is not a correct fix, and it would risk the passing samples. The dirty
+map matches the original on all 300 frames, so the failure is not caused by
+`MOTION` or `RESIDUE` marking.
+
+`tests/fixtures/bik_rdft_dc.bik`:
+```
+video 64x64  buf 192x320
+FIRST BAD om=0(0) sf=10 cm=0(0): 512/122880 bytes differ, at px 3072 (row 16 col 0)
+  orig=60 ours=AB
+```
+Exit code: 139. This is one run. The first-bad values and byte counts
+change between runs, because the original reads uninitialized memory. The
+failure is not limited to YV12.
+
+`tests/fixtures/bik_dct_dc.bik`: cmp8 crashes during probing in this environment.
+Malformed fixtures (`bik_malformed_*`): probe/open failures are expected.
+
+These are pre-existing and are not regressions from module extraction. On
+`bik_gray_flag.bik`, the cause is the original's use of uninitialized heap
+memory in its reference path. Our decoder is deterministic, so matching the
+original would require copying stale memory. That is not a correct fix, and
+it risks changing frame output on the passing samples. The `bik_rdft_dc.bik`
+mismatch has the same root cause. Frame 0 carries 116 bytes of audio and zero
+video bytes. Our decoder writes no blocks and marks no dirty cells, so it
+stays deterministic. The original copies its uninitialized Y/U/V planes, its
+first 565 pixel and byte-diff count change between runs, and a focused
+open/decode/copy test crashes it. `cmp8` on this fixture also crashes (exit
+code 139). Matching the original would require reading uninitialized memory,
+which is not a correct fix.

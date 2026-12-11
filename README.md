@@ -11,10 +11,10 @@ Bink Video) in C11. It is a drop-in replacement: it reads and decodes Bink video
 matches the original DLL API, and has no external dependencies (only
 KERNEL32/USER32/WINMM/GDI32).
 
-Build with Visual Studio 2026 (MSVC 18) and CMake 3.28+:
+Build with Visual Studio 2022 (MSVC 17) or later and CMake 3.28+:
 
 ```powershell
-cmake -B build -G "Visual Studio 18 2026" -A Win32
+cmake -B build -G "Visual Studio 17 2022" -A Win32
 cmake --build build --config Release
 ```
 
@@ -30,7 +30,7 @@ ctest -C Release --output-on-failure
 Требуется Visual Studio 2026 (MSVC 18) с компонентом C/C++ и CMake ≥ 3.28.
 
 ```powershell
-cmake -B build -G "Visual Studio 18 2026" -A Win32
+cmake -B build -G "Visual Studio 17 2022" -A Win32
 cmake --build build --config Release
 ```
 
@@ -40,17 +40,6 @@ Release остаётся оптимизированным (`/O2 /GL`, линко
 разложит строки по `src/`, а отладчик не покажет имена функций. Дед-стрип при
 этом сохранён (`/OPT:REF` + `/OPT:ICF`), а в саму DLL записывается только имя
 `binkw32.pdb` (`/PDBALTPATH`), без абсолютного пути сборки.
-
-### С FFmpeg (опционально)
-
-Для поддержки не-Bink форматов:
-
-```powershell
-cmake -B build -DUSE_FFMPEG=ON `
-      -DFFMPEG_DIR=E:\Git\openbinkw32\ffmpeg-install `
-      -G "Visual Studio 18 2026" -A Win32
-cmake --build build --config Release
-```
 
 ## Тестирование
 
@@ -112,10 +101,9 @@ ctest и ASan + все тестовые бинарники (unit, API, real-file
 .\openbinkw32_realtests.exe
 ```
 
-Игрок (требует `ffmpeg-install\bin` в PATH при сборке с FFmpeg):
+Игрок:
 
 ```powershell
-$env:PATH = "E:\Git\openbinkw32\ffmpeg-install\bin;$env:PATH"
 cd build\Release
 .\test_bink_player.exe "E:\Git\openbinkw32\third-party\ra2mdre00.bik" 120
 ```
@@ -169,10 +157,11 @@ Workflow `.github/workflows/ci.yml` запускает три джобы:
 
 `tools/compare/` содержит утилиты для байт-в-байт сверки с orig 1.0q
 (`E:\` или `I:\Git\Proxy_Bink32w\Real\binkw32_1.0q.dll` — берётся первый
-существующий; другой путь — через `-OrigDll`/`BINK_ORIG_DLL`). Ключевой прогон —
-1529 проверок: 320 статических (8 open × [4 surface × 8 copy + YV12 × 8]),
-600 multiframe (300 goto-кадров × [rects + байт-в-байт]) и 609 frommem
-(300 кадров × [rects + байт-в-байт] + 9 stat-слотов):
+существующий; другой путь — через `-OrigDll`/`BINK_ORIG_DLL`). На проходных
+фикстурах ключевой прогон — 1529 проверок: 320 статических (8 open ×
+[4 surface × 8 copy + YV12 × 8]), 600 multiframe (300 goto-кадров ×
+[rects + байт-в-байт]) и 609 frommem (300 кадров × [rects + байт-в-байт] +
+9 stat-слотов):
 
 ```
 video 800x600  buf 1664x2464
@@ -182,7 +171,9 @@ frommem: 300 goto frames + 9 stat slots checked, 0 bad
 checked 1529 combos, 0 failed
 ```
 
-Регрессия: **cmp8 всегда должен давать 1529/1529, 0 failed.**
+Регрессия: на проходных фикстурах **cmp8 должен давать 1529/1529,
+0 failed.** Известные исключения (`bik_gray_flag.bik`, `bik_rdft_dc.bik`)
+описаны в `docs/audit_tasks.md`, раздел **Known cmp8 limitations**.
 
 ### Дифференциальный оракул против FFmpeg (frame_oracle)
 
@@ -193,7 +184,7 @@ checked 1529 combos, 0 failed
 Сборка `frame_dump` (обычная конфигурация, без FFmpeg):
 
 ```powershell
-cmake -B build -G "Visual Studio 18 2026" -A Win32
+cmake -B build -G "Visual Studio 17 2022" -A Win32
 cmake --build build --config Release --target frame_dump
 ```
 
@@ -239,7 +230,7 @@ $env:BINK_LOG = "1"
 
 ```
 include/            Публичные заголовки (binkw32.h — структуры, флаги, константы)
-src/                Реализация (≈18 500 строк)
+src/                Реализация
   binkw32.c         API-слой: BinkOpen/Close/DoFrame/CopyToBuffer/Service,
                     устройства (waveOut/DirectSound/Miles), DirectDraw, фоновый поток
   bink_container.c  Парсер заголовка Bink (.bik), треки, FrameOffsets
@@ -251,8 +242,23 @@ src/                Реализация (≈18 500 строк)
   bink_vlc.c        Variable-length codes
   bink_rdft.c       Real discrete Fourier transform (аудио)
   bink_config.c     Чтение binkw32.ini
-  bink_video.c      Заглушка BinkDoFramePlane: YUV-плоскости, серый кадр
-  bink_ffmpeg.c     FFmpeg-бэкенд (полностью #ifdef USE_FFMPEG)
+  bink_audio_device.c  Устройство вывода аудио
+  bink_audio_pending.c  Отложенный аудио-вывод
+  bink_audio_state.c  Состояние аудио-дорожек
+  bink_cs.c         Критические секции
+  bink_ddraw.c      DirectDraw-обёртка
+  bink_deblock.c    Деблокинг
+  bink_error.c      Ошибки
+  bink_info.c       Информация о файле
+  bink_lifecycle.c  Жизненный цикл DLL: DllMain, BinkOpen, BinkClose
+  bink_memory.c     Аллокатор и логирование
+  bink_pacing.c     Пейсинг кадров
+  bink_stubs.c      Заглушки и низкоуровневый API
+  bink_thread.c     Фоновый поток
+  bink_timer.c      Таймер
+  bink_video.c      YUV-плоскости, серый кадр
+  bink_audio.c      Декодер аудио
+  bink_rdft_orig.c  Оригинальный RDFT (справочный)
 tests/              GTest-сьюты + fake_mss32.c (Miles-фикстура)
   golden/           Эталонные PCM-файлы (оригинальная DLL, bit-exact)
   test_audio_golden.cpp  Сверка декодера с golden PCM
@@ -263,14 +269,12 @@ tools/
                     dct_vs_ffmpeg.ps1
   media/            reencode_bik.bat
 third-party/        Тестовые .bik файлы (ra2mdre00.bik, s04yr-0.bik — в git)
- ffmpeg-install/     FFmpeg-сборка (не в git)
  docs/               Документация (fpu-precision.md — FPU control word и точность)
 ```
 
 ## Зависимости
 
 - **GoogleTest** — подтягивается автоматически через CMake `FetchContent` (v1.15.2).
-- **FFmpeg** — опционально, только для не-Bink форматов.
 - **MSS32.DLL** — опционально; без неё аудио-вывод идёт через waveOut/DirectSound.
 
 ## Установка
