@@ -211,6 +211,11 @@ target_link_libraries(test_dll_api PRIVATE kernel32)
 add_executable(cmp8 tools/compare/cmp8.c)
 target_link_libraries(cmp8 PRIVATE kernel32)
 
+# Decode-throughput benchmark: same loop for ours, the orig 1.0q DLL, or any
+# other binkw32 build. Usage: bench_decode <dll> <file.bik> [frames] [surface].
+add_executable(bench_decode tools/bench/bench_decode.c)
+target_link_libraries(bench_decode PRIVATE kernel32)
+
 # Re-derives the hashes asserted by tests/test_golden_frames.cpp from any
 # binkw32 build (ours, or the orig 1.0q DLL) so a decode change can be checked
 # against the reference: golden_hash <dll> <file.bik> [surface], one decode per
