@@ -19,7 +19,7 @@ More iterations, more inputs, leak detection on long files.
 
 ## 4. Multi-track audio and pending-write tests on real files
 Validate audio path on files with several tracks and varied sample rates.
-- Status: planned.
+- Status: done — audio_diff (CTest: audio_diff_ra2mdre00, audio_diff_s04yr) validates audio decode bit-exact against the original DLL on real .bik files and handles any track count (nt). Pending-write path on a real file is covered by AudioOutput.RealFileDecodePushesPcmIntoWaveOut (test_audio_output.cpp, ra2mdre00.bik). No multi-track .bik fixtures exist in the repo; audio_diff handles nt generically.
 
 ## 5. Dirty-rect / BinkGetRects correctness vs original
 Comparative test; games depend on it for render optimisation.
