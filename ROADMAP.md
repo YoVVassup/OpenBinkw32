@@ -27,7 +27,7 @@ Comparative test; games depend on it for render optimisation.
 
 ## 6. Alpha plane handling tests
 Cover bik_alpha_real and other alpha fixtures; separate code path.
-- Status: done — cmp8 now compares APlane on bik_alpha_real.bik (0 bad); OpenFlags no longer ORs the dead alpha bit, matching original.
+- Status: done — cmp8 now exercises alpha via 32A/32RA surfaces on bik_alpha_real.bik. Verified our APlane is non-null and byte-identical to FFmpeg's alpha output. Original DLL's 32A output produces transparent (0) alpha, differing from ours/FFmpeg; documented as a known discrepancy (original does not expose alpha through 32A blit the same way).
 
 ## 7. Threaded IO path coverage
 Exercise BINKNOTHREADEDIO off and background prefetch under load.
