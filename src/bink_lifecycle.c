@@ -258,9 +258,14 @@ void bink_stage_frame(HBINK bink, u32 k, int force) {
     if (!bink->FrameOffsets || k >= bink->NumFrames) return;
     if (k + 1u >= bink_index_slots(bink)) return;
     if (u[66]) {
-        u32 off0 = bink->FrameOffsets[0] & ~1u;
-        u[65] = u[66] + ((bink->FrameOffsets[k] & ~1u) - off0);
-        bink->stagedFrame = (s32)k;
+        u32 offk = bink->FrameOffsets[k] & ~1u;
+        if (bink_preload_avail(bink, offk)) {
+            u32 off0 = bink->FrameOffsets[0] & ~1u;
+            u[65] = u[66] + (offk - off0);
+            bink->stagedFrame = (s32)k;
+        } else {
+            bink->stagedFrame = -1;
+        }
         return;
     }
     if (!u[65] || !bink->FileHandle) return;   // staging never armed
@@ -269,6 +274,10 @@ void bink_stage_frame(HBINK bink, u32 k, int force) {
         u32 abs0 = (bink->FrameOffsets[k] & ~1u) + bink->HandleBaseOffset;
         u32 abs1 = (bink->FrameOffsets[k + 1] & ~1u) + bink->HandleBaseOffset;
         u32 sz = abs1 - abs0;
+        if (sz > u[58]) {
+            bink->stagedFrame = -1;
+            return;
+        }
         // orig sub_10008AF0 (10008B32-10008B5E) pushes sz with NO LargestFrame
         // cap and NO zero test — it only masks the low bit of each offset, so a
         // smashed index (div_0025: every entry 0x05050505 -> sz = 0) still goes

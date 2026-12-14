@@ -30,6 +30,19 @@
 // 64-bit (a*b)/c without overflow (orig mult64anddiv). *1000 happens inside a.
 static s32 bink_do_frame_impl(HBINK bink);
 
+// Bytes of the +264 preload from frameOffset on. The buffer holds
+// [off0, FileSize); a corrupt frame index can point outside it.
+u32 bink_preload_avail(const BINKSTRUCT* bink, u32 frameOffset) {
+    u32 off0, tail;
+    if (!((u32*)bink)[66] || !bink->FrameOffsets) return 0;
+    off0 = bink->FrameOffsets[0] & ~1u;
+    if (bink->FileSize <= off0) return 0;
+    tail = bink->FileSize - off0;
+    if (frameOffset < off0) return 0;
+    frameOffset -= off0;
+    return frameOffset < tail ? tail - frameOffset : 0;
+}
+
 u32 bink_mult64anddiv(u32 a, u32 b, u32 c) {
     if (c == 0) return 0;
     return (u32)(((unsigned __int64)a * b) / c);
@@ -331,6 +344,7 @@ static s32 bink_do_frame_impl(HBINK bink) {
                     } else {
                         frameBuf = (u8*)bink_malloc(frameSize);
                     }
+                    if (!frameBuf) return 1;
                     if (frameBuf) {
                         if (frameOwned) {
                         // orig sub_10008AF0 (hexrays :14800): the frame comes
@@ -362,6 +376,10 @@ static s32 bink_do_frame_impl(HBINK bink) {
 
                         u8* videoData = frameBuf;
                         u32 videoSize = frameSize;
+                        if (preload && !frameOwned) {
+                            u32 avail = bink_preload_avail(bink, frameOffset);
+                            if (videoSize > avail) videoSize = avail;
+                        }
                         int si = audio_state_find(bink);
                         u32 numAudioTracks = (si >= 0) ? g_audioState[si].numTracks : 0;
                         if (numAudioTracks > 0 && g_binkLog) {

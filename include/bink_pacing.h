@@ -22,6 +22,7 @@ int bink_dirty_map_rows_i(const BINKSTRUCT* bink);
 int bink_video_decode_frame(BINKSTRUCT* bink);
 int bink_video_decode_plane(BINKSTRUCT* bink, int plane);
 void bink_stage_frame(HBINK bink, u32 k, int force);
+u32 bink_preload_avail(const BINKSTRUCT* bink, u32 frameOffset);
 
 #ifdef __cplusplus
 }
