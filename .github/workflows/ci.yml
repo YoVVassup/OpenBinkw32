@@ -64,7 +64,7 @@ jobs:
           ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
         run: |
           ctest --test-dir "$BUILD_DIR" -C Release --output-on-failure \
-            -R "^(openbinkw32_tests|openbinkw32_apitests|openbinkw32_nolat|openbinkw32_csrace|openbinkw32_miles|test_dll_api|test_bink_player)$"
+            -R "^(openbinkw32_tests|openbinkw32_apitests|openbinkw32_nolat|openbinkw32_csrace|openbinkw32_miles|test_dll_api|test_bink_player|audio_crosscheck_.*)$"
 
       - name: Fuzz modes (ASan)
         shell: bash
@@ -83,6 +83,14 @@ jobs:
           if [ "$rc" -eq 124 ]; then echo "::error::timeout: --fuzz-bits"; exit 1; fi
           if [ "$rc" -ne 0 ]; then echo "::error::--fuzz-bits failed ($rc)"; exit 1; fi
           echo "ok: --fuzz-bits under ASan"
+          timeout 300 "$BIN" --fuzz-huffman 500 0xB17F00E || rc=$?
+          if [ "$rc" -eq 124 ]; then echo "::error::timeout: --fuzz-huffman"; exit 1; fi
+          if [ "$rc" -ne 0 ]; then echo "::error::--fuzz-huffman failed ($rc)"; exit 1; fi
+          echo "ok: --fuzz-huffman under ASan"
+          timeout 600 "$BIN" --fuzz-audio-coeffs 10 0xC0EF001 || rc=$?
+          if [ "$rc" -eq 124 ]; then echo "::error::timeout: --fuzz-audio-coeffs"; exit 1; fi
+          if [ "$rc" -ne 0 ]; then echo "::error::--fuzz-audio-coeffs failed ($rc)"; exit 1; fi
+          echo "ok: --fuzz-audio-coeffs under ASan"
 
       - name: Upload ASan artifacts
         if: always()

@@ -5,6 +5,8 @@
 #include <gtest/gtest.h>
 #include <windows.h>
 
+#include "binkw32.h"
+
 // Group 5 (1.0q) decorated stdcall exports that MUST exist for RA2/YR compatibility
 // Format: _ExportName@ParamBytes (stdcall decoration)
 static const char* GROUP5_EXPORTS_BY_NAME[] = {
@@ -79,4 +81,25 @@ TEST(Exports, RadSetMemoryByName) {
     EXPECT_NE(proc, (FARPROC)NULL) << "_RADSetMemory@8 not found by name";
 
     FreeLibrary(hMod);
+}
+
+// ============================================================================
+// ABI: BINKSUMMARY is a caller-filled output struct, so its layout must match
+// the RAD Bink SDK 1.0p header (bink.h from CMR2Decomp/bink-sdk-1.0p): 31
+// consecutive u32 fields, 124 bytes. A reorder or an inserted field would
+// corrupt the caller's stack without any error, so pin the offsets here.
+// ============================================================================
+
+#include <cstddef>
+
+static_assert(sizeof(BINKSUMMARY) == 124u, "SDK 1.0p: 31 u32 fields");
+static_assert(offsetof(BINKSUMMARY, Width) == 0u, "SDK 1.0p order");
+static_assert(offsetof(BINKSUMMARY, TotalFrames) == 32u, "SDK 1.0p order");
+static_assert(offsetof(BINKSUMMARY, SkippedBlits) == 44u, "SDK 1.0p order");
+static_assert(offsetof(BINKSUMMARY, TotalAudioDecompTime) == 64u, "SDK 1.0p order");
+static_assert(offsetof(BINKSUMMARY, SlowestFrameNum) == 88u, "SDK 1.0p order");
+static_assert(offsetof(BINKSUMMARY, Highest1SecFrame) == 120u, "SDK 1.0p order");
+
+TEST(Abi, BinkSummaryMatchesSdk1p) {
+    EXPECT_EQ(sizeof(BINKSUMMARY), 124u);
 }

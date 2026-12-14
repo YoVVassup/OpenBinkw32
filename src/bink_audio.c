@@ -360,13 +360,115 @@ static BINK_NOINLINE int acc_ensure(BINKAUDIO* audio, int need) {
     return 1;
 }
 
+/* Read one channel's coefficient set: the two initial coefficients, the band
+   quantizers and the RLE-coded tail. Split out of bink_audio_decode so the
+   fuzzer can drive this layer on raw bytes; see bink_audio_fuzz_coeffs. */
+static void bs_init(BINKBITSTREAM* bs, const uint8_t* data, int dataSize) {
+    memset(bs, 0, sizeof(*bs));
+    bs->buffer = (uint8_t*)data;
+    bs->bufferRemaining = dataSize;
+    bs->totalBits = dataSize * 8;
+}
+
+static int read_channel_coeffs(BINKAUDIO* audio, BINKBITSTREAM* bs, float* coeffs) {
+    int useDct = audio->useDct;
+    int frameLen = audio->frameLen;
+    int numBands = audio->numBands;
+    float quant[25] = { 0 };
+
+    if (bink_bs_bits_left(bs) < (audio->version == 'b' ? 64 : 58)) {
+        bs->error = 1;
+        return 0;
+    }
+
+    // Read first 2 coefficients.
+    // binkacd.cpp read_channel_data: these come in unscaled (fxptof /
+    // raw float); root is applied to the transform output, not here.
+    if (audio->version == 'b') {
+        uint32_t raw0 = bink_bs_read_u32(bs);
+        uint32_t raw1 = bink_bs_read_u32(bs);
+        coeffs[0] = *(float*)&raw0;
+        coeffs[1] = *(float*)&raw1;
+    } else {
+        coeffs[0] = get_float(bs);
+        coeffs[1] = get_float(bs);
+    }
+
+    // Read quantization values for each band
+    for (int i = 0; i < numBands; i++) {
+        int value = bink_bs_read_bits(bs, 8);
+        // DCT: bink_Undecibel_table (96 entries), index clamped to 95.
+        // RDFT: orig indexes the 256-entry table directly with the
+        // raw byte (no clamp).
+        if (useDct)
+            quant[i] = bink_undecibel[value < 96 ? value : 95];
+        else
+            quant[i] = audio->quantTable[value];
+    }
+
+    float q = quant[0];
+    int k = 0;
+    int i = 2;
+
+    // RLE decode coefficients
+    while (i < frameLen) {
+        int j;
+
+        if (audio->version == 'b') {
+            j = i + 16;
+        } else {
+            int v = bink_bs_read_bit(bs);
+            if (v) {
+                v = bink_bs_read_bits(bs, 4);
+                j = i + rle_length_tab[v] * 8;
+            } else {
+                j = i + 8;
+            }
+        }
+
+        if (j > frameLen) j = frameLen;
+
+        int width = bink_bs_read_bits(bs, 4);
+        if (width == 0) {
+            // Fill with zeros
+            memset(coeffs + i, 0, (j - i) * sizeof(float));
+            i = j;
+            while (k < numBands && audio->bands[k] < (unsigned int)i)
+                q = quant[k++];
+        } else {
+            while (i < j) {
+                if (k < numBands && audio->bands[k] == i)
+                    q = quant[k++];
+
+                int coeff = bink_bs_read_bits(bs, width);
+                if (coeff) {
+                    int sign = bink_bs_read_bit(bs);
+                    coeffs[i] = sign ? -(q * (float)coeff) : (q * (float)coeff);
+                } else {
+                    coeffs[i] = 0.0f;
+                }
+                i++;
+            }
+        }
+    }
+
+    return 1;
+}
+
+/* Fuzzer hook: run the real coefficient reader on a raw buffer. Returns what
+   read_channel_coeffs returns (0 when the buffer is too short for a block). */
+int bink_audio_fuzz_coeffs(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
+    BINKBITSTREAM bs;
+    if (!audio || !data || dataSize < 1) return 0;
+    bs_init(&bs, data, dataSize);
+    return read_channel_coeffs(audio, &bs, audio->coeffs);
+}
+
 int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
     if (!audio || !data || dataSize < 4) return 0;
 
-    BINKBITSTREAM bs = {0};
-    bs.buffer = (uint8_t*)data;
-    bs.bufferRemaining = dataSize;
-    bs.totalBits = dataSize * 8;
+    BINKBITSTREAM bs;
+    bs_init(&bs, data, dataSize);
 
     int useDct = audio->useDct;
     int frameLen = audio->frameLen;
@@ -393,84 +495,12 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
         }
 
         float* coeffs = audio->coeffs;
-        float quant[25];
 
         for (int ch = 0; ch < channelsToDecode; ch++) {
-            // FFmpeg decode_block: refuse blocks with too few bits left
-            if (bink_bs_bits_left(&bs) < (audio->version == 'b' ? 64 : 58)) {
+            // FFmpeg decode_block: refuse blocks with too few bits left.
+            if (!read_channel_coeffs(audio, &bs, coeffs)) {
                 bs.error = 1;
                 break;
-            }
-
-            // Read first 2 coefficients.
-            // binkacd.cpp read_channel_data: these come in unscaled (fxptof /
-            // raw float); root is applied to the transform output, not here.
-            if (audio->version == 'b') {
-                uint32_t raw0 = bink_bs_read_u32(&bs);
-                uint32_t raw1 = bink_bs_read_u32(&bs);
-                coeffs[0] = *(float*)&raw0;
-                coeffs[1] = *(float*)&raw1;
-            } else {
-                coeffs[0] = get_float(&bs);
-                coeffs[1] = get_float(&bs);
-            }
-
-            // Read quantization values for each band
-            for (int i = 0; i < numBands; i++) {
-                int value = bink_bs_read_bits(&bs, 8);
-                // DCT: bink_Undecibel_table (96 entries), index clamped to 95.
-                // RDFT: orig indexes the 256-entry table directly with the
-                // raw byte (no clamp).
-                if (useDct)
-                    quant[i] = bink_undecibel[value < 96 ? value : 95];
-                else
-                    quant[i] = audio->quantTable[value];
-            }
-
-            float q = quant[0];
-            int k = 0;
-            int i = 2;
-
-            // RLE decode coefficients
-            while (i < frameLen) {
-                int j;
-
-                if (audio->version == 'b') {
-                    j = i + 16;
-                } else {
-                    int v = bink_bs_read_bit(&bs);
-                    if (v) {
-                        v = bink_bs_read_bits(&bs, 4);
-                        j = i + rle_length_tab[v] * 8;
-                    } else {
-                        j = i + 8;
-                    }
-                }
-
-                if (j > frameLen) j = frameLen;
-
-                int width = bink_bs_read_bits(&bs, 4);
-                if (width == 0) {
-                    // Fill with zeros
-                    memset(coeffs + i, 0, (j - i) * sizeof(float));
-                    i = j;
-                    while (k < numBands && audio->bands[k] < (unsigned int)i)
-                        q = quant[k++];
-                } else {
-                    while (i < j) {
-                        if (k < numBands && audio->bands[k] == i)
-                            q = quant[k++];
-
-                        int coeff = bink_bs_read_bits(&bs, width);
-                        if (coeff) {
-                            int sign = bink_bs_read_bit(&bs);
-                            coeffs[i] = sign ? -(q * (float)coeff) : (q * (float)coeff);
-                        } else {
-                            coeffs[i] = 0.0f;
-                        }
-                        i++;
-                    }
-                }
             }
 
             if (g_binkLog && audio->first && block == 0) {

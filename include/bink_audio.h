@@ -114,6 +114,12 @@ int bink_audio_init(BINKAUDIO* audio, int sampleRate, int channels, int useDct);
 // Returns number of samples decoded, 0 on error
 int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize);
 
+// Fuzz hook: run the coefficient reader (initial coefficients, band
+// quantizers, RLE tail) on a raw buffer, with no packet framing in front of
+// it. Returns 0 when the buffer is too short for a block. Used by
+// `fuzz --fuzz-audio-coeffs`.
+int bink_audio_fuzz_coeffs(BINKAUDIO* audio, const uint8_t* data, int dataSize);
+
 // Free audio decoder resources
 void bink_audio_free(BINKAUDIO* audio);
 

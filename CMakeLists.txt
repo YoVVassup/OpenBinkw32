@@ -283,6 +283,7 @@ target_link_options(audio_crosscheck PRIVATE /SAFESEH:NO)
 add_executable(fuzz tools/fuzz/fuzz.c tools/fuzz/decode_only.c
                     tools/fuzz/audio_only.c tools/fuzz/audio_decode_fuzz.c
                     tools/fuzz/container_fuzz.c tools/fuzz/bits_fuzz.c
+                    tools/fuzz/coeffs_fuzz.c
                     tools/audio_walk.c ${SOURCES})
 target_include_directories(fuzz PRIVATE include tools)
 target_compile_definitions(fuzz PRIVATE
@@ -423,13 +424,29 @@ endif()
 # the committed mono golden PCM (RDFT, DCT, and the stereo->mono gate case).
 # Any sample difference exits nonzero.
 if(BUILD_TESTS)
-    foreach(_name bik_gray_flag bik_dct_dc bik_rdft_dc)
+    foreach(_name bik_gray_flag bik_dct_dc bik_rdft_dc bik_dct_stereo_dc)
         if(EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/${_name}.bik"
            AND EXISTS "${CMAKE_SOURCE_DIR}/tests/golden/${_name}_track0.pcm")
+            # The stereo fixture is the one that can catch a channel swap.
+            if(_name MATCHES "stereo")
+                set(_ch 2)
+            else()
+                set(_ch 1)
+            endif()
             add_test(NAME audio_crosscheck_${_name}
                 COMMAND audio_crosscheck
                     "${CMAKE_SOURCE_DIR}/tests/fixtures/${_name}.bik"
-                    --ref-pcm "${CMAKE_SOURCE_DIR}/tests/golden/${_name}_track0.pcm")
+                    --ref-pcm "${CMAKE_SOURCE_DIR}/tests/golden/${_name}_track0.pcm"
+                    --ref-channels ${_ch})
+        endif()
+    endforeach()
+
+    # The synthetic fixtures must stay identical to their generator.
+    foreach(_name bik_dct_dc bik_rdft_dc bik_dct_stereo_dc)
+        if(EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/${_name}.bik")
+            add_test(NAME make_audio_fixtures_${_name}
+                COMMAND make_audio_fixtures --check
+                    "${CMAKE_SOURCE_DIR}/tests/fixtures/${_name}.bik")
         endif()
     endforeach()
 
@@ -444,4 +461,48 @@ if(BUILD_TESTS)
         set_tests_properties(audio_crosscheck_layout_guard PROPERTIES
             PASS_REGULAR_EXPRESSION "channel layout differs")
     endif()
+endif()
+
+# Second audio oracle: FFmpeg decodes the same bitstream independently, so a
+# match here checks our audio path, not just our own tool. FFmpeg's binkaudio
+# computes in single precision, so a small |delta| is expected.
+set(BINK_FFMPEG_EXE "" CACHE FILEPATH
+    "ffmpeg used as an independent audio reference (empty = auto-detect)")
+if(NOT BINK_FFMPEG_EXE)
+    foreach(_cand
+            "$ENV{BINK_FFMPEG_EXE}"
+            "E:/Converted_BIK/third-party/ffmpeg.exe"
+            "I:/Converted_BIK/third-party/ffmpeg.exe")
+        if(_cand AND EXISTS "${_cand}")
+            set(BINK_FFMPEG_EXE "${_cand}" CACHE FILEPATH
+                "ffmpeg used as an independent audio reference" FORCE)
+            break()
+        endif()
+    endforeach()
+    if(NOT BINK_FFMPEG_EXE)
+        find_program(_ffmpeg_on_path NAMES ffmpeg ffmpeg.exe)
+        if(_ffmpeg_on_path)
+            set(BINK_FFMPEG_EXE "${_ffmpeg_on_path}" CACHE FILEPATH
+                "ffmpeg used as an independent audio reference" FORCE)
+        endif()
+    endif()
+endif()
+if(BUILD_TESTS AND BINK_FFMPEG_EXE)
+    foreach(_name bik_gray_flag bik_dct_dc bik_rdft_dc bik_dct_stereo_dc)
+        if(EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/${_name}.bik")
+            if(_name MATCHES "stereo")
+                set(_channels 2)
+            else()
+                set(_channels 1)
+            endif()
+            add_test(NAME audio_vs_ffmpeg_${_name}
+                COMMAND ${CMAKE_COMMAND}
+                    -DFFMPEG=${BINK_FFMPEG_EXE}
+                    -DTOOL=$<TARGET_FILE:audio_crosscheck>
+                    -DBIK=${CMAKE_SOURCE_DIR}/tests/fixtures/${_name}.bik
+                    -DTRACK=0 -DCHANNELS=${_channels} -DTOLERANCE=2
+                    -DOUTDIR=${CMAKE_BINARY_DIR}/ffmpeg_crosscheck
+                    -P ${CMAKE_SOURCE_DIR}/tools/compare/ffmpeg_crosscheck.cmake)
+        endif()
+    endforeach()
 endif()

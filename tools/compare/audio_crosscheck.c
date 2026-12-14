@@ -12,10 +12,13 @@
 // would otherwise compare clean and hide a layout change.
 //
 // Usage: audio_crosscheck <file.bik> --ref-pcm <file.pcm>
-//                        [--ref-channels N] [--track N]
+//                        [--ref-channels N] [--track N] [--tolerance N]
 //   --ref-pcm P      reference PCM, raw s16le, interleaved
 //   --ref-channels N channels in that file (default 1)
 //   --track N        our audio track N (default 0)
+//   --tolerance N    allow |delta| <= N per sample (default 0 = bit-exact),
+//                    for references that compute in another precision
+//                    (FFmpeg's binkaudio is single precision: |delta| <= 2)
 //
 // Exit: 0 samples equal, 1 samples differ, 2 usage or I/O error,
 //       3 layout differs (channels or sample count).
@@ -102,12 +105,13 @@ int main(int argc, char** argv) {
     const char* refPath = NULL;
     int wantTrack = 0;
     int refChannels = 1;
+    int tolerance = 0;
     PCM ref = { 0 };
     WALK_SINK sink;
     AUDIO_WALK_RESULT res;
     unsigned i;
     int k, rc;
-    unsigned long long diffs;
+    unsigned long long diffs, over;
     int maxAbs = 0, shown = 0;
 
     for (k = 1; k < argc; k++) {
@@ -117,6 +121,8 @@ int main(int argc, char** argv) {
             refChannels = atoi(argv[++k]);
         } else if (strcmp(argv[k], "--track") == 0 && k + 1 < argc) {
             wantTrack = atoi(argv[++k]);
+        } else if (strcmp(argv[k], "--tolerance") == 0 && k + 1 < argc) {
+            tolerance = atoi(argv[++k]);
         } else if (!path) {
             path = argv[k];
         } else {
@@ -124,10 +130,10 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
-    if (!path || !refPath || refChannels < 1 ||
+    if (!path || !refPath || refChannels < 1 || tolerance < 0 ||
         wantTrack < 0 || wantTrack >= AUDIO_WALK_MAX_TRACKS) {
         fprintf(stderr, "usage: audio_crosscheck <file.bik> --ref-pcm <file.pcm>"
-                        " [--ref-channels N] [--track N]\n");
+                        " [--ref-channels N] [--track N] [--tolerance N]\n");
         return 2;
     }
     if (!pcm_read(refPath, &ref)) {
@@ -166,12 +172,14 @@ int main(int argc, char** argv) {
     }
 
     diffs = 0;
+    over = 0;
     for (i = 0; i < sink.pcm.count; i++) {
         int d = (int)sink.pcm.data[i] - (int)ref.data[i];
         int a = d < 0 ? -d : d;
         if (a > maxAbs) maxAbs = a;
-        if (a != 0) {
-            diffs++;
+        if (a != 0) diffs++;
+        if (a > tolerance) {
+            over++;
             if (shown < 8) {
                 printf("DIFF sample=%u ours=%d ref=%d delta=%d\n",
                        i, (int)sink.pcm.data[i], (int)ref.data[i], d);
@@ -179,12 +187,13 @@ int main(int argc, char** argv) {
             }
         }
     }
-    printf("compared %u samples: %llu differ, max |delta| = %d\n",
-           sink.pcm.count, diffs, maxAbs);
+    printf("compared %u samples: %llu differ, %llu past tolerance %d, "
+           "max |delta| = %d\n", sink.pcm.count, diffs, over, tolerance, maxAbs);
     free(ref.data);
     free(sink.pcm.data);
-    if (diffs == 0) {
-        printf("audio_crosscheck: MATCH (bit-exact s16)\n");
+    if (over == 0) {
+        printf("audio_crosscheck: MATCH (%s)\n",
+               tolerance ? "within tolerance" : "bit-exact s16");
         return 0;
     }
     printf("audio_crosscheck: MISMATCH\n");

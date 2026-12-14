@@ -33,6 +33,8 @@ int fuzz_audio_decode(int iters, unsigned seed);
 int fuzz_container(const char* corpusDir, int iters, unsigned seed, int maxfaults);
 int container_one(const char* bikPath, unsigned rng);
 int fuzz_bits(int iters, unsigned seed);
+int fuzz_huffman(int iters, unsigned seed);
+int fuzz_audio_coeffs(int iters, unsigned seed);
 
 typedef void*  (__stdcall *PFN_Open)(const char*, unsigned);
 typedef int    (__stdcall *PFN_Close)(void*);
@@ -457,6 +459,16 @@ int main(int argc, char** argv) {
         unsigned seed = (unsigned)run_arg(argc > 3 ? argv[3] : NULL, 0xB175u);
         return fuzz_bits(iters, seed);
     }
+    if (argc >= 2 && strcmp(argv[1], "--fuzz-huffman") == 0) {
+        int iters = run_arg(argc > 2 ? argv[2] : NULL, 200);
+        unsigned seed = (unsigned)run_arg(argc > 3 ? argv[3] : NULL, 0xB175u);
+        return fuzz_huffman(iters, seed);
+    }
+    if (argc >= 2 && strcmp(argv[1], "--fuzz-audio-coeffs") == 0) {
+        int iters = run_arg(argc > 2 ? argv[2] : NULL, 10);
+        unsigned seed = (unsigned)run_arg(argc > 3 ? argv[3] : NULL, 0xC0EFu);
+        return fuzz_audio_coeffs(iters, seed);
+    }
     if (argc >= 2 && strcmp(argv[1], "--child") == 0) {
         if (argc < 5) { printf("usage: fuzz --child <dll> <bik> <res>\n"); return 2; }
         return child_main(argv[2], argv[3], argv[4]);
@@ -636,6 +648,8 @@ int main(int argc, char** argv) {
            "  fuzz --fuzz-container <dir> [iters] [seed] [maxfaults]  (container/index mutations;\n"
            "       nonzero on a real ASan bug in our .c, green on the Win32/SEH false report)\n"
            "  fuzz --fuzz-container-one <bik> <rng>  (internal: one mutant in a child)\n"
-           "  fuzz --fuzz-bits [iters] [seed]  (bitstream + Huffman)\n");
+           "  fuzz --fuzz-bits [iters] [seed]  (bit reader)\n"
+           "  fuzz --fuzz-huffman [iters] [seed]  (tree reader + Huffman decode)\n"
+           "  fuzz --fuzz-audio-coeffs [iters] [seed]  (audio coefficient reader)\n");
     return 2;
 }

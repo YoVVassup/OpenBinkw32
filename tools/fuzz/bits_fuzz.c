@@ -1,11 +1,12 @@
-/* tools/fuzz/bits_fuzz.c — focused fuzzer for bink_bitstream.c and
+/* tools/fuzz/bits_fuzz.c — layer fuzzers for bink_bitstream.c and
  * bink_huffman.c.
  *
- *   fuzz --fuzz-bits [iters] [seed]
+ *   fuzz --fuzz-bits    [iters] [seed]   bit reader only
+ *   fuzz --fuzz-huffman [iters] [seed]   tree reader + Huffman decode only
  *
- * The container walk only reaches the bit reader through valid packets. This
- * mode feeds arbitrary buffers straight to the reader and to the Huffman
- * decoder, with no decoder framing in front of them.
+ * The container walk only reaches these layers through valid packets. The two
+ * modes feed arbitrary buffers straight to one layer, with no decoder framing
+ * in front of them, so a failure names the layer instead of the whole decoder.
  */
 
 #include <stdio.h>
@@ -88,24 +89,34 @@ static void huffman_pass(unsigned char* buf, unsigned size) {
     }
 }
 
-int fuzz_bits(int iters, unsigned seed) {
-    /* Small sizes first: every retry-after-empty path runs in the first
-       iterations, the random tail then explores the rest. */
-    static const unsigned sizes[] = { 0, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512 };
+/* Small sizes first: every retry-after-empty path runs in the first
+   iterations, the random tail then explores the rest. */
+static const unsigned g_sizes[] = { 0, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512 };
+#define SIZES_N ((int)(sizeof(g_sizes) / sizeof(g_sizes[0])))
+
+static unsigned size_for(int i) {
+    return (i < SIZES_N) ? g_sizes[i] : rnd() % (BUF_MAX + 1u);
+}
+
+static int run_layer(int iters, unsigned seed, int huffman) {
     static unsigned char buf[BUF_MAX];
+    const char* name = huffman ? "fuzz-huffman" : "fuzz-bits";
     int i;
 
-    seed = seed ? seed : 1u;
-    g_rnd = seed;
+    g_rnd = seed ? seed : 1u;
     if (iters < 1) iters = 1;
 
     for (i = 0; i < iters; i++) {
-        unsigned size = (i < (int)(sizeof(sizes) / sizeof(sizes[0])))
-                      ? sizes[i] : rnd() % (BUF_MAX + 1u);
+        unsigned size = size_for(i);
         fill(buf, size);
-        reader_pass(buf, size);
-        huffman_pass(buf, size);
+        if (huffman)
+            huffman_pass(buf, size);
+        else
+            reader_pass(buf, size);
     }
-    printf("fuzz-bits: %d iterations done\n", iters);
+    printf("%s: %d iterations done\n", name, iters);
     return 0;
 }
+
+int fuzz_bits(int iters, unsigned seed) { return run_layer(iters, seed, 0); }
+int fuzz_huffman(int iters, unsigned seed) { return run_layer(iters, seed, 1); }
