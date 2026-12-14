@@ -4,7 +4,7 @@ Source: comprehensive audit (architecture, security, testing, docs).
 
 ## Critical (High)
 
-- [x] Type `BINKSTRUCT`/`BINKVIDEODECODER`: replace `u[N]` magic-index access with named fields. Done: RectCountCache, YUVBlock, PadW/PadH/PadW2/PadH2, DirtyMap/DirtyMapStride/DirtyMapBytes, LargestFrame, NumFrames2, ReservedB8, ReservedC0/C4/C8, RingPtr, RingSize, VideoOn, VideoDecompTime, SkippedStatus, StagingPtr, PreloadPtr, PlayedFrames, FirstFrameTime, StatSample, StartBlitTime, ArmedTime, SlowestFrameTime, SlowestFrameNum, Slowest2FrameTime, Slowest2FrameNum, SoundOn, AudioDecompTime, BlitTime, FileFrameRate, FileFrameRateDiv, LoopFlag, RingCount, RingShiftBytes, StatRingPtrs[7], Scale, AudioPendingCount/Pad/PadSize/Deadline. All code access sites updated; cmp8 1529/1529 on passing fixtures (see **Known cmp8 limitations**), 359/359 tests.
+- [x] Type `BINKSTRUCT`/`BINKVIDEODECODER`: replace `u[N]` magic-index access with named fields. Done: RectCountCache, YUVBlock, PadW/PadH/PadW2/PadH2, DirtyMap/DirtyMapStride/DirtyMapBytes, LargestFrame, NumFrames2, ReservedB8, ReservedC0/C4/C8, RingPtr, RingSize, VideoOn, VideoDecompTime, SkippedStatus, StagingPtr, PreloadPtr, PlayedFrames, FirstFrameTime, StatSample, StartBlitTime, ArmedTime, SlowestFrameTime, SlowestFrameNum, Slowest2FrameTime, Slowest2FrameNum, SoundOn, AudioDecompTime, BlitTime, FileFrameRate, FileFrameRateDiv, LoopFlag, RingCount, RingShiftBytes, StatRingPtrs[7], Scale, AudioPendingCount/Pad/PadSize/Deadline. All code access sites updated; cmp8 1657/1657 on passing fixtures (see **Known cmp8 limitations**), 359/359 tests.
 - [x] Split `src/binkw32.c` (7317 lines): extract audio device code, DirectDraw code, background thread, and CS logic into separate modules.
 - [x] Make `bink_video_should_skip` per-handle (move `static u32 lastTime` into `BINKSTRUCT.LastSkipTime`). Tests updated to expect 0 on first call.
 - [x] Audit `BinkOpen`/`container_reject_open` for leaks on partial failure (OOM injection + ASan).
@@ -29,7 +29,7 @@ verified manually with a real ffmpeg build. See `docs/benchmarks.md`.
 
 - [ ] Run full suite (359 tests) after each item.
 - [ ] Run ASan gate after memory-related items.
-- [x] Keep cmp8 at 1529/1529, 0 failed on passing fixtures (see **Known cmp8 limitations**).
+- [x] Keep cmp8 at 1657/1657, 0 failed on passing fixtures (see **Known cmp8 limitations**).
 
 ## Known ASan limitation (Win32 + SEH)
 
@@ -76,7 +76,7 @@ multiframe: 300 goto frames checked, 0 bad
   FROMMEM frame 12: 132/1441792 bytes differ
 frommem: 300 goto frames + 9 stat slots checked, 2 bad
 
-checked 1529 combos, 2 failed
+checked 1657 combos, 2 failed
 ```
 Exit code: 1.
 

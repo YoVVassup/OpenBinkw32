@@ -34,7 +34,7 @@ Run cmp8 on the reference sample:
 build/Release/cmp8.exe build/bin/Release/binkw32.dll third-party/s04yr-0.bik "E:/Git/Proxy_Bink32w/Real/binkw32_1.0q.dll"
 ```
 
-For this passing reference sample, the expected result is `checked 1529 combos,
+For this passing reference sample, the expected result is `checked 1657 combos,
 0 failed`. For known fixture exceptions, see `docs/audit_tasks.md`, section
 **Known cmp8 limitations**.
 

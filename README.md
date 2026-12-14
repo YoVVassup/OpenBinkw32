@@ -158,8 +158,8 @@ Workflow `.github/workflows/ci.yml` запускает три джобы:
 `tools/compare/` содержит утилиты для байт-в-байт сверки с orig 1.0q
 (`E:\` или `I:\Git\Proxy_Bink32w\Real\binkw32_1.0q.dll` — берётся первый
 существующий; другой путь — через `-OrigDll`/`BINK_ORIG_DLL`). На проходных
-фикстурах ключевой прогон — 1529 проверок: 320 статических (8 open ×
-[4 surface × 8 copy + YV12 × 8]), 600 multiframe (300 goto-кадров ×
+фикстурах ключевой прогон — 1657 проверок: 448 статических (8 open ×
+[6 surface × 8 copy + YV12 × 8]), 600 multiframe (300 goto-кадров ×
 [rects + байт-в-байт]) и 609 frommem (300 кадров × [rects + байт-в-байт] +
 9 stat-слотов):
 
@@ -168,10 +168,10 @@ video 800x600  buf 1664x2464
 multiframe: 300 goto frames checked, 0 bad
 frommem: 300 goto frames + 9 stat slots checked, 0 bad
 
-checked 1529 combos, 0 failed
+checked 1657 combos, 0 failed
 ```
 
-Регрессия: на проходных фикстурах **cmp8 должен давать 1529/1529,
+Регрессия: на проходных фикстурах **cmp8 должен давать 1657/1657,
 0 failed.** Известные исключения (`bik_gray_flag.bik`, `bik_rdft_dc.bik`)
 описаны в `docs/audit_tasks.md`, раздел **Known cmp8 limitations**.
 

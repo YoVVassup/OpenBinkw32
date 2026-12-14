@@ -83,7 +83,7 @@ set_source_files_properties(
 
 | Function | File | Notes |
 |----------|------|-------|
-| `bink_video_decoder_*()` | `src/bink_video_decoder.c` | DCT/IDCT uses float, but the quantization is coarse enough that 32-bit vs 80-bit rarely flips output. On passing fixtures, cmp8 verifies 1529/1529 combos pass. Known exceptions are in `docs/audit_tasks.md`, section **Known cmp8 limitations**. |
+| `bink_video_decoder_*()` | `src/bink_video_decoder.c` | DCT/IDCT uses float, but the quantization is coarse enough that 32-bit vs 80-bit rarely flips output. On passing fixtures, cmp8 verifies 1657/1657 combos pass. Known exceptions are in `docs/audit_tasks.md`, section **Known cmp8 limitations**. |
 
 ## MSVC-Specific Observations
 
