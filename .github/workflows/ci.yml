@@ -20,7 +20,7 @@ jobs:
     name: windows-msvc-x86
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # Second audio oracle: without ffmpeg the audio_vs_ffmpeg_* tests are
       # never registered, so install the pinned build and print its version.
@@ -57,7 +57,7 @@ jobs:
 
       - name: Upload build artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: build-msvc-x86
           path: |
@@ -72,7 +72,7 @@ jobs:
     name: asan-msvc-x86
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Configure
         shell: bash
@@ -120,7 +120,7 @@ jobs:
 
       - name: Upload ASan artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: build-asan-msvc-x86
           path: |
@@ -133,7 +133,7 @@ jobs:
     name: libfuzzer (windows)
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Configure + build (clang)
         shell: bash
         run: |
@@ -172,7 +172,7 @@ jobs:
     env:
       FUZZ_ASAN: ${{ vars.FUZZ_ASAN || '0' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Configure + build
         shell: bash
@@ -280,7 +280,7 @@ jobs:
 
       - name: Upload fuzz artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: fuzz-smoke
           path: |
