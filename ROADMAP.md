@@ -35,9 +35,9 @@ Exercise BINKNOTHREADEDIO off and background prefetch under load.
 
 ## 8. Performance benchmark vs original DLL
 Measure decode throughput (frames/sec) on real files.
-- Status: planned.
+- Status: done — tools/bench/bench_decode.c exists and is documented in docs/benchmarks.md; measures max-speed decode+blit throughput for a single DLL (no BinkWait).
 
 ## 10. ABI/API documentation
 Document exports, flags, plane layout for users and contributors.
-- Status: planned.
+- Status: done — docs/abi.md documents all 83 exports (grouped), open flags, surface types, plane layout, dirty-rect storage, and audio tracks.
 EOF
