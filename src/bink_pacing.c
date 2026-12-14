@@ -535,17 +535,25 @@ static s32 bink_do_frame_impl(HBINK bink) {
                             (bink->io.unread + 1) * 100u /
                                 (bink->io.available + 1) < 75)
                             Sleep(1);
-                        bink_video_decoder_decode_frame(dec, &bs, isKeyframe);
-                        dec->dirtyMap = NULL;
-                        // A damaged frame (truncated/invalid bitstream) must not
-                        // overwrite the last good frame: keep the previous
-                        // planes and LastDecoded, latch ReadError as the
-                        // damage flag, and report the error. Audio already
-                        // decoded above is left untouched.
-                        if (bs.error) {
-                            bink->ReadError = 1;
-                            if (frameOwned) bink_free(frameBuf);
-                            return 1;
+                        // An audio-only frame carries no video payload
+                        // (videoSize == 0): there is nothing to decode, so
+                        // skip the video decoder and leave the planes as-is
+                        // (last good frame) instead of latching a read error.
+                        if (videoSize > 0) {
+                            bink_video_decoder_decode_frame(dec, &bs, isKeyframe);
+                            dec->dirtyMap = NULL;
+                            // A damaged frame (truncated/invalid bitstream) must not
+                            // overwrite the last good frame: keep the previous
+                            // planes and LastDecoded, latch ReadError as the
+                            // damage flag, and report the error. Audio already
+                            // decoded above is left untouched.
+                            if (bs.error) {
+                                bink->ReadError = 1;
+                                if (frameOwned) bink_free(frameBuf);
+                                return 1;
+                            }
+                        } else {
+                            dec->dirtyMap = NULL;
                         }
                         u32 tVideo = (u32)RADTimerRead();
                         u[143] += tVideo - tAudio;
