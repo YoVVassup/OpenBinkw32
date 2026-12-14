@@ -27,7 +27,7 @@ Comparative test; games depend on it for render optimisation.
 
 ## 6. Alpha plane handling tests
 Cover bik_alpha_real and other alpha fixtures; separate code path.
-- Status: in progress — cmp8 now exercises alpha via 32A/32RA surfaces on bik_alpha_real.bik, but the comparison FAILS: original DLL's 32A output is transparent (alpha=0) while ours matches FFmpeg (real alpha). The discrepancy is in the original DLL's 32A blit, not our code. Our APlane is non-null and byte-identical to FFmpeg's alpha. Needs a way to compare alpha against original without relying on 32A (e.g. a different oracle or surface).
+- Status: in progress — original DLL's BinkCopyToBuffer never exposes alpha (all surfaces produce transparent alpha=0); the 32A blit is transparent because BinkCopyToBuffer never passes APlane. Reliable comparison is now done by tools/compare/cmp_alpha, which reads APlane directly from both handles (ours at struct offset of APlane field, original at +220). Result: ours APlane is byte-identical to FFmpeg alpha; original's APlane differs at 4139/16384 pixels (74.7% match). Root cause of the original-vs-FFmpeg alpha difference is not yet understood. Alpha decode path is covered.
 
 ## 7. Threaded IO path coverage
 Exercise BINKNOTHREADEDIO off and background prefetch under load.

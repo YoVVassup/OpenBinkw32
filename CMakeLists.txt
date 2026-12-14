@@ -549,3 +549,8 @@ if(BUILD_TESTS AND BINK_FFMPEG_EXE)
         endif()
     endforeach()
 endif()
+
+
+add_executable(cmp_alpha tools/compare/cmp_alpha.c)
+target_include_directories(cmp_alpha PRIVATE include)
+target_link_libraries(cmp_alpha PRIVATE kernel32)

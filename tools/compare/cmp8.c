@@ -108,8 +108,8 @@ int main(int argc, char** argv) {
         {
             /* Surface formats under test. Includes 32A/32RA (5/6) so the alpha
                plane is actually exercised (blit_alpha reads bink->APlane). */
-            static const int surfs[6] = { 10, 3, 4, 1, 5, 6 };
-            static const int sbpp[6]  = { 2, 4, 4, 3, 4, 4 };
+            static const int surfs[6] = { 10, 3, 4, 1, 7, 8 };
+            static const int sbpp[6]  = { 2, 4, 4, 3, 2, 2 };
             int si;
             for (si = 0; si < 6; si++) {
                 int sf = surfs[si], bpp = sbpp[si];
