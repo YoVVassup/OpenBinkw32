@@ -7,6 +7,12 @@ on:
 
 env:
   BUILD_DIR: build
+  # Pinned so the audio tolerance keeps its meaning: a different ffmpeg build
+  # can shift the decoded samples. BtbN ffmpeg 7.1 build, kept in a permanent
+  # release tag so the URL and the checksum do not move.
+  FFMPEG_URL: https://github.com/mozilla/perf-automation/releases/download/FFMPEG-v7.1/ffmpeg-n7.1-latest-win64-gpl-shared-7.1.zip
+  FFMPEG_SHA256: 7301589e262a43bc66243c6b3bbfe7a18664935fc9daf67a5408cfbcff87827c
+  FFMPEG_DIR: ffmpeg-n7.1-latest-win64-gpl-shared-7.1
 
 jobs:
   # Windows is the target platform: MSVC x86 builds binkw32 and runs the tests.
@@ -16,10 +22,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Second audio oracle: without ffmpeg the audio_vs_ffmpeg_* tests are
+      # never registered, so install the pinned build and print its version.
+      - name: Install FFmpeg 7.1 (pinned)
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/ffmpeg.zip" "$FFMPEG_URL"
+          echo "$FFMPEG_SHA256  $RUNNER_TEMP/ffmpeg.zip" | sha256sum -c -
+          unzip -q -o "$RUNNER_TEMP/ffmpeg.zip" -d "$RUNNER_TEMP/ffmpeg"
+          bin="$RUNNER_TEMP/ffmpeg/$FFMPEG_DIR/bin"
+          echo "$bin" >> "$GITHUB_PATH"
+          "$bin/ffmpeg.exe" -hide_banner -version | head -n 1
+
+      # Fail here instead of silently skipping the audio_vs_ffmpeg tests.
       - name: Configure
         shell: bash
         run: |
-          cmake -S . -B "$BUILD_DIR" -G "Visual Studio 17 2022" -A Win32
+          cmake -S . -B "$BUILD_DIR" -G "Visual Studio 17 2022" -A Win32 \
+            -DBINK_REQUIRE_FFMPEG=ON
 
       - name: Build
         shell: bash

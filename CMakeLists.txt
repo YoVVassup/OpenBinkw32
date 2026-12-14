@@ -424,10 +424,11 @@ endif()
 # the committed mono golden PCM (RDFT, DCT, and the stereo->mono gate case).
 # Any sample difference exits nonzero.
 if(BUILD_TESTS)
-    foreach(_name bik_gray_flag bik_dct_dc bik_rdft_dc bik_dct_stereo_dc)
+    foreach(_name bik_gray_flag bik_dct_dc bik_rdft_dc bik_dct_stereo_dc
+                  bik_rdft_stereo_dc)
         if(EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/${_name}.bik"
            AND EXISTS "${CMAKE_SOURCE_DIR}/tests/golden/${_name}_track0.pcm")
-            # The stereo fixture is the one that can catch a channel swap.
+            # The stereo fixtures are the ones that can catch a channel swap.
             if(_name MATCHES "stereo")
                 set(_ch 2)
             else()
@@ -442,7 +443,7 @@ if(BUILD_TESTS)
     endforeach()
 
     # The synthetic fixtures must stay identical to their generator.
-    foreach(_name bik_dct_dc bik_rdft_dc bik_dct_stereo_dc)
+    foreach(_name bik_dct_dc bik_rdft_dc bik_dct_stereo_dc bik_rdft_stereo_dc)
         if(EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/${_name}.bik")
             add_test(NAME make_audio_fixtures_${_name}
                 COMMAND make_audio_fixtures --check
@@ -468,6 +469,9 @@ endif()
 # computes in single precision, so a small |delta| is expected.
 set(BINK_FFMPEG_EXE "" CACHE FILEPATH
     "ffmpeg used as an independent audio reference (empty = auto-detect)")
+option(BINK_REQUIRE_FFMPEG
+    "Fail the configure step when ffmpeg is missing"
+    OFF)
 if(NOT BINK_FFMPEG_EXE)
     foreach(_cand
             "$ENV{BINK_FFMPEG_EXE}"
@@ -487,20 +491,35 @@ if(NOT BINK_FFMPEG_EXE)
         endif()
     endif()
 endif()
+# CI sets this so the audio_vs_ffmpeg tests cannot be skipped silently.
+if(BINK_REQUIRE_FFMPEG AND NOT BINK_FFMPEG_EXE)
+    message(FATAL_ERROR
+        "BINK_REQUIRE_FFMPEG=ON but ffmpeg was not found: install it, put it on "
+        "PATH, or set -DBINK_FFMPEG_EXE")
+endif()
+
 if(BUILD_TESTS AND BINK_FFMPEG_EXE)
-    foreach(_name bik_gray_flag bik_dct_dc bik_rdft_dc bik_dct_stereo_dc)
+    # Tolerances are measured against the pinned ffmpeg 7.1 in CI: the synthetic
+    # constant fixtures decode bit-exact, bik_gray_flag (real data) reaches 2.
+    foreach(_name bik_gray_flag bik_dct_dc bik_rdft_dc bik_dct_stereo_dc
+                  bik_rdft_stereo_dc)
         if(EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/${_name}.bik")
             if(_name MATCHES "stereo")
                 set(_channels 2)
             else()
                 set(_channels 1)
             endif()
+            if(_name STREQUAL "bik_gray_flag")
+                set(_tolerance 2)   # whole budget: a larger delta is a regression
+            else()
+                set(_tolerance 0)   # bit-exact
+            endif()
             add_test(NAME audio_vs_ffmpeg_${_name}
                 COMMAND ${CMAKE_COMMAND}
                     -DFFMPEG=${BINK_FFMPEG_EXE}
                     -DTOOL=$<TARGET_FILE:audio_crosscheck>
                     -DBIK=${CMAKE_SOURCE_DIR}/tests/fixtures/${_name}.bik
-                    -DTRACK=0 -DCHANNELS=${_channels} -DTOLERANCE=2
+                    -DTRACK=0 -DCHANNELS=${_channels} -DTOLERANCE=${_tolerance}
                     -DOUTDIR=${CMAKE_BINARY_DIR}/ffmpeg_crosscheck
                     -P ${CMAKE_SOURCE_DIR}/tools/compare/ffmpeg_crosscheck.cmake)
         endif()

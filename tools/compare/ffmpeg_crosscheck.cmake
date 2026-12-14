@@ -7,7 +7,8 @@
 # our audio path is right, not that our tool agrees with itself.
 #
 # FFmpeg's binkaudio runs in single precision, so the samples are close but not
-# bit-identical: TOLERANCE (default 2) is the allowed |delta| per sample.
+# bit-identical: TOLERANCE (default 2) is the allowed |delta| per sample. Pin the
+# ffmpeg build, or the measured value loses its meaning.
 #
 #   cmake -DFFMPEG=... -DTOOL=... -DBIK=... [-DTRACK=0] [-DCHANNELS=1]
 #         [-DTOLERANCE=2] [-DOUTDIR=...] -P ffmpeg_crosscheck.cmake
