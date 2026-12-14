@@ -209,6 +209,13 @@ int main(int argc, char** argv) {
                         if (mfails <= 3)
                             printf("  MULTIFRAME frame %d: rects orig=%d ours=%d\n", f, ro, rm);
                     }
+                    /* Dirty-rect coordinates: handle bytes 52..179 carry the
+                       up-to-8 emitted rects verbatim; compare byte-for-byte. */
+                    if (memcmp((const char*)ho_b + 52, (const char*)hm_b + 52, 128) != 0) {
+                        fails++; mfails++;
+                        if (mfails <= 3)
+                            printf("  MULTIFRAME frame %d: rect bytes differ\n", f);
+                    }
                 }
                 o_copy(ho_b, bo, dw * 2, dh, 0, 0, 10);
                 m_copy(hm_b, bm, dw * 2, dh, 0, 0, 10);
@@ -272,6 +279,11 @@ int main(int argc, char** argv) {
                                 fails++; ffails++;
                                 if (ffails <= 3)
                                     printf("  FROMMEM frame %d: rects orig=%d ours=%d\n", f, ro, rm);
+                            }
+                            if (memcmp((const char*)ho_b + 52, (const char*)hm_b + 52, 128) != 0) {
+                                fails++; ffails++;
+                                if (ffails <= 3)
+                                    printf("  FROMMEM frame %d: rect bytes differ\n", f);
                             }
                         }
                         o_copy(ho_b, bo, dw * 2, dh, 0, 0, 10);

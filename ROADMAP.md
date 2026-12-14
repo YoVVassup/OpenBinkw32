@@ -23,7 +23,7 @@ Validate audio path on files with several tracks and varied sample rates.
 
 ## 5. Dirty-rect / BinkGetRects correctness vs original
 Comparative test; games depend on it for render optimisation.
-- Status: planned.
+- Status: done — cmp8 now compares both the rect count and the rect bytes (handle bytes 52..179, up to 8 rects) against original in multiframe and frommem paths. 1657/1657 combos pass on ra2mdre00.bik.
 
 ## 6. Alpha plane handling tests
 Cover bik_alpha_real and other alpha fixtures; separate code path.
