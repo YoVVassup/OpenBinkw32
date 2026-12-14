@@ -24,16 +24,21 @@ jobs:
 
       # Second audio oracle: without ffmpeg the audio_vs_ffmpeg_* tests are
       # never registered, so install the pinned build and print its version.
+      # Git Bash on the runner has no unzip, so download and expand in pwsh:
+      # Expand-Archive needs nothing beyond the runner image.
       - name: Install FFmpeg 7.1 (pinned)
-        shell: bash
+        shell: pwsh
         run: |
-          set -euo pipefail
-          curl -fsSL -o "$RUNNER_TEMP/ffmpeg.zip" "$FFMPEG_URL"
-          echo "$FFMPEG_SHA256  $RUNNER_TEMP/ffmpeg.zip" | sha256sum -c -
-          unzip -q -o "$RUNNER_TEMP/ffmpeg.zip" -d "$RUNNER_TEMP/ffmpeg"
-          bin="$RUNNER_TEMP/ffmpeg/$FFMPEG_DIR/bin"
-          echo "$bin" >> "$GITHUB_PATH"
-          "$bin/ffmpeg.exe" -hide_banner -version | head -n 1
+          $zip = Join-Path $env:RUNNER_TEMP 'ffmpeg.zip'
+          Invoke-WebRequest -Uri $env:FFMPEG_URL -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $env:FFMPEG_SHA256) {
+            throw "ffmpeg zip checksum $hash does not match $env:FFMPEG_SHA256"
+          }
+          Expand-Archive -Path $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'ffmpeg') -Force
+          $bin = Join-Path $env:RUNNER_TEMP "ffmpeg/$env:FFMPEG_DIR/bin"
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding ascii -Append
+          & (Join-Path $bin 'ffmpeg.exe') -hide_banner -version | Select-Object -First 1
 
       # Fail here instead of silently skipping the audio_vs_ffmpeg tests.
       - name: Configure
