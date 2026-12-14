@@ -27,7 +27,14 @@ Comparative test; games depend on it for render optimisation.
 
 ## 6. Alpha plane handling tests
 Cover bik_alpha_real and other alpha fixtures; separate code path.
-- Status: in progress — original DLL's BinkCopyToBuffer never exposes alpha (all surfaces produce transparent alpha=0); the 32A blit is transparent because BinkCopyToBuffer never passes APlane. Reliable comparison is now done by tools/compare/cmp_alpha, which reads APlane directly from both handles (ours at struct offset of APlane field, original at +220). Result: ours APlane is byte-identical to FFmpeg alpha (16384/16384); original's APlane matches FFmpeg at only 12245/16384 (74.7%). Investigation of the 4139 differing pixels: stride 128 is optimal (no better stride found in 128-260 range); differences are continuous across the full value range, not a simple quantization. Original has far more zeros (3795 cases where orig=0 vs ours nonzero, vs 204 the other way). Conclusion: original's alpha decode genuinely differs from FFmpeg/ours; cause is not a stride or quantization issue. Our decode matches the validated FFmpeg reference, so no change needed. Alpha decode path is covered by cmp_alpha.
+- Status: documented — no change to our decode.
+
+Summary of investigation:
+- original DLL's BinkCopyToBuffer never exposes alpha (all surfaces produce transparent alpha=0); the 32A blit is transparent because BinkCopyToBuffer never passes APlane. Reliable comparison is done by tools/compare/cmp_alpha, which reads APlane directly from both handles (ours at struct field, original at +220).
+- Result: ours APlane is byte-identical to FFmpeg alpha (16384/16384); original's APlane matches FFmpeg at only 12245/16384 (74.7%); 4139 pixels differ.
+- Spatial pattern of the 4139 differing pixels (new): clustered, not random. A contiguous block of rows 33-95 (~63 bad/row) plus r0=64, r8=4, r13=19, r123=3. Column spread across ~64 cols. 78 runs, max run length 96.
+- Differences are mostly negative (orig < ours) with a wide spread (-255..+255); both ranges [0,255]. Stride 128 is optimal; differences are continuous, not quantization. Original has far more zeros (3795 cases orig=0 vs ours nonzero, vs 204 the other way).
+- Conclusion: original's alpha decode genuinely differs from FFmpeg/ours in a sub-region of the frame. Cause is not a stride or quantization issue (likely a different code path or optimization in the original). Our decode matches the validated FFmpeg reference, so no change needed. cmp_alpha remains a manual tool (not in ctest) because it fails by design.
 
 ## 7. Threaded IO path coverage
 Exercise BINKNOTHREADEDIO off and background prefetch under load.
