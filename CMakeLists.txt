@@ -434,6 +434,14 @@ if(BUILD_TESTS AND EXISTS "${BINK_ORIG_DLL}")
                 "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik"
                 "${BINK_ORIG_DLL}")
     endif()
+    # Differential: BinkGoto (to keyframe) vs original DLL, byte-exact frames.
+    if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik")
+        add_test(NAME cmp8_goto_keyframe
+            COMMAND cmp8
+                "$<TARGET_FILE:openbinkw32>"
+                "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik"
+                "${BINK_ORIG_DLL}")
+    endif()
 endif()
 
 # Exercise audio_crosscheck itself: our accumulator on committed fixtures vs

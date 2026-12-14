@@ -2177,7 +2177,7 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                     int _yo = get_value(dec, BINK_SRC_Y_OFF);
                     uint8_t* ref = row_prev + _xo + _yo * stride;
                     uint8_t* planeBase = prev ? prev : dst;
-                    size_t planeBytes = (size_t)stride * (size_t)planeH;
+                    size_t planeBytes = (size_t)stride * (size_t)(isChroma ? ((dec->height + 15) >> 4) * 8 : ((planeH + 7) & ~7));
                     // Bounds-check ref so a hostile offset cannot read past the
                     // plane (orig does not, but ASan/UB require it).
                     if (ref >= planeBase && (size_t)(ref - planeBase) +
@@ -2222,7 +2222,7 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                     int _yo = get_value(dec, BINK_SRC_Y_OFF);
                     uint8_t* ref = row_prev + _xo + _yo * stride;
                     uint8_t* planeBase = prev ? prev : dst;
-                    size_t planeBytes = (size_t)stride * (size_t)planeH;
+                    size_t planeBytes = (size_t)stride * (size_t)(isChroma ? ((dec->height + 15) >> 4) * 8 : ((planeH + 7) & ~7));
                     if (ref >= planeBase && (size_t)(ref - planeBase) +
                         (size_t)7 * stride + 8 <= planeBytes)
                         copy_block8(row_dst, ref, stride);
@@ -2255,7 +2255,7 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                     int _yo = get_value(dec, BINK_SRC_Y_OFF);
                     uint8_t* ref = row_prev + _xo + _yo * stride;
                     uint8_t* planeBase = prev ? prev : dst;
-                    size_t planeBytes = (size_t)stride * (size_t)planeH;
+                    size_t planeBytes = (size_t)stride * (size_t)(isChroma ? ((dec->height + 15) >> 4) * 8 : ((planeH + 7) & ~7));
                     if (ref >= planeBase && (size_t)(ref - planeBase) +
                         (size_t)7 * stride + 8 <= planeBytes)
                         copy_block8(row_dst, ref, stride);
