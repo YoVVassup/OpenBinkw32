@@ -5,9 +5,7 @@ set -u
 OUR="${1:?usage: run_corpus.sh <our dll> <dir> [orig dll]}"
 DIR="${2:?usage: run_corpus.sh <our dll> <dir> [orig dll]}"
 ORIG="${3:-}"
-HERE="$(cd "$(dirname "$0")" && pwd)"
-CMP8="$HERE/../../build-ci/Release/cmp8.exe"
-[ -x "$CMP8" ] || CMP8="$HERE/cmp8.exe"
+CMP8="${CMP8:-build-ci/Release/cmp8.exe}"
 PASS=0; FAIL=0; TOTAL=0
 for f in "$DIR"/*.bik; do
   [ -e "$f" ] || continue

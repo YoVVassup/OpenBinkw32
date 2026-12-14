@@ -87,7 +87,6 @@ int main(int argc, char** argv) {
     bm = (u16*)malloc((size_t)dw * dh * 4);
     if (!bo || !bm) { printf("oom\n"); return 1; }
 
-    __try {
     for (om = 0; om < 8; om++) {
         void* ho_b = o_open(argv[2], (unsigned)om << 28);
         void* hm_b = m_open(argv[2], (unsigned)om << 28);
@@ -310,10 +309,6 @@ int main(int argc, char** argv) {
             if (fp) fclose(fp);
             free(img); free(img0);
         }
-    }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        printf("\nCRASHED (SEH 0x%08X)\n", GetExceptionCode());
-        fails = 1;
     }
     printf("\nchecked %d combos, %d failed\n", checked, fails);
     free(bo); free(bm);

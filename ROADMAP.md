@@ -6,7 +6,7 @@ Item 9 (64-bit / binkw64 port) is intentionally excluded for now.
 ## 1. Corpus-based differential testing (highest value)
 Run cmp8-style comparison across many real .bik files (different revisions,
 resolutions, audio modes), not just ra2mdre00.bik. Original DLL is the oracle.
-- Status: started — corpus runner script added (tools/compare/run_corpus.sh); cmp8 hardened with SEH guard so a crashing original DLL is reported instead of segfaulting the runner.
+- Status: started — corpus runner script added (tools/compare/run_corpus.sh). cmp8 SEH guard was tried and removed: it masked real bugs in cmp8 itself. The runner already survives a cmp8 crash via its exit code.
 
 ## 2. Fuzz the container parser (BinkOpen) on malformed files
 Hostile header/track-table/frame-index mutations. Already have container_fuzz;
