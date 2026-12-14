@@ -257,6 +257,23 @@ target_compile_definitions(audio_diff PRIVATE
 target_link_libraries(audio_diff PRIVATE kernel32 user32 winmm)
 target_link_options(audio_diff PRIVATE /SAFESEH:NO)
 
+# Independent audio cross-check: our full accumulator vs any raw s16le PCM
+# dump (another decoder, an older build). Usage:
+#   audio_crosscheck <file.bik> --ref-pcm <file.pcm> [--ref-channels N]
+#                    [--track N]
+# A raw PCM file carries no channel count, so the tool refuses to compare when
+# --ref-channels (default 1) disagrees with our layout.
+add_executable(audio_crosscheck tools/compare/audio_crosscheck.c
+               tools/audio_walk.c ${SOURCES})
+target_include_directories(audio_crosscheck PRIVATE include tools)
+target_compile_definitions(audio_crosscheck PRIVATE
+    _CRT_SECURE_NO_WARNINGS
+    BINK_STATIC_BUILD
+)
+target_compile_options(audio_crosscheck PRIVATE $<$<COMPILE_LANGUAGE:C>:/W3 /WX- >)
+target_link_libraries(audio_crosscheck PRIVATE kernel32 user32 winmm)
+target_link_options(audio_crosscheck PRIVATE /SAFESEH:NO)
+
 # Differential fuzzer: our DLL vs orig 1.0q on mutated (damaged) inputs.
 # Child mode runs one API sequence under an exception filter; campaign mode
 # mutates corpus files with a seeded PRNG and diffs the result lines.
@@ -399,5 +416,32 @@ if(BUILD_TESTS AND EXISTS "${BINK_ORIG_DLL}")
                 "$<TARGET_FILE:openbinkw32>"
                 "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik"
                 "${BINK_ORIG_DLL}")
+    endif()
+endif()
+
+# Exercise audio_crosscheck itself: our accumulator on committed fixtures vs
+# the committed mono golden PCM (RDFT, DCT, and the stereo->mono gate case).
+# Any sample difference exits nonzero.
+if(BUILD_TESTS)
+    foreach(_name bik_gray_flag bik_dct_dc bik_rdft_dc)
+        if(EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/${_name}.bik"
+           AND EXISTS "${CMAKE_SOURCE_DIR}/tests/golden/${_name}_track0.pcm")
+            add_test(NAME audio_crosscheck_${_name}
+                COMMAND audio_crosscheck
+                    "${CMAKE_SOURCE_DIR}/tests/fixtures/${_name}.bik"
+                    --ref-pcm "${CMAKE_SOURCE_DIR}/tests/golden/${_name}_track0.pcm")
+        endif()
+    endforeach()
+
+    # A wrong --ref-channels must stop the comparison, not compare anyway.
+    if(EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_gray_flag.bik"
+       AND EXISTS "${CMAKE_SOURCE_DIR}/tests/golden/bik_gray_flag_track0.pcm")
+        add_test(NAME audio_crosscheck_layout_guard
+            COMMAND audio_crosscheck
+                "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_gray_flag.bik"
+                --ref-pcm "${CMAKE_SOURCE_DIR}/tests/golden/bik_gray_flag_track0.pcm"
+                --ref-channels 2)
+        set_tests_properties(audio_crosscheck_layout_guard PROPERTIES
+            PASS_REGULAR_EXPRESSION "channel layout differs")
     endif()
 endif()

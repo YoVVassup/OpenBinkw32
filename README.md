@@ -265,8 +265,8 @@ tests/              GTest-сьюты + fake_mss32.c (Miles-фикстура)
 tools/
   harness/          test_bink_player, test_dll_api
   compare/          audio_correctness (--api/--internal/--dump), make_audio_fixtures,
-                    audio_diff, cmp8, golden_hash, frame_dump, frame_oracle.py,
-                    dct_vs_ffmpeg.ps1
+                    audio_diff, audio_crosscheck (--ref-pcm, --ref-channels), cmp8,
+                    golden_hash, frame_dump, frame_oracle.py, dct_vs_ffmpeg.ps1
   media/            reencode_bik.bat
 third-party/        Тестовые .bik файлы (ra2mdre00.bik, s04yr-0.bik — в git)
  docs/               Документация (fpu-precision.md — FPU control word и точность)
