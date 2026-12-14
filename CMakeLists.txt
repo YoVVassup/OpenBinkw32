@@ -349,6 +349,11 @@ target_compile_options(make_audio_fixtures PRIVATE /W3 /WX-)
 add_executable(frame_dump tools/compare/frame_dump.c)
 target_link_libraries(frame_dump PRIVATE kernel32)
 
+# Manual diagnostic: dump frame N decoded YUV from BOTH our and original DLL,
+# diff them, report first differing 8x8 block. Not a ctest entry.
+add_executable(yuv_diff tools/compare/yuv_diff.c)
+target_link_libraries(yuv_diff PRIVATE kernel32)
+
 # These tools live in ${CMAKE_BINARY_DIR}/<Config>/ and LoadLibraryA("binkw32.dll")
 # from their own directory, so they need the freshly built DLL next to them.
 # The PDB travels with it (via copy_if_exists.cmake, same as the test targets):
@@ -376,6 +381,17 @@ add_custom_command(TARGET frame_dump POST_BUILD
         "-DDST=$<TARGET_FILE_DIR:frame_dump>/binkw32.pdb"
         -P ${CMAKE_SOURCE_DIR}/tests/copy_if_exists.cmake
     COMMENT "Copying binkw32.dll (+pdb) next to frame_dump"
+)
+
+add_custom_command(TARGET yuv_diff POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:openbinkw32>
+        $<TARGET_FILE_DIR:yuv_diff>/binkw32.dll
+    COMMAND ${CMAKE_COMMAND}
+        "-DSRC=$<TARGET_PDB_FILE:openbinkw32>"
+        "-DDST=$<TARGET_FILE_DIR:yuv_diff>/binkw32.pdb"
+        -P ${CMAKE_SOURCE_DIR}/tests/copy_if_exists.cmake
+    COMMENT "Copying binkw32.dll (+pdb) next to yuv_diff"
 )
 
 # CTest registrations for the harness tools. Both need a real .bik to open;
