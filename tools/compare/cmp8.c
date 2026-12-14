@@ -1,4 +1,5 @@
 #include <windows.h>
+#include "binkw32.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +23,30 @@ static PFN_Rects o_rects, m_rects;
 static const char* modename(int v) {
     static const char* n[8] = { "0", "VD", "IL", "VD|IL", "WD", "VD|WD", "IL|WD", "ALL" };
     return n[v & 7];
+}
+
+/* Compare the alpha plane (APlane) of two handles after a decode.
+   Returns silently when either side has no alpha plane. */
+static void check_alpha(HBINK ho, HBINK hm, int* fails, int* checked,
+                        int frame, const char* tag) {
+    size_t n, i;
+    int diff = 0, bad = -1;
+    if (!ho || !hm || !ho->APlane || !hm->APlane) return;
+    n = (size_t)ho->yStride * (size_t)ho->Height;
+    if (hm->yStride != ho->yStride || hm->Height != ho->Height) {
+        printf("  ALPHA %s frame %d: plane geometry mismatch (ours %dx%d vs %dx%d)\n",
+               tag, frame, hm->yStride, hm->Height, ho->yStride, ho->Height);
+        (*fails)++; (*checked)++;
+        return;
+    }
+    for (i = 0; i < n; i++)
+        if (ho->APlane[i] != hm->APlane[i]) { diff++; if (bad < 0) bad = (int)i; }
+    (*checked)++;
+    if (diff) {
+        (*fails)++;
+        printf("  ALPHA %s frame %d: %d/%u bytes differ (first at %d)\n",
+               tag, frame, diff, (unsigned)n, bad);
+    }
 }
 
 /* Default orig DLL: the sibling Proxy_Bink32w checkout has lived on E: and now
@@ -104,6 +129,7 @@ int main(int argc, char** argv) {
             fails++;
         }
         o_do(ho_b); m_do(hm_b);
+        if (om == 0) check_alpha(ho_b, hm_b, &fails, &checked, 0, "MAIN");
         /* Surface formats under test: 565(2B), 32(4B), 32R(4B), 24(3B). */
         {
             static const int surfs[4] = { 10, 3, 4, 1 };
@@ -198,6 +224,7 @@ int main(int argc, char** argv) {
                 size_t i;
                 o_goto(ho_b, f, 0); m_goto(hm_b, f, 0);
                 o_do(ho_b); m_do(hm_b);
+                check_alpha(ho_b, hm_b, &fails, &checked, f, "MULTIFRAME");
                 {
                     int ro = o_rects ? o_rects(ho_b, 0) : -1;
                     int rm = m_rects ? m_rects(hm_b, 0) : -1;
@@ -262,6 +289,7 @@ int main(int argc, char** argv) {
                         size_t i;
                         o_goto(ho_b, f, 0); m_goto(hm_b, f, 0);
         o_do(ho_b); m_do(hm_b);
+        check_alpha(ho_b, hm_b, &fails, &checked, f, "FROMMEM");
                         {
                             int ro = o_rects ? o_rects(ho_b, 0) : -1;
                             int rm = m_rects ? m_rects(hm_b, 0) : -1;

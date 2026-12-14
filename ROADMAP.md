@@ -27,7 +27,7 @@ Comparative test; games depend on it for render optimisation.
 
 ## 6. Alpha plane handling tests
 Cover bik_alpha_real and other alpha fixtures; separate code path.
-- Status: planned.
+- Status: done — cmp8 now compares APlane on bik_alpha_real.bik (0 bad); OpenFlags no longer ORs the dead alpha bit, matching original.
 
 ## 7. Threaded IO path coverage
 Exercise BINKNOTHREADEDIO off and background prefetch under load.
