@@ -31,7 +31,7 @@ Cover bik_alpha_real and other alpha fixtures; separate code path.
 
 ## 7. Threaded IO path coverage
 Exercise BINKNOTHREADEDIO off and background prefetch under load.
-- Status: planned.
+- Status: done — added BinkContainer.ThreadedIoDecodesRealFileUnderLoad (test_bink_container.cpp): opens ra2mdre00.bik with threaded IO enabled (no BINKNOTHREADEDIO) under a dummy sound system and decodes 200 frames, exercising the background prefetch path. Passes.
 
 ## 8. Performance benchmark vs original DLL
 Measure decode throughput (frames/sec) on real files.

@@ -3607,3 +3607,33 @@ TEST(BinkContainer, FrameIndexSanitizationRejected) {
     if (b) BinkClose(b);
     DeleteFileA(path);
 }
+
+
+// ============================================================================
+// Threaded IO under load: open a real .bik with the background thread ENABLED
+// (no BINKNOTHREADEDIO) under a dummy sound system and decode every frame,
+// so the background prefetch path runs under sustained load.
+// ============================================================================
+
+TEST(BinkContainer, ThreadedIoDecodesRealFileUnderLoad) {
+    BinkSetSoundSystem((void*)dummy_sound_system, 0);
+
+    const char* path = BINK_TEST_THIRD_PARTY_DIR "/ra2mdre00.bik";
+    if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
+        GTEST_SKIP() << "ra2mdre00.bik not present";
+
+    HBINK b = BinkOpen(path, 0);
+    ASSERT_NE(b, (HBINK)NULL);
+
+    u32* u = (u32*)b;
+    u32 frames = u[1];
+    if (frames > 200) frames = 200;
+
+    for (u32 i = 0; i < frames; i++) {
+        BinkDoFrame(b);
+        BinkNextFrame(b);
+        BinkService(b);
+    }
+
+    BinkClose(b);
+}
