@@ -1,0 +1,72 @@
+name: Oracle differential tests
+
+# Runs differential tests against the original binkw32_1.0q.dll:
+# cmp8 (frames, rects, stat slots) and audio_diff (bit-exact PCM).
+# The DLL is proprietary and must not be committed.
+#
+# Setup: host the DLL at a private URL (for example a private GitHub release
+# asset) and set repository secrets:
+#   BINK_ORIG_DLL_URL     - URL of the DLL (required)
+#   BINK_ORIG_DLL_TOKEN   - optional bearer token for the download
+#   BINK_ORIG_DLL_SHA256  - optional expected SHA256 of the DLL
+# Without BINK_ORIG_DLL_URL the job skips and stays green.
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  oracle-diff:
+    name: oracle-diff-msvc-x86
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Download original DLL
+        shell: pwsh
+        env:
+          URL: ${{ secrets.BINK_ORIG_DLL_URL }}
+          TOKEN: ${{ secrets.BINK_ORIG_DLL_TOKEN }}
+          EXPECTED_SHA256: ${{ secrets.BINK_ORIG_DLL_SHA256 }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:URL)) {
+            Write-Host "::notice title=Oracle tests skipped::secret BINK_ORIG_DLL_URL is not set"
+            "HAVE_ORIG=0" | Out-File -FilePath $env:GITHUB_ENV -Encoding ascii -Append
+            exit 0
+          }
+          $dir = Join-Path $env:RUNNER_TEMP 'orig'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $dll = Join-Path $dir 'binkw32_1.0q.dll'
+          $headers = @{}
+          if (-not [string]::IsNullOrWhiteSpace($env:TOKEN)) {
+            $headers['Authorization'] = "Bearer $($env:TOKEN)"
+            $headers['Accept'] = 'application/octet-stream'
+          }
+          Invoke-WebRequest -Uri $env:URL -Headers $headers -OutFile $dll
+          $sha = (Get-FileHash $dll -Algorithm SHA256).Hash.ToLowerInvariant()
+          if (-not [string]::IsNullOrWhiteSpace($env:EXPECTED_SHA256) -and $sha -ne $env:EXPECTED_SHA256.ToLowerInvariant()) {
+            throw "original DLL sha256 $sha does not match BINK_ORIG_DLL_SHA256"
+          }
+          Write-Host "original DLL downloaded: $dll (sha256 $sha)"
+          "HAVE_ORIG=1" | Out-File -FilePath $env:GITHUB_ENV -Encoding ascii -Append
+          "BINK_ORIG_DLL=$dll" | Out-File -FilePath $env:GITHUB_ENV -Encoding ascii -Append
+
+      - name: Configure
+        if: env.HAVE_ORIG == '1'
+        shell: bash
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A Win32 \
+            -DBINK_ORIG_DLL="$BINK_ORIG_DLL" -DBINK_REQUIRE_ORIG_DLL=ON
+
+      - name: Build oracle tools
+        if: env.HAVE_ORIG == '1'
+        shell: bash
+        run: cmake --build build --config Release --target openbinkw32 cmp8 audio_diff --parallel
+
+      - name: Run oracle differential tests
+        if: env.HAVE_ORIG == '1'
+        shell: bash
+        run: |
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error \
+            -R "^(audio_diff_ra2mdre00|audio_diff_s04yr|cmp8_goto_keyframe)$"

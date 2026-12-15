@@ -57,13 +57,19 @@ production-ready for the narrow scope, with the risks below.
 
 ### P0 — release blockers / legal risk
 
-- [ ] Add `LICENSE` and a clean-room provenance note. The repo has no license
+- [x] Add `LICENSE` and a clean-room provenance note. The repo has no license
   file. State the license, the clean-room method, and that no GPL/LGPL source
   was used (see `AGENTS.md`).
-- [ ] Run oracle differential tests in a private CI job gated on
+  Done: `LICENSE` (0BSD, matches "Public Domain" in `version_info.rc`) and
+  `docs/clean-room.md` (method, reference-only projects, third-party material:
+  Ooura FFT kernels, embedded logo, test media, optional FFmpeg).
+- [x] Run oracle differential tests in a private CI job gated on
   `BINK_ORIG_DLL` (`cmp8`, `audio_diff`, `cmp8_goto_keyframe`). Public CI
   skips them because the original DLL is proprietary (`CMakeLists.txt` ~410).
   A private runner with the original DLL gives regression coverage on every PR.
+  Done: `.github/workflows/oracle.yml` (downloads the DLL from secret
+  `BINK_ORIG_DLL_URL`, optional `BINK_ORIG_DLL_TOKEN` / `BINK_ORIG_DLL_SHA256`;
+  skips without the URL), CMake option `BINK_REQUIRE_ORIG_DLL=ON`, README note.
 
 ### P1 — high value
 

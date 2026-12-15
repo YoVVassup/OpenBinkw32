@@ -419,6 +419,14 @@ if(NOT BINK_ORIG_DLL)
     endforeach()
 endif()
 
+option(BINK_REQUIRE_ORIG_DLL
+    "Fail the configure step when the original binkw32_1.0q.dll is missing"
+    OFF)
+if(BINK_REQUIRE_ORIG_DLL AND NOT EXISTS "${BINK_ORIG_DLL}")
+    message(FATAL_ERROR
+        "BINK_REQUIRE_ORIG_DLL=ON but the original binkw32_1.0q.dll was not found; pass -DBINK_ORIG_DLL or set BINK_ORIG_DLL")
+endif()
+
 if(BUILD_TESTS AND EXISTS "${BINK_ORIG_DLL}")
     if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik")
         add_test(NAME audio_diff_ra2mdre00

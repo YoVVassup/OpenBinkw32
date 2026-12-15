@@ -152,6 +152,16 @@ Workflow `.github/workflows/ci.yml` запускает три джобы:
 > **Примечание:** `cmp8` и `audio_diff` требуют оригинальную `binkw32_1.0q.dll`
 > (проприетарная), поэтому в публичном CI пропускаются. Локально запускаются
 > при наличии DLL по стандартным путям или через `BINK_ORIG_DLL`.
+>
+> Для приватного CI есть отдельный workflow `.github/workflows/oracle.yml`:
+> разместите DLL по приватному URL (например, в asset приватного релиза)
+> и задайте секрет репозитория `BINK_ORIG_DLL_URL`. Необязательные секреты:
+> `BINK_ORIG_DLL_TOKEN` (токен для скачивания) и `BINK_ORIG_DLL_SHA256`
+> (проверка хеша DLL). Тогда job `oracle-diff` скачивает DLL, собирает
+> `cmp8` и `audio_diff` и запускает `audio_diff_ra2mdre00`, `audio_diff_s04yr`
+> и `cmp8_goto_keyframe` с `-DBINK_REQUIRE_ORIG_DLL=ON`. Без
+> `BINK_ORIG_DLL_URL` job пропускается. Локально: `-DBINK_ORIG_DLL=<path>
+> -DBINK_REQUIRE_ORIG_DLL=ON`.
 
 ### Сравнение с оригиналом (cmp8)
 
@@ -281,6 +291,13 @@ third-party/        Тестовые .bik файлы (ra2mdre00.bik, s04yr-0.bik
 docs/               Документация (abi.md, MODULE_MAP.md, benchmarks.md,
                     fpu-precision.md, audit_tasks.md)
 ```
+
+## Лицензия и происхождение кода
+
+Проект распространяется по лицензии 0BSD (`LICENSE`). Метод чистой комнаты,
+список сторонних материалов (Ooura FFT, встроенный логотип Bink, тестовые
+`.bik`, опциональный FFmpeg) и правила для контрибьюторов описаны в
+`docs/clean-room.md`.
 
 ## Зависимости
 
