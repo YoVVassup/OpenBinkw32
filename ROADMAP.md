@@ -48,87 +48,137 @@ Measure decode throughput (frames/sec) on real files.
 Document exports, flags, plane layout for users and contributors.
 - Status: done — docs/abi.md documents all 83 exports (grouped), open flags, surface types, plane layout, dirty-rect storage, and audio tracks.
 
-## Audit follow-ups (2026-12-15)
+## Audit
 
-Actions from the full repository audit (architecture, quality, security,
-testing, performance, reliability, dependencies, docs, hygiene).
-Priority: P0 = do first, P3 = nice to have. The audit verdict was:
-production-ready for the narrow scope, with the risks below.
+### A. Executive Summary
 
-### P0 — release blockers / legal risk
+openbinkw32 is a clean-room reimplementation of binkw32.dll 1.0q for Windows x86 (C11 + MASM), a drop-in replacement with bit-exact output. One author, 221 commits, 163 files in git, ~24k lines of src/+include/, ~15k lines of tests, 452 TEST(), 36 CTest tests. License/business context and maintainer need clarification.
 
-- [x] Add `LICENSE` and a clean-room provenance note. The repo has no license
-  file. State the license, the clean-room method, and that no GPL/LGPL source
-  was used (see `AGENTS.md`).
-  Done: `LICENSE` (0BSD, matches "Public Domain" in `version_info.rc`) and
-  `docs/clean-room.md` (method, reference-only projects, third-party material:
-  Ooura FFT kernels, embedded logo, test media, optional FFmpeg).
-- [x] Run oracle differential tests in a private CI job gated on
-  `BINK_ORIG_DLL` (`cmp8`, `audio_diff`, `cmp8_goto_keyframe`). Public CI
-  skips them because the original DLL is proprietary (`CMakeLists.txt` ~410).
-  A private runner with the original DLL gives regression coverage on every PR.
-  Done: `.github/workflows/oracle.yml` (downloads the DLL from secret
-  `BINK_ORIG_DLL_URL`, optional `BINK_ORIG_DLL_TOKEN` / `BINK_ORIG_DLL_SHA256`;
-  skips without the URL), CMake option `BINK_REQUIRE_ORIG_DLL=ON`, README note.
-  DLL hosted as asset of the private release `oracle-dll`; the URL secret
-  holds its API asset URL and the workflow uses `GITHUB_TOKEN`.
+Key findings:
+1. Technically mature: modular split, 92.92% line coverage (tools/coverage/reference.json: 10559/11363), ASan + fuzz + differential tests vs the original DLL.
+2. Main risk: differential tests (cmp8, audio_diff, cmp8_goto_keyframe, cmp_alpha) do not run in CI without the proprietary original DLL (CMakeLists.txt:410-445). CI checks only golden hashes and fixtures.
+3. LICENSE (0BSD) and docs/clean-room.md added. Legal risk reduced; GPL/LGPL references remain reference-only.
+4. Heavy repository: third-party/ra2mdre00.bik is 65.6 MB, third-party/s04yr-0.bik is 4.0 MB in git; .git is 118 MB; no LFS.
+5. Monolithic functions and global state hinder growth: BinkOpen 602 lines (src/bink_lifecycle.c:302), bink_do_frame_impl 469 (src/bink_pacing.c:206), bink_container_open 374 (src/bink_container.c:152), BinkBufferOpen 314 (src/bink_ddraw.c:1369); 92 static g_* and 13 sync primitives.
 
-### P1 — high value
+Maturity: Production-ready for the narrow task (Win32 x86 DLL) once legal risk is removed and oracle tests are wired into CI.
 
-- [x] Split the longest functions. `BinkOpen` is 602 lines
-  (`src/bink_lifecycle.c:302`), `bink_do_frame_impl` 469
-  (`src/bink_pacing.c:206`), `bink_container_open` 374
-  (`src/bink_container.c:152`), `BinkBufferOpen` 314
-  (`src/bink_ddraw.c:1369`). Extract helpers only after behavior is pinned by
-  tests.
-  Done (2026-12-15): extracted static helpers for each function. Function
-  lengths now: `BinkOpen` 111 lines, `bink_do_frame_impl` 59,
-  `bink_container_open` 35, `BinkBufferOpen` 111. Behavior unchanged: full
-  CTests pass (36/36, including oracle `audio_diff` and `cmp8_goto_keyframe`).
-- [x] Fix stale docs. `README.md:30` says VS2026 but the English section says
-  VS2022. `docs/audit_tasks.md` still says "359/360 tests".
-  `tools/coverage/README.md:3` cites a gitignored `Agent.md`. The README
-  structure section still lists `src/binkw32.c`, which is gone.
-  Done: README VS version (2022/MSVC 17), audit_tasks test count (364 unit
-  tests),
-  coverage README points to `reference.json`, README structure matches
-  `docs/MODULE_MAP.md` and current files.
-- [x] Decide the large binaries in git. `third-party/ra2mdre00.bik` is 65.6MB
-  and `s04yr-0.bik` is 4.0MB; `.git` is 118MB. Pick one: Git LFS, a download
-  script, or keep as is and document the size in `README.md`.
-  Done (2026-12-15): keep in git, no LFS and no history rewrite (tests, CI,
-  cmp8 and audio_diff depend on them; no stable external URL; rewrite needs
-  force-push). Sizes and rules documented in `README.md` and
-  `CONTRIBUTING.md`.
-- [x] Turn on ASan leak detection or document why it is off.
-  `.github/workflows/ci.yml` sets `detect_leaks=0` in 4 jobs (lines 90, 98,
-  191, 242).
-  Done (2026-12-15): MSVC ASan on Win32 does not support LSan; the runtime
-  prints `detect_leaks is not supported on this platform`. `detect_leaks=0`
-  was a no-op and is removed from `ci.yml`; reason is in `ci.yml` comments
-  and `README.md`. Leaks stay covered by `g_alloc_live` and
-  `g_wave_alloc_live` in tests.
+Top 3 risks:
+1. Legal: mitigated (LICENSE + clean-room doc); GPL/LGPL references stay reference-only.
+2. Bit-exactness regressions are not caught in CI (no original DLL in CI).
+3. Changes in hot code (BinkOpen, decoder, blit) are risky due to function size and global state.
 
-### P2 — medium
+### Completed (2026-12-15)
 
-- [x] Remove hardcoded `E:/` paths. `CMakeLists.txt`,
-  `tools/cmp_insns.py`, `tools/run_cmp8_all.sh`,
-  `tools/bench/run_bench.sh`, `AGENTS.md`, `CONTRIBUTING.md`.
-  Done: CMake now searches only `BINK_ORIG_DLL`/env (no E:/ or I:/ defaults);
-  scripts use `BINK_ORIG_DLL` with an empty default; docs use `${BINK_ORIG_DLL}`.
-- [x] Reduce process-wide state at load time. `DllMain`
-  (`src/bink_lifecycle.c`) now only stores the module handle. Ini load,
-  logging init, the timer epoch and the bad-install MessageBox moved to the
-  lazy `bink_dll_init()`, called from `BinkOpen`.
-- [x] Add `docs/architecture.md` with a short overview (flow, module groups,
-  config, threading, testing) matching `docs/MODULE_MAP.md`.
+- LICENSE (0BSD) + docs/clean-room.md (method, reference-only projects, third-party material).
+- Oracle differential tests in private CI: .github/workflows/oracle.yml (BINK_ORIG_DLL_URL secret), CMake option BINK_REQUIRE_ORIG_DLL=ON.
+- Split long functions: BinkOpen 111 lines, bink_do_frame_impl 59, bink_container_open 35, BinkBufferOpen 111. Full CTest pass (36/36).
+- Stale docs fixed: README VS 2022, audit_tasks test count, coverage README, README structure.
+- Large binaries: kept in git, documented (no LFS, no history rewrite).
+- ASan leak detection: detect_leaks=0 removed (unsupported on Win32); leaks covered by g_alloc_live/g_wave_alloc_live.
+- Hardcoded E:/ paths removed; CMake uses BINK_ORIG_DLL/env.
+- DllMain lazy init (bink_dll_init); ini/log/timer/MessageBox moved to BinkOpen.
+- docs/architecture.md added.
+- Coverage pin refreshed: 10559/11363 = 92.92%; PendingAudioAccessors.RoundTrip added (unexecuted count 0).
 
-### P3 — low
+### B. Assessment by category
 
-- [x] Refresh the coverage pin after code moves (`tools/coverage/reference.json`,
-  now pinned 2026-12-15, 10559/11363 = 92.92%).
-- [x] Add targeted tests for uncovered branches found by coverage
-  (`tests/test_util.cpp`: `PendingAudioAccessors.RoundTrip` covers the seven
-  pending-audio accessors; unexecuted count is now 0). Full suite stays at
-  36 CTest cases.
-EOF
+1. Architecture and structure - acceptable
+- Modular split exists: 27 modules in src/, map in docs/MODULE_MAP.md (core/video/audio/platform). Split of binkw32.c (7317 lines) was done.
+- Coupling through globals: include/bink_globals.h (12 extern), 92 static g_* in src/*.c, 49 extern declarations in headers; bink_audio_state.c/bink_audio_device.c hold process-wide state (one device per process, as in the original; tests run in separate processes).
+- Growth points limited: monolithic functions BinkOpen 602 lines, bink_do_frame_impl 469, bink_container_open 374, bink_audio_decode 263 (bink_audio.c:467).
+- DllMain does file I/O (bink_config_load, bink_log_init) and MessageBoxA under the loader lock (bink_lifecycle.c:47-85) - potential deadlock and side effects on LoadLibrary.
+- Impact: maintenance and new features are expensive; acceptable for a single developer.
+
+2. Code quality - acceptable
+- Comments are detailed and explain original addresses/semantics (src/bink_container.c:213-235, src/bink_pacing.c:377-486) - valuable for parity.
+- Almost no TODO/FIXME (only a mention in src/bink_video.c:6).
+- DLL builds with /W4 /we4013 /analyze (CMakeLists.txt, target_compile_options(openbinkw32 ...)).
+- Style debt: strcpy of constants in src/bink_ddraw.c:1048-1075, 1585-1627 (safe now but fragile); bink_config.c:39-47 uses atoi without range checks; strncpy in bink_config.c:44-47 without an explicit terminator (struct is zero-initialized, but the pattern is fragile).
+- Duplication of decode/error-handling logic is high due to reverse engineering; touching it without oracle tests is dangerous.
+
+3. Security - acceptable
+- No secrets, keys or .env files found (grep clean).
+- No network/DB/web surface; main attack surface is parsing damaged .bik files.
+- Parser protections exist: limits NumTracks <= 256, sizes <= 32767, NumFrames <= 2^20 (src/bink_container.c:235-240), frame index validation (bink_container.c:462-478); fuzz + ASan in CI.
+- 32-bit DLL builds with /SAFESEH:NO because of MASM (CMakeLists.txt comment); ASan job in CI disables leak detection (ASAN_OPTIONS: detect_leaks=0).
+- Legal: LICENSE (0BSD) and docs/clean-room.md added; GPL/LGPL references remain reference-only.
+
+4. Testing - good (with caveat)
+- 452 TEST(), 36 CTest tests locally; coverage 93.69% (tools/coverage/reference.json), golden PCM, golden frame hashes, fixtures, fake MSS32 (tests/fake_mss32.c).
+- Fuzz: --fuzz-container, --fuzz-bits, --fuzz-huffman, --fuzz-audio-coeffs, libFuzzer (container_libfuzzer.c); CI has ASan, libFuzzer, fuzz-smoke (.github/workflows/ci.yml, 4 jobs).
+- Caveat: differential tests vs the original run only when BINK_ORIG_DLL is present (CMakeLists.txt:410-445), so they do not run in CI -> parity regressions are not caught. No TIMEOUT properties; longest tests audio_diff_ra2mdre00 ~110 s and audio_api_ra2mdre00 ~55 s.
+
+5. Performance - acceptable
+- bench_decode.c, tools/bench/run_bench.sh, tables in docs/benchmarks.md:83-91 (e.g. bik_gray_flag.bik: 79.8 fps ours / 93.5 orig; s04yr-0.bik: 68.9 / 68.9).
+- SIMD tiers (SSE2/SSE41/AVX2), config simd=auto (bink_config.c:54-67), scalar fallback.
+- No automated perf gate in CI; benchmarks are manual.
+
+6. Reliability and observability - acceptable
+- Logging: BINK_LOG/bink.log via env BINK_LOG=1 or binkw32.ini (src/bink_memory.c:140-164), 88 BINK_LOG sites.
+- Errors: BinkGetError/BinkSetError through static g_errorString[256] (src/bink_error.c:12-27) - not thread-safe across several handles.
+- Timeouts/retry/circuit breaker do not apply (local DLL). There is a background thread with a manual handshake on BinkClose (test CloseHandshakeWaitsForBackgroundThreadAck).
+- DLL_PROCESS_DETACH is empty (bink_lifecycle.c:88-89) - resources are freed in BinkClose; this matches the usage model.
+
+7. Dependencies and infrastructure - acceptable
+- No runtime dependencies except system DLLs; FFmpeg is optional (USE_FFMPEG, default OFF).
+- CMake 3.28+, MSVC x86 required (MASM in src/*.asm, inline asm in bink_rdft.c).
+- CI: GitHub Actions, checkout@v5, upload-artifact@v5, FFmpeg 7.1 pinned with SHA256 (.github/workflows/ci.yml:10-14).
+- Hardcoded paths: CMakeLists.txt:413-414 (E:/Git/Proxy_Bink32w/...), CMakeLists.txt:529 (E:/Converted_BIK/third-party), tools/bench/run_bench.sh:26, tools/compare/dct_vs_ffmpeg.ps1:19, tools/run_cmp8_all.sh:4. Works locally but hurts portability.
+- No packaging/release/signing of the DLL, no versioning of artifacts.
+
+8. Documentation and DX - acceptable
+- README.md (RU+EN), CONTRIBUTING.md, docs/MODULE_MAP.md, docs/abi.md (148 lines, 83 exports), docs/benchmarks.md, docs/fpu-precision.md, docs/audit_tasks.md.
+- Mismatches: README.md:30 requires "Visual Studio 2026 (MSVC 18)", but the start and CONTRIBUTING.md say VS 2022/17 and the command -G "Visual Studio 17 2022"; docs/audit_tasks.md:7,11,30 refers to "359/359" and "360/360" tests, now 452 TEST(); verification checkboxes at docs/audit_tasks.md:30-31 are stale; tools/coverage/README.md:3 refers to Agent.md, which is gitignored and not in the repo.
+- LICENSE (0BSD) and docs/clean-room.md added.
+
+9. Process and repository hygiene - acceptable
+- 221 commits, one author; mixed messages: Add(27), Fix(24), ROADMAP, Blit, coverage: etc. - not Conventional Commits, but meaningful.
+- No PR/issue templates, no branching/review rules (one author), no .gitattributes, .clang-format, .editorconfig, pre-commit hooks.
+- .gitignore is correct (build*/, ffmpeg-install/, Agent.md, *.log, __pycache__/), working tree clean.
+- Large binaries in git: third-party/ra2mdre00.bik 65.6 MB, third-party/s04yr-0.bik 4.0 MB; .git 118 MB.
+
+### C. Prioritized improvement plan
+
+| Priority | Task | Rationale | Estimate | Expected effect |
+|---|---|---|---|---|
+| P1 | Set TIMEOUT for long CTest tests and label them slow | audio_diff_ra2mdre00 ~110 s, no hang protection | S | CI stability |
+| P2 | Replace strcpy of constants with const char*/strncpy_s in bink_ddraw.c:1048-1075,1585-1627 | Fragile pattern | S | Less overflow risk |
+| P2 | Validate ranges in bink_config.c:39-47 | atoi without checks; bad ini changes behavior | S | Predictable config |
+| P2 | Add .gitattributes, .clang-format, .editorconfig, commit convention | Uniform style and stable diffs | S | Clean history |
+| P2 | Perf gate in CI on bench_decode with a threshold | Benchmarks exist (docs/benchmarks.md:83-91) but no regression control | M | Catch speed regressions |
+| P3 | [~] More real files in differential runs (currently 26 files), multi-track fixtures | ROADMAP item 4 notes no multi-track .bik | M-L | Wider parity confidence |
+| P3 | Thread-safety of BinkGetError (shared g_errorString, bink_error.c:12) and review of global state | One error buffer per process | L | Correctness with several handles/threads |
+| P3 | DLL release pipeline (version, checksums, artifact) | No packaging/signing | M | Ready for shipping |
+
+### D. Quick wins (<= 1 day)
+
+4. Add set_tests_properties(... PROPERTIES TIMEOUT 300) for audio_diff_*/audio_api_* in CMakeLists.txt.
+5. Replace strcpy(g_errorBuffer/g_descBuffer, "literal") in src/bink_ddraw.c:1048-1075,1585-1627 with a safe variant.
+6. Add range checks in bink_config.c:39-47 (deblock_passes 1-3, deblock_thresh 4-20, etc.).
+7. Add .gitattributes (*.bik -text, *.pcm -text, etc.) and .clang-format.
+
+### E. Long-term initiatives (1-3 months)
+
+- Continuous parity check: private runner with the original DLL, regular runs of cmp8/audio_diff/cmp_alpha over an expanded .bik corpus (hundreds of files, different revisions/resolutions/audio), store results and alert on regressions.
+- Core decomposition: staged refactor of BinkOpen, bink_do_frame_impl, bink_container_open into named phases while preserving behavior (under oracle tests); reduce global state, move to per-handle state where ABI allows.
+- Thread-safety and errors: remove the shared g_errorString or make it thread-safe, review all process-wide switches (devices, DirectDraw, sound driver) and document limits.
+- Release process and repo: move large binaries to LFS/artifacts, set up release builds of the DLL with checksums and version, add PR/issue templates and review rules.
+- Test base expansion: multi-track .bik fixtures (synthetic and real), longer scheduled fuzz campaigns, perf regression on bench_decode.
+
+### F. What NOT to do
+
+- Do not copy code from GPL/LGPL projects listed in AGENTS.md (read only as reference).
+- Do not rewrite MASM/x87 code (src/*.asm, bink_rdft.c) for "portability" or "modernity" - bit-exactness depends on computation order (docs/fpu-precision.md).
+- Do not change the audio path and blit/decode algorithms without running oracle tests (cmp8, audio_diff, cmp_alpha).
+- Do not bring web/microservices/containers/databases/telemetry into a native Windows DLL - it does not fit the project.
+- Do not refactor for style in hot code and do not remove "strange" branches that mirror original behavior (size/flag checks) without confirmation on real files.
+- Do not introduce heavy frameworks or external dependencies into the DLL itself - the project claims no dependencies besides system ones.
+
+### G. Known limitations (documented)
+
+- ASan on Win32 + SEH: false stack-buffer-overflow reports after caught faults; handled via child process + `__asan_handle_no_return`.
+- cmp8 FROMMEM on `bik_gray_flag.bik` and `bik_rdft_dc.bik`: original reads uninitialized heap memory; our output is deterministic.
+- `bik_dct_dc.bik`: cmp8 crashes during probing in this environment.
+
+Not verified (needs clarification): actual context (team, stage, criticality, deadlines), license terms, real shipping security requirements. Private CI with the original DLL is configured and verified. Effort estimates are relative (S/M/L).
