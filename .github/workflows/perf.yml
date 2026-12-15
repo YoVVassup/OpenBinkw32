@@ -1,0 +1,53 @@
+name: Performance
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * 1"
+
+env:
+  BUILD_DIR: build
+  THRESHOLD_FPS: "50"
+
+jobs:
+  bench:
+    name: bench-decode
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Configure
+        shell: bash
+        run: |
+          cmake -S . -B "$BUILD_DIR" -G "Visual Studio 17 2022" -A Win32
+
+      - name: Build
+        shell: bash
+        run: cmake --build "$BUILD_DIR" --config Release --target openbinkw32 bench_decode
+
+      - name: Run benchmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$BUILD_DIR/Release/bench_decode.exe" \
+            "$BUILD_DIR/bin/Release/binkw32.dll" \
+            "third-party/s04yr-0.bik" 252 10 | tee bench.txt
+          if ! grep -q '^RESULT ' bench.txt; then
+            echo "ERROR: no RESULT line in bench output"
+            exit 1
+          fi
+          fps=$(grep -o 'fps=[0-9.]*' bench.txt | head -1 | cut -d= -f2)
+          if [ -z "$fps" ]; then
+            echo "ERROR: could not parse fps"
+            exit 1
+          fi
+          echo "Measured fps: $fps (threshold: $THRESHOLD_FPS)"
+          python - "$fps" "$THRESHOLD_FPS" <<'PY'
+          import sys
+          fps = float(sys.argv[1])
+          thr = float(sys.argv[2])
+          if fps < thr:
+              print(f"FAIL: {fps:.2f} fps < {thr:.2f} fps threshold")
+              sys.exit(1)
+          print(f"PASS: {fps:.2f} fps >= {thr:.2f} fps threshold")
+          PY

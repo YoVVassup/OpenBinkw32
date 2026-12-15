@@ -1045,34 +1045,34 @@ s32 __stdcall BinkBufferGetDescription(void* param) {
     if (idx >= 0 && idx <= 9) {
         switch (idx) {
         case 0:
-            strcpy(g_descBuffer, kDescPrimary);
+            strcpy_s(g_descBuffer, sizeof(g_descBuffer), kDescPrimary);
             break;
         case 1:
-            strcpy(g_descBuffer, kDescDIB);
+            strcpy_s(g_descBuffer, sizeof(g_descBuffer), kDescDIB);
             break;
         case 2:
-            strcpy(g_descBuffer, kDescOvlYV12);
+            strcpy_s(g_descBuffer, sizeof(g_descBuffer), kDescOvlYV12);
             break;
         case 3:
-            strcpy(g_descBuffer, kDescOvlYUY2);
+            strcpy_s(g_descBuffer, sizeof(g_descBuffer), kDescOvlYUY2);
             break;
         case 4:
-            strcpy(g_descBuffer, kDescOvlUYVY);
+            strcpy_s(g_descBuffer, sizeof(g_descBuffer), kDescOvlUYVY);
             break;
         case 5:
-            strcpy(g_descBuffer, kDescOffYV12);
+            strcpy_s(g_descBuffer, sizeof(g_descBuffer), kDescOffYV12);
             break;
         case 6:
-            strcpy(g_descBuffer, kDescOffYUY2);
+            strcpy_s(g_descBuffer, sizeof(g_descBuffer), kDescOffYUY2);
             break;
         case 7:
-            strcpy(g_descBuffer, kDescOffUYVY);
+            strcpy_s(g_descBuffer, sizeof(g_descBuffer), kDescOffUYVY);
             break;
         case 8:
-            strcpy(g_descBuffer, kDescVideoRGB);
+            strcpy_s(g_descBuffer, sizeof(g_descBuffer), kDescVideoRGB);
             break;
         case 9:
-            strcpy(g_descBuffer, kDescSysRGB);
+            strcpy_s(g_descBuffer, sizeof(g_descBuffer), kDescSysRGB);
             break;
         default:
             break;
@@ -1518,7 +1518,7 @@ static int binkbuf_try_surface(BINKBUF_OPEN* o, void* window, s32 w, s32 h) {
 static void binkbuf_pick_error(void) {
     const char* msg = (g_displayBits != 0 && (s32)g_displayBits <= 8)
         ? k256Color : kNoBlitStyle;
-    strcpy(g_errorBuffer, msg);
+    strcpy_s(g_errorBuffer, sizeof(g_errorBuffer), msg);
 }
 
 // Allocate the BINKBUFFER and fill it from the chosen surface/DIB state.
@@ -1637,7 +1637,7 @@ dispatch:
 do_dispatch:
     if ((u32)o.retryIdx > 9) goto after_disp;
     if (binkbuf_try_surface(&o, window, w, h) < 0)
-        strcpy(g_errorBuffer, kModeNotSupported);
+        strcpy_s(g_errorBuffer, sizeof(g_errorBuffer), kModeNotSupported);
     goto after_disp;
 
 after_disp:
@@ -1664,9 +1664,9 @@ pick_error:
 
 err_dib:
     if (g_bytespp < 2) {
-        strcpy(g_errorBuffer, k256Color);
+        strcpy_s(g_errorBuffer, sizeof(g_errorBuffer), k256Color);
     } else {
-        strcpy(g_errorBuffer, kNoDIBSection);
+        strcpy_s(g_errorBuffer, sizeof(g_errorBuffer), kNoDIBSection);
     }
 release_and_fail:
     if (ddrawAcquired) dd_release_ddraw();
@@ -1674,7 +1674,7 @@ release_and_fail:
     goto ret0;
 
 err_ddraw:
-    strcpy(g_errorBuffer, kNoDirectDraw);
+    strcpy_s(g_errorBuffer, sizeof(g_errorBuffer), kNoDirectDraw);
     dd_release_ddraw();
     goto ret0;
 

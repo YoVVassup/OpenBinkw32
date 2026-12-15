@@ -48,6 +48,15 @@ Container IO can run on a background thread (`src/bink_thread.c`) unless
 `BINKNOTHREADEDIO` is set. Critical sections for audio live in
 `src/bink_cs.c`.
 
+## Global state
+
+Most runtime state is process-wide, mirroring the original DLL: one error
+buffer (`src/bink_error.c`), one DirectDraw handle, one audio device and the
+config struct. `BinkGetError`/`BinkSetError` are not thread-safe and the
+returned pointer is invalidated by the next `BinkSetError`. Per-handle state
+lives in `BINKSTRUCT`; process-wide state is documented here and in
+`docs/abi.md`. Audio and blit behavior is unchanged by this note.
+
 ## Testing
 
 CTest runs unit tests plus differential tests (`audio_diff`, `cmp8`) against

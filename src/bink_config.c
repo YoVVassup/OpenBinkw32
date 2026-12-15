@@ -36,14 +36,22 @@ void bink_config_load(BinkConfig* cfg, const char* path) {
         char* key = trim(p);
         char* val = trim(eq + 1);
         if (strcmp(key, "deblocking") == 0) cfg->deblocking = atoi(val);
-        else if (strcmp(key, "deblock_passes") == 0) cfg->deblock_passes = atoi(val);
-        else if (strcmp(key, "deblock_thresh") == 0) cfg->deblock_thresh = atoi(val);
-        else if (strcmp(key, "use_ffmpeg") == 0) cfg->use_ffmpeg = atoi(val);
-        else if (strcmp(key, "ffmpeg_codec") == 0) strncpy(cfg->ffmpeg_codec, val, sizeof(cfg->ffmpeg_codec) - 1);
-        else if (strcmp(key, "format") == 0) strncpy(cfg->format, val, sizeof(cfg->format) - 1);
-        else if (strcmp(key, "blit_mode") == 0) strncpy(cfg->blit_mode, val, sizeof(cfg->blit_mode) - 1);
-        else if (strcmp(key, "log") == 0) cfg->log = atoi(val);
-        else if (strcmp(key, "simd") == 0) strncpy(cfg->simd, val, sizeof(cfg->simd) - 1);
+        else if (strcmp(key, "deblock_passes") == 0) {
+            int v = atoi(val);
+            if (v < 1) v = 1; if (v > 3) v = 3;
+            cfg->deblock_passes = v;
+        }
+        else if (strcmp(key, "deblock_thresh") == 0) {
+            int v = atoi(val);
+            if (v < 4) v = 4; if (v > 20) v = 20;
+            cfg->deblock_thresh = v;
+        }
+        else if (strcmp(key, "use_ffmpeg") == 0) cfg->use_ffmpeg = atoi(val) ? 1 : 0;
+        else if (strcmp(key, "ffmpeg_codec") == 0) snprintf(cfg->ffmpeg_codec, sizeof(cfg->ffmpeg_codec), "%s", val);
+        else if (strcmp(key, "format") == 0) snprintf(cfg->format, sizeof(cfg->format), "%s", val);
+        else if (strcmp(key, "blit_mode") == 0) snprintf(cfg->blit_mode, sizeof(cfg->blit_mode), "%s", val);
+        else if (strcmp(key, "log") == 0) cfg->log = atoi(val) ? 1 : 0;
+        else if (strcmp(key, "simd") == 0) snprintf(cfg->simd, sizeof(cfg->simd), "%s", val);
     }
     fclose(f);
 }

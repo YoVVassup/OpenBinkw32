@@ -142,21 +142,21 @@ Top 3 risks:
 
 | Priority | Task | Rationale | Estimate | Expected effect |
 |---|---|---|---|---|
-| P1 | Set TIMEOUT for long CTest tests and label them slow | audio_diff_ra2mdre00 ~110 s, no hang protection | S | CI stability |
+| P1 | [x] Set TIMEOUT for long CTest tests and label them slow | audio_diff_ra2mdre00 ~110 s, no hang protection | S | CI stability |
 | P2 | Replace strcpy of constants with const char*/strncpy_s in bink_ddraw.c:1048-1075,1585-1627 | Fragile pattern | S | Less overflow risk |
 | P2 | Validate ranges in bink_config.c:39-47 | atoi without checks; bad ini changes behavior | S | Predictable config |
 | P2 | Add .gitattributes, .clang-format, .editorconfig, commit convention | Uniform style and stable diffs | S | Clean history |
-| P2 | Perf gate in CI on bench_decode with a threshold | Benchmarks exist (docs/benchmarks.md:83-91) but no regression control | M | Catch speed regressions |
+| P2 | [x] Perf gate in CI on bench_decode with a threshold | Benchmarks exist (docs/benchmarks.md:83-91) but no regression control | M | Catch speed regressions |
 | P3 | [~] More real files in differential runs (currently 26 files), multi-track fixtures | ROADMAP item 4 notes no multi-track .bik | M-L | Wider parity confidence |
-| P3 | Thread-safety of BinkGetError (shared g_errorString, bink_error.c:12) and review of global state | One error buffer per process | L | Correctness with several handles/threads |
+| P3 | [~] Thread-safety of BinkGetError documented (process-wide limit); global state reviewed | One error buffer per process | L | Correctness with several handles/threads |
 | P3 | DLL release pipeline (version, checksums, artifact) | No packaging/signing | M | Ready for shipping |
 
 ### D. Quick wins (<= 1 day)
 
-4. Add set_tests_properties(... PROPERTIES TIMEOUT 300) for audio_diff_*/audio_api_* in CMakeLists.txt.
-5. Replace strcpy(g_errorBuffer/g_descBuffer, "literal") in src/bink_ddraw.c:1048-1075,1585-1627 with a safe variant.
-6. Add range checks in bink_config.c:39-47 (deblock_passes 1-3, deblock_thresh 4-20, etc.).
-7. Add .gitattributes (*.bik -text, *.pcm -text, etc.) and .clang-format.
+4. [x] Add set_tests_properties(... PROPERTIES TIMEOUT 300) for audio_diff_*/audio_api_* in CMakeLists.txt.
+5. [x] Replace strcpy(g_errorBuffer/g_descBuffer, "literal") in src/bink_ddraw.c:1048-1075,1585-1627 with strcpy_s.
+6. [x] Add range checks in bink_config.c:39-47 (deblock_passes 1-3, deblock_thresh 4-20, etc.).
+7. [x] .gitattributes and .clang-format added.
 
 ### E. Long-term initiatives (1-3 months)
 

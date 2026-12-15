@@ -432,6 +432,8 @@ if(BUILD_TESTS AND EXISTS "${BINK_ORIG_DLL}")
                 "$<TARGET_FILE:openbinkw32>"
                 "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik"
                 "${BINK_ORIG_DLL}")
+        set_tests_properties(audio_diff_ra2mdre00 PROPERTIES
+            TIMEOUT 300)
     endif()
     if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik")
         add_test(NAME audio_diff_s04yr
@@ -439,6 +441,8 @@ if(BUILD_TESTS AND EXISTS "${BINK_ORIG_DLL}")
                 "$<TARGET_FILE:openbinkw32>"
                 "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik"
                 "${BINK_ORIG_DLL}")
+        set_tests_properties(audio_diff_s04yr PROPERTIES
+            TIMEOUT 300)
     endif()
     # Differential: BinkGoto (to keyframe) vs original DLL, byte-exact frames.
     if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik")
@@ -447,6 +451,8 @@ if(BUILD_TESTS AND EXISTS "${BINK_ORIG_DLL}")
                 "$<TARGET_FILE:openbinkw32>"
                 "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik"
                 "${BINK_ORIG_DLL}")
+        set_tests_properties(cmp8_goto_keyframe PROPERTIES
+            TIMEOUT 300)
     endif()
 endif()
 

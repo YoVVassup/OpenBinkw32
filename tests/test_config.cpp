@@ -111,7 +111,7 @@ TEST(Config, LoadTrimsWhitespace) {
     BinkConfig c = freshConfig();
     bink_config_load(&c, ini.get());
     EXPECT_EQ(c.deblocking, 4);
-    EXPECT_EQ(c.deblock_passes, 6);
+    EXPECT_EQ(c.deblock_passes, 3);
 }
 
 TEST(Config, LoadEmptyFileKeepsDefaults) {
@@ -169,7 +169,7 @@ TEST(Config, LoadMultipleFilesAccumulate) {
     bink_config_load(&c, ini1.get());
     bink_config_load(&c, ini2.get());
     EXPECT_EQ(c.deblocking, 1);
-    EXPECT_EQ(c.deblock_passes, 5);
+    EXPECT_EQ(c.deblock_passes, 3);
     EXPECT_EQ(c.deblock_thresh, 20);
 }
 

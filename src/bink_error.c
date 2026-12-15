@@ -9,6 +9,9 @@ extern const char* g_lastFunc;
 extern int g_lastOrd;
 #define LOG_ORD(n) do { g_lastFunc = #n; g_lastOrd = n; } while(0)
 
+/* Process-wide, single buffer: BinkGetError/BinkSetError are not thread-safe
+ * and the returned pointer stays valid only until the next BinkSetError call.
+ * Matches the original DLL, which keeps one error string per process. */
 static char g_errorString[256] = "";
 
 s32 __stdcall BinkGetError(void) {

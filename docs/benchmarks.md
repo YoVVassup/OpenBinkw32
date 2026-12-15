@@ -113,3 +113,11 @@ external build.
 - Use the same file, frame count, surface and CPU state for a fair comparison.
 - Do not use malformed fixtures for performance numbers. They can crash the
   original DLL.
+
+## Performance gate (CI)
+
+An optional, non-blocking performance gate lives in `.github/workflows/perf.yml`.
+It runs on `workflow_dispatch` and on a weekly schedule, not on normal PRs.
+It builds `bench_decode`, runs it on `third-party/s04yr-0.bik` (252 frames,
+surface 10) and fails if the measured fps is below the documented threshold
+of 50 fps.
