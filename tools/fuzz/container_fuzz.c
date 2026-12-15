@@ -18,7 +18,7 @@
 
 #include "binkw32.h"
 
-#define MAX_FILES 32
+#define MAX_FILES 64
 #define MAX_BYTES (8u * 1024u * 1024u)   /* buffer size, also the size cap */
 #define HEADER    44u                   /* marker(4) + 10 dwords */
 
@@ -55,7 +55,7 @@ static unsigned mutate(unsigned char* buf, unsigned size) {
     int ops = 1 + (int)(rnd() % 3);
 
     while (ops-- > 0 && size > 8) {
-        switch (rnd() % 4) {
+        switch (rnd() % 5) {
         case 0: {                                   /* one header dword */
             static const unsigned off[10] = { 4, 8, 12, 16, 20, 24, 28, 32, 36, 40 };
             unsigned o = off[rnd() % 10];
@@ -76,7 +76,18 @@ static unsigned mutate(unsigned char* buf, unsigned size) {
             }
             break;
         }
-        case 2: {                                   /* scattered bit flips */
+        case 2: {                                   /* one track-table field */
+            /* Column-wise block: 3 arrays of NumTracks u32 (max size,
+               rate|flags, id) right after the 44-byte header. */
+            unsigned nt = size >= HEADER ? rd32(buf + 40) : 0;
+            if (nt >= 1 && nt <= 256 && HEADER + 12u * nt <= size) {
+                unsigned col = rnd() % 3u;
+                unsigned e = rnd() % nt;
+                wr32(buf + HEADER + 4u * (col * nt + e), odd_value());
+            }
+            break;
+        }
+        case 3: {                                   /* scattered bit flips */
             unsigned k = 1u + rnd() % 8u;
             while (k--) buf[rnd() % size] ^= (unsigned char)(1u << (rnd() & 7u));
             break;

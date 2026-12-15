@@ -11,7 +11,7 @@ resolutions, audio modes), not just ra2mdre00.bik. Original DLL is the oracle.
 ## 2. Fuzz the container parser (BinkOpen) on malformed files
 Hostile header/track-table/frame-index mutations. Already have container_fuzz;
 expand corpus and ASan coverage.
-- Status: in progress (existing tool).
+- Status: done — container_fuzz expanded: track-table field mutation added (column-wise max/rate/id arrays), seed cap raised to 64 files, corpus grown to 19 seeds (tests/fixtures/*.bik incl. all bik_malformed_* + 9 small real .bik files). ASan build (build-fuzz-asan, ENABLE_ASAN=ON) ran 3000 iters across seeds 0xC0DE and 42: 2960 clean, 40 caught SEH faults (hostile inputs), 0 ASan reports, 0 real bugs in our .c sources. Exit code 0.
 
 ## 3. Expand fuzz corpus and ASan long-playback runs
 More iterations, more inputs, leak detection on long files.
