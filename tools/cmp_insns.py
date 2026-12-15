@@ -3,6 +3,7 @@
 Calls/jumps are compared by target address (orig) vs target symbol (ours), so
 we normalise both sides to a canonical text.
 """
+import os
 import re
 import subprocess
 import sys
@@ -36,8 +37,9 @@ def parse_text(text):
 
 ours = parse_text(subprocess.run([DUMPBIN, '/nologo', '/disasm', OBJ],
                                  capture_output=True, text=True).stdout)
+orig_dll = os.environ.get('BINK_ORIG_DLL', 'binkw32_1.0q.dll')
 orig = [x for x in parse_text(subprocess.run([DUMPBIN, '/nologo', '/disasm',
-                                              r'E:/Git/Proxy_Bink32w/Real/binkw32_1.0q.dll'],
+                                              orig_dll],
                                              capture_output=True, text=True).stdout)
         if LO <= x[0] < HI and not any(s <= x[0] < e for s, e in SKIPS)]
 

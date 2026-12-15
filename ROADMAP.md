@@ -111,16 +111,17 @@ production-ready for the narrow scope, with the risks below.
 
 ### P2 — medium
 
-- [ ] Remove hardcoded `E:/` paths. `CMakeLists.txt:413,529`,
-  `tools/cmp_insns.py:40`, `tools/run_cmp8_all.sh:4`,
-  `tools/bench/run_bench.sh:26`, `AGENTS.md:74`, `CONTRIBUTING.md:34`.
-  Prefer `BINK_ORIG_DLL` / `BINK_FFMPEG_DIR` with a documented default search.
-- [ ] Reduce process-wide state at load time. `DllMain`
-  (`src/bink_lifecycle.c:47`) reads the ini, starts logging, and can show a
-  `MessageBox`. Move this to `BinkOpen` or make it lazy so loading the DLL
-  has no side effects.
-- [ ] Add a short `docs/architecture.md` overview that matches the current
-  module list (the README structure table is the only one).
+- [x] Remove hardcoded `E:/` paths. `CMakeLists.txt`,
+  `tools/cmp_insns.py`, `tools/run_cmp8_all.sh`,
+  `tools/bench/run_bench.sh`, `AGENTS.md`, `CONTRIBUTING.md`.
+  Done: CMake now searches only `BINK_ORIG_DLL`/env (no E:/ or I:/ defaults);
+  scripts use `BINK_ORIG_DLL` with an empty default; docs use `${BINK_ORIG_DLL}`.
+- [x] Reduce process-wide state at load time. `DllMain`
+  (`src/bink_lifecycle.c`) now only stores the module handle. Ini load,
+  logging init, the timer epoch and the bad-install MessageBox moved to the
+  lazy `bink_dll_init()`, called from `BinkOpen`.
+- [x] Add `docs/architecture.md` with a short overview (flow, module groups,
+  config, threading, testing) matching `docs/MODULE_MAP.md`.
 
 ### P3 — low
 

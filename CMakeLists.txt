@@ -409,9 +409,7 @@ endif()
 set(BINK_ORIG_DLL "" CACHE FILEPATH "Path to the original binkw32_1.0q.dll")
 if(NOT BINK_ORIG_DLL)
     foreach(_cand
-            "$ENV{BINK_ORIG_DLL}"
-            "E:/Git/Proxy_Bink32w/Real/binkw32_1.0q.dll"
-            "I:/Git/Proxy_Bink32w/Real/binkw32_1.0q.dll")
+            "$ENV{BINK_ORIG_DLL}")
         if(_cand AND EXISTS "${_cand}")
             set(BINK_ORIG_DLL "${_cand}" CACHE FILEPATH "Path to the original binkw32_1.0q.dll" FORCE)
             break()
@@ -533,8 +531,7 @@ if(BINK_FFMPEG_EXE AND NOT EXISTS "${BINK_FFMPEG_EXE}")
         "ffmpeg executable used as an independent audio reference (empty = auto-detect)" FORCE)
 endif()
 if(NOT BINK_FFMPEG_EXE)
-    foreach(_dir "${BINK_FFMPEG_DIR}" "$ENV{BINK_FFMPEG_DIR}" "${FFMPEG_DIR}"
-                 "E:/Converted_BIK/third-party" "I:/Converted_BIK/third-party")
+    foreach(_dir "${BINK_FFMPEG_DIR}" "$ENV{BINK_FFMPEG_DIR}" "${FFMPEG_DIR}")
         _bink_ffmpeg_from_dir("${_dir}" _found)
         if(_found)
             set(BINK_FFMPEG_EXE "${_found}" CACHE FILEPATH

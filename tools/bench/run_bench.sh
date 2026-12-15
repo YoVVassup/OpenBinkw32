@@ -23,7 +23,7 @@ BENCH=${1:-build/Release/bench_decode.exe}
 BIK=${2:-tests/fixtures/bik_gray_flag.bik}
 FRAMES=${3:-300}
 SURFACE=${4:-10}
-ORIG=${BINK_ORIG_DLL:-E:/Git/Proxy_Bink32w/Real/binkw32_1.0q.dll}
+ORIG=${BINK_ORIG_DLL:-}
 OURS=${BINK_DLL:-build/bin/Release/binkw32.dll}
 [ -f "$OURS" ] || OURS=$(dirname "$BENCH")/binkw32.dll
 

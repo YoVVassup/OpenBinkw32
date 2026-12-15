@@ -44,20 +44,26 @@ u32 bink_plane_bytes(u32 padW, u32 padH);
 // DLL-load -> now. Declared before DllMain/BinkOpen use it.
 static s32 g_radEpoch = 0;
 
-BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
-    (void)reserved;
-    switch (reason) {
-    case DLL_PROCESS_ATTACH: {
+static int g_dllInitialized = 0;
+static int g_badInstall = 0;
+
+// Lazy one-time init moved out of DllMain so loading the DLL has no side
+// effects (no ini read, no logging, no MessageBox). Called from BinkOpen.
+// Returns 1 on success, 0 when the DLL is installed in a system directory.
+static int bink_dll_init(void) {
+    if (g_dllInitialized) return !g_badInstall;
+    g_dllInitialized = 1;
+    if (g_hModule) {
         char modPath[128];
         char sysDir[128];
         size_t x;
         int badInstall = 0;
-        GetModuleFileNameA(hModule, modPath, 128);
+        GetModuleFileNameA(g_hModule, modPath, 128);
         for (x = strlen(modPath); x != 0; x--) {
             if (modPath[x] == ':') { break; }
             if (modPath[x] == '\\') { modPath[x] = '\0'; break; }
         }
-        GetWindowsDirectoryA(sysDir, 128);
+        (void)GetWindowsDirectoryA(sysDir, 128);
         if (_stricmp(modPath, sysDir) != 0) {
             GetSystemDirectoryA(sysDir, 128);
             if (_stricmp(modPath, sysDir) == 0) { badInstall = 1; }
@@ -65,23 +71,32 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
             badInstall = 1;
         }
         if (badInstall) {
+            g_badInstall = 1;
             MessageBoxA(NULL, "The BinkW32.DLL file is incorrectly installed in the Windows or Windows system directory.", "Bink Error", MB_ICONHAND | MB_OK);
-            return FALSE;
+            return 0;
         }
     }
-        g_hModule = hModule;
-    g_waveOut = NULL;
-    g_radEpoch = RADTimerRead();   // pin timer epoch + TotalTime anchor at load
     {
-        // Load the ini FIRST: bink_log_init and the SIMD dispatch both read
-        // g_binkConfig, and DllMain is the only place the ini path is known.
+        // Load the ini: bink_log_init and the SIMD dispatch both read
+        // g_binkConfig, and this is the place the ini path is known.
         char iniPath[MAX_PATH];
-        GetModuleFileNameA(hModule, iniPath, MAX_PATH);
-        char* slash = strrchr(iniPath, '\\');
-        if (slash) { strcpy(slash + 1, "binkw32.ini"); bink_config_load(&g_binkConfig, iniPath); }
+        if (g_hModule) {
+            GetModuleFileNameA(g_hModule, iniPath, MAX_PATH);
+            char* slash = strrchr(iniPath, '\\');
+            if (slash) { strcpy(slash + 1, "binkw32.ini"); bink_config_load(&g_binkConfig, iniPath); }
+        }
     }
+    g_radEpoch = RADTimerRead();   // pin timer epoch + TotalTime anchor (lazy, at first use)
     bink_log_init();
-        if (g_binkLog) { BINK_LOG( "=== DLL_PROCESS_ATTACH === deblocking=%d passes=%d thresh=%d use_ffmpeg=%d format=%s log=%d simd=%s\n", g_binkConfig.deblocking, g_binkConfig.deblock_passes, g_binkConfig.deblock_thresh, g_binkConfig.use_ffmpeg, g_binkConfig.format, g_binkConfig.log, g_binkConfig.simd); BINK_FFLUSH(); }
+    if (g_binkLog) { BINK_LOG( "=== DLL_PROCESS_ATTACH === deblocking=%d passes=%d thresh=%d use_ffmpeg=%d format=%s log=%d simd=%s\n", g_binkConfig.deblocking, g_binkConfig.deblock_passes, g_binkConfig.deblock_thresh, g_binkConfig.use_ffmpeg, g_binkConfig.format, g_binkConfig.log, g_binkConfig.simd); BINK_FFLUSH(); }
+    return 1;
+}
+
+BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
+    (void)reserved;
+    switch (reason) {
+    case DLL_PROCESS_ATTACH:
+        g_hModule = hModule;
         break;
     case DLL_PROCESS_DETACH:
         break;
@@ -849,6 +864,11 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
             BinkSetError("No filename specified");
             return NULL;
         }
+    }
+
+    if (!bink_dll_init()) {
+        BinkSetError("The BinkW32.DLL file is incorrectly installed.");
+        return NULL;
     }
 
     bink = (BINKSTRUCT*)bink_malloc(sizeof(BINKSTRUCT));

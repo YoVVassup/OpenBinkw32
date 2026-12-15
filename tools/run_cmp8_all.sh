@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -u
 OUR="${1:-build/bin/Release/binkw32.dll}"
-ORIG="${2:-E:/Git/Proxy_Bink32w/Real/binkw32_1.0q.dll}"
+ORIG="${2:-${BINK_ORIG_DLL:-}}"
 CMP="${3:-build/Release/cmp8.exe}"
 status=0
 while IFS= read -r -d '' f; do
