@@ -1,6 +1,7 @@
 # src/ coverage audit
 
-Reproduces the line-coverage numbers in `Agent.md` (`## Coverage audit - union 93.69%`).
+Reproduces the line-coverage numbers pinned in `reference.json`
+(union 10464/11169 = 93.69%, pinned 2026-12-09).
 
 Requirements: [OpenCppCoverage](https://github.com/OpenCppCoverage/OpenCppCoverage) installed
 (default `C:\Program Files\OpenCppCoverage\OpenCppCoverage.exe`, pass `--occ` to change) and a

@@ -27,7 +27,7 @@ ctest -C Release --output-on-failure
 
 ## Сборка
 
-Требуется Visual Studio 2026 (MSVC 18) с компонентом C/C++ и CMake ≥ 3.28.
+Требуется Visual Studio 2022 (MSVC 17) или новее, компонент C/C++, и CMake ≥ 3.28.
 
 ```powershell
 cmake -B build -G "Visual Studio 17 2022" -A Win32
@@ -73,7 +73,7 @@ use-after-free и перекрывающиеся `memcpy`. ASan несовмес
 бинарниками автоматически:
 
 ```powershell
-cmake -B build-asan -G "Visual Studio 18 2026" -A Win32 -DENABLE_ASAN=ON
+cmake -B build-asan -G "Visual Studio 17 2022" -A Win32 -DENABLE_ASAN=ON
 cmake --build build-asan --config Release
 cd build-asan
 ctest -C Release --output-on-failure -R "^(openbinkw32_tests|openbinkw32_apitests|openbinkw32_realtests|openbinkw32_nolat|openbinkw32_csrace)$"
@@ -230,47 +230,56 @@ $env:BINK_LOG = "1"
 
 ```
 include/            Публичные заголовки (binkw32.h — структуры, флаги, константы)
+                    и модульные заголовки bink_*.h
 src/                Реализация
-  binkw32.c         API-слой: BinkOpen/Close/DoFrame/CopyToBuffer/Service,
-                    устройства (waveOut/DirectSound/Miles), DirectDraw, фоновый поток
+  binkw32.c         Остальной API и общее состояние
+  bink_lifecycle.c  DllMain, BinkOpen/BinkOpenWithOptions, BinkClose
   bink_container.c  Парсер заголовка Bink (.bik), треки, FrameOffsets
+  bink_video.c      Вход в декодирование кадра, YUV-плоскости, серый кадр
   bink_video_decoder.c  Декодер видео: DCT/IDCT, motion vectors, Huffman/VLC
-  bink_audio.c      Декодер аудио: DCT/RDFT, бандлы, квантизация
   bink_blit.c       Конверсия YUV→RGB, масштабирование, dither
+  bink_deblock.c    Деблокинг
+  bink_pacing.c     Пейсинг, пропуск кадров, таймер
+  bink_audio.c      Декодер аудио: DCT/RDFT, бандлы, квантизация
+  bink_audio_state.c    Состояние аудио-дорожек
+  bink_audio_pending.c  Отложенный аудио-вывод (кольцевой буфер)
+  bink_audio_device.c   Вывод звука: waveOut, DirectSound, Miles
   bink_bitstream.c  Потоковый читатель бит
   bink_huffman.c    Huffman-деревья
   bink_vlc.c        Variable-length codes
   bink_rdft.c       Real discrete Fourier transform (аудио)
+  bink_rdft_orig.c  Оригинальный RDFT (справочный)
+  bitrv2.asm, cftb1st.asm, cft_old.asm, rftbsub.asm, rftfsub.asm
+                    MASM-ядра RDFT
+  bink_ddraw.c      DirectDraw и BinkBuffer
+  bink_thread.c     Фоновый поток
+  bink_cs.c         Критические секции (аудио)
+  bink_timer.c      RADTimerRead
   bink_config.c     Чтение binkw32.ini
-  bink_audio_device.c  Устройство вывода аудио
-  bink_audio_pending.c  Отложенный аудио-вывод
-  bink_audio_state.c  Состояние аудио-дорожек
-  bink_cs.c         Критические секции
-  bink_ddraw.c      DirectDraw-обёртка
-  bink_deblock.c    Деблокинг
+  bink_ffmpeg.c     Опциональный путь через FFmpeg (USE_FFMPEG)
   bink_error.c      Ошибки
   bink_info.c       Информация о файле
-  bink_lifecycle.c  Жизненный цикл DLL: DllMain, BinkOpen, BinkClose
   bink_memory.c     Аллокатор и логирование
-  bink_pacing.c     Пейсинг кадров
   bink_stubs.c      Заглушки и низкоуровневый API
-  bink_thread.c     Фоновый поток
-  bink_timer.c      Таймер
-  bink_video.c      YUV-плоскости, серый кадр
-  bink_audio.c      Декодер аудио
-  bink_rdft_orig.c  Оригинальный RDFT (справочный)
+  exports.def       Экспорты DLL
+  version_info.rc   Ресурс версии
 tests/              GTest-сьюты + fake_mss32.c (Miles-фикстура)
+  fixtures/         .bik-фикстуры (включая malformed и alpha)
   golden/           Эталонные PCM (оригинальная DLL bit-exact; синтетические — из коэффициентов)
   test_audio_golden.cpp  Сверка декодера с golden PCM
 tools/
   harness/          test_bink_player, test_dll_api
   compare/          audio_correctness (--api/--internal/--dump), make_audio_fixtures,
-                    audio_diff, audio_crosscheck (--ref-pcm, --ref-channels),
-                    ffmpeg_crosscheck.cmake (FFmpeg как второй оракул аудио),
-                    cmp8, golden_hash, frame_dump, frame_oracle.py, dct_vs_ffmpeg.ps1
+                    audio_diff, audio_crosscheck, cmp8, cmp_alpha, yuv_diff,
+                    frame_dump, frame_oracle.py, run_corpus.sh, golden_hash,
+                    ffmpeg_crosscheck.cmake, dct_vs_ffmpeg.ps1
+  bench/            bench_decode.c, run_bench.sh
+  fuzz/             container_fuzz.c
+  coverage/         run_legs.py, union.py, classify.py (эталон в reference.json)
   media/            reencode_bik.bat
 third-party/        Тестовые .bik файлы (ra2mdre00.bik, s04yr-0.bik — в git)
- docs/               Документация (fpu-precision.md — FPU control word и точность)
+docs/               Документация (abi.md, MODULE_MAP.md, benchmarks.md,
+                    fpu-precision.md, audit_tasks.md)
 ```
 
 ## Зависимости

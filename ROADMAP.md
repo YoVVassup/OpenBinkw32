@@ -47,4 +47,65 @@ Measure decode throughput (frames/sec) on real files.
 ## 10. ABI/API documentation
 Document exports, flags, plane layout for users and contributors.
 - Status: done — docs/abi.md documents all 83 exports (grouped), open flags, surface types, plane layout, dirty-rect storage, and audio tracks.
+
+## Audit follow-ups (2026-12-15)
+
+Actions from the full repository audit (architecture, quality, security,
+testing, performance, reliability, dependencies, docs, hygiene).
+Priority: P0 = do first, P3 = nice to have. The audit verdict was:
+production-ready for the narrow scope, with the risks below.
+
+### P0 — release blockers / legal risk
+
+- [ ] Add `LICENSE` and a clean-room provenance note. The repo has no license
+  file. State the license, the clean-room method, and that no GPL/LGPL source
+  was used (see `AGENTS.md`).
+- [ ] Run oracle differential tests in a private CI job gated on
+  `BINK_ORIG_DLL` (`cmp8`, `audio_diff`, `cmp8_goto_keyframe`). Public CI
+  skips them because the original DLL is proprietary (`CMakeLists.txt` ~410).
+  A private runner with the original DLL gives regression coverage on every PR.
+
+### P1 — high value
+
+- [ ] Split the longest functions. `BinkOpen` is 602 lines
+  (`src/bink_lifecycle.c:302`), `bink_do_frame_impl` 469
+  (`src/bink_pacing.c:206`), `bink_container_open` 374
+  (`src/bink_container.c:152`), `BinkBufferOpen` 314
+  (`src/bink_ddraw.c:1369`). Extract helpers only after behavior is pinned by
+  tests.
+- [x] Fix stale docs. `README.md:30` says VS2026 but the English section says
+  VS2022. `docs/audit_tasks.md` still says "359/360 tests".
+  `tools/coverage/README.md:3` cites a gitignored `Agent.md`. The README
+  structure section still lists `src/binkw32.c`, which is gone.
+  Done: README VS version (2022/MSVC 17), audit_tasks test count (364 unit
+  tests),
+  coverage README points to `reference.json`, README structure matches
+  `docs/MODULE_MAP.md` and current files.
+- [ ] Decide the large binaries in git. `third-party/ra2mdre00.bik` is 65.6MB
+  and `s04yr-0.bik` is 4.0MB; `.git` is 118MB. Pick one: Git LFS, a download
+  script, or keep as is and document the size in `README.md`.
+- [ ] Turn on ASan leak detection or document why it is off.
+  `.github/workflows/ci.yml` sets `detect_leaks=0` in 4 jobs (lines 90, 98,
+  191, 242).
+
+### P2 — medium
+
+- [ ] Remove hardcoded `E:/` paths. `CMakeLists.txt:413,529`,
+  `tools/cmp_insns.py:40`, `tools/run_cmp8_all.sh:4`,
+  `tools/bench/run_bench.sh:26`, `AGENTS.md:74`, `CONTRIBUTING.md:34`.
+  Prefer `BINK_ORIG_DLL` / `BINK_FFMPEG_DIR` with a documented default search.
+- [ ] Reduce process-wide state at load time. `DllMain`
+  (`src/bink_lifecycle.c:47`) reads the ini, starts logging, and can show a
+  `MessageBox`. Move this to `BinkOpen` or make it lazy so loading the DLL
+  has no side effects.
+- [ ] Add a short `docs/architecture.md` overview that matches the current
+  module list (the README structure table is the only one).
+
+### P3 — low
+
+- [ ] Refresh the coverage pin after code moves (`tools/coverage/reference.json`,
+  last pinned 2026-12-09, 93.69%).
+- [ ] Add targeted tests for uncovered branches found by coverage;
+  keep the full suite fast (currently 36 CTest cases, last local run
+  ~111 s in parallel).
 EOF

@@ -4,11 +4,11 @@ Source: comprehensive audit (architecture, security, testing, docs).
 
 ## Critical (High)
 
-- [x] Type `BINKSTRUCT`/`BINKVIDEODECODER`: replace `u[N]` magic-index access with named fields. Done: RectCountCache, YUVBlock, PadW/PadH/PadW2/PadH2, DirtyMap/DirtyMapStride/DirtyMapBytes, LargestFrame, NumFrames2, ReservedB8, ReservedC0/C4/C8, RingPtr, RingSize, VideoOn, VideoDecompTime, SkippedStatus, StagingPtr, PreloadPtr, PlayedFrames, FirstFrameTime, StatSample, StartBlitTime, ArmedTime, SlowestFrameTime, SlowestFrameNum, Slowest2FrameTime, Slowest2FrameNum, SoundOn, AudioDecompTime, BlitTime, FileFrameRate, FileFrameRateDiv, LoopFlag, RingCount, RingShiftBytes, StatRingPtrs[7], Scale, AudioPendingCount/Pad/PadSize/Deadline. All code access sites updated; cmp8 1657/1657 on passing fixtures (see **Known cmp8 limitations**), 359/359 tests.
+- [x] Type `BINKSTRUCT`/`BINKVIDEODECODER`: replace `u[N]` magic-index access with named fields. Done: RectCountCache, YUVBlock, PadW/PadH/PadW2/PadH2, DirtyMap/DirtyMapStride/DirtyMapBytes, LargestFrame, NumFrames2, ReservedB8, ReservedC0/C4/C8, RingPtr, RingSize, VideoOn, VideoDecompTime, SkippedStatus, StagingPtr, PreloadPtr, PlayedFrames, FirstFrameTime, StatSample, StartBlitTime, ArmedTime, SlowestFrameTime, SlowestFrameNum, Slowest2FrameTime, Slowest2FrameNum, SoundOn, AudioDecompTime, BlitTime, FileFrameRate, FileFrameRateDiv, LoopFlag, RingCount, RingShiftBytes, StatRingPtrs[7], Scale, AudioPendingCount/Pad/PadSize/Deadline. All code access sites updated; cmp8 1657/1657 on passing fixtures (see **Known cmp8 limitations**), 364 unit tests (362 pass, 2 skipped in the local Release run).
 - [x] Split `src/binkw32.c` (7317 lines): extract audio device code, DirectDraw code, background thread, and CS logic into separate modules.
 - [x] Make `bink_video_should_skip` per-handle (move `static u32 lastTime` into `BINKSTRUCT.LastSkipTime`). Tests updated to expect 0 on first call.
 - [x] Audit `BinkOpen`/`container_reject_open` for leaks on partial failure (OOM injection + ASan).
-- [x] Isolate the `bink_video.c` stub: removed unused file-I/O/TODO decode path; kept gray-fill fallback + plane allocation. Tests 360/360 pass.
+- [x] Isolate the `bink_video.c` stub: removed unused file-I/O/TODO decode path; kept gray-fill fallback + plane allocation. Unit tests: 364 (362 pass, 2 skipped in the local Release run).
 - [x] Review multi-threading: replace `g_audioCSState` double-checked locking with `SRWLOCK`; clarify ownership of `g_pendingAudio`.
 - [x] Make timing-dependent tests deterministic (e.g. `ShouldSkip*`); do not accept `r == 0 || r == 1` where a specific value is expected.
 
