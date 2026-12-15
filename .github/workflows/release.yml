@@ -1,0 +1,46 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0q)"
+        required: true
+
+env:
+  BUILD_DIR: build
+
+jobs:
+  build:
+    name: build-and-release
+    runs-on: windows-2022
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Configure
+        shell: bash
+        run: |
+          cmake -S . -B "$BUILD_DIR" -G "Visual Studio 17 2022" -A Win32
+
+      - name: Build
+        shell: bash
+        run: cmake --build "$BUILD_DIR" --config Release --target openbinkw32
+
+      - name: Checksum
+        shell: pwsh
+        run: |
+          $dll = "build/bin/Release/binkw32.dll"
+          $hash = (Get-FileHash $dll -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  binkw32.dll" | Out-File -FilePath build/checksums.txt -Encoding ascii
+          Get-Content build/checksums.txt
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag }}
+          files: |
+            build/bin/Release/binkw32.dll
+            build/checksums.txt
+          generate_release_notes: true
