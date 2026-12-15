@@ -4,10 +4,12 @@ name: Oracle differential tests
 # cmp8 (frames, rects, stat slots) and audio_diff (bit-exact PCM).
 # The DLL is proprietary and must not be committed.
 #
-# Setup: host the DLL at a private URL (for example a private GitHub release
-# asset) and set repository secrets:
-#   BINK_ORIG_DLL_URL     - URL of the DLL (required)
-#   BINK_ORIG_DLL_TOKEN   - optional bearer token for the download
+# Setup: host the DLL as an asset of a private GitHub release in this repo
+# (or any private URL) and set repository secrets:
+#   BINK_ORIG_DLL_URL     - URL of the DLL (required; for a private release
+#                           asset use the API asset URL, see README)
+#   BINK_ORIG_DLL_TOKEN   - optional bearer token for the download; defaults
+#                           to the workflow GITHUB_TOKEN (same-repo assets)
 #   BINK_ORIG_DLL_SHA256  - optional expected SHA256 of the DLL
 # Without BINK_ORIG_DLL_URL the job skips and stays green.
 on:
@@ -20,6 +22,8 @@ jobs:
   oracle-diff:
     name: oracle-diff-msvc-x86
     runs-on: windows-2022
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v5
 
@@ -27,7 +31,7 @@ jobs:
         shell: pwsh
         env:
           URL: ${{ secrets.BINK_ORIG_DLL_URL }}
-          TOKEN: ${{ secrets.BINK_ORIG_DLL_TOKEN }}
+          TOKEN: ${{ secrets.BINK_ORIG_DLL_TOKEN || secrets.GITHUB_TOKEN }}
           EXPECTED_SHA256: ${{ secrets.BINK_ORIG_DLL_SHA256 }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:URL)) {

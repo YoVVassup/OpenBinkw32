@@ -70,6 +70,8 @@ production-ready for the narrow scope, with the risks below.
   Done: `.github/workflows/oracle.yml` (downloads the DLL from secret
   `BINK_ORIG_DLL_URL`, optional `BINK_ORIG_DLL_TOKEN` / `BINK_ORIG_DLL_SHA256`;
   skips without the URL), CMake option `BINK_REQUIRE_ORIG_DLL=ON`, README note.
+  DLL hosted as asset of the private release `oracle-dll`; the URL secret
+  holds its API asset URL and the workflow uses `GITHUB_TOKEN`.
 
 ### P1 — high value
 
@@ -87,12 +89,21 @@ production-ready for the narrow scope, with the risks below.
   tests),
   coverage README points to `reference.json`, README structure matches
   `docs/MODULE_MAP.md` and current files.
-- [ ] Decide the large binaries in git. `third-party/ra2mdre00.bik` is 65.6MB
+- [x] Decide the large binaries in git. `third-party/ra2mdre00.bik` is 65.6MB
   and `s04yr-0.bik` is 4.0MB; `.git` is 118MB. Pick one: Git LFS, a download
   script, or keep as is and document the size in `README.md`.
-- [ ] Turn on ASan leak detection or document why it is off.
+  Done (2026-12-15): keep in git, no LFS and no history rewrite (tests, CI,
+  cmp8 and audio_diff depend on them; no stable external URL; rewrite needs
+  force-push). Sizes and rules documented in `README.md` and
+  `CONTRIBUTING.md`.
+- [x] Turn on ASan leak detection or document why it is off.
   `.github/workflows/ci.yml` sets `detect_leaks=0` in 4 jobs (lines 90, 98,
   191, 242).
+  Done (2026-12-15): MSVC ASan on Win32 does not support LSan; the runtime
+  prints `detect_leaks is not supported on this platform`. `detect_leaks=0`
+  was a no-op and is removed from `ci.yml`; reason is in `ci.yml` comments
+  and `README.md`. Leaks stay covered by `g_alloc_live` and
+  `g_wave_alloc_live` in tests.
 
 ### P2 — medium
 

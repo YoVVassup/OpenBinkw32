@@ -82,6 +82,12 @@ ctest -C Release --output-on-failure -R "^(openbinkw32_tests|openbinkw32_apitest
 Два теста `HugeHeight*` пропускаются под ASan: 32-битный процесс не может
 зарезервировать shadow-память под их многогигабайтные запросы.
 
+Поиск утечек (LSan, `detect_leaks`) не поддерживается MSVC ASan на Win32:
+рантайм печатает `detect_leaks is not supported on this platform`. Поэтому
+`ASAN_OPTIONS` не задаёт `detect_leaks`, а утечки ловят счётчики аллокаций
+в тестах (`g_alloc_live` в `test_bink_container.cpp`, `g_wave_alloc_live` в
+`test_audio_output.cpp`).
+
 Обычный прогон `tools\ci.ps1` теперь выполняет обе фазы — Release + полный
 ctest и ASan + все тестовые бинарники (unit, API, real-file, no-latency, CS-race;
 только `test_bink_player` и `test_dll_api` остаются вне гейта), — поэтому
@@ -154,12 +160,15 @@ Workflow `.github/workflows/ci.yml` запускает три джобы:
 > при наличии DLL по стандартным путям или через `BINK_ORIG_DLL`.
 >
 > Для приватного CI есть отдельный workflow `.github/workflows/oracle.yml`:
-> разместите DLL по приватному URL (например, в asset приватного релиза)
-> и задайте секрет репозитория `BINK_ORIG_DLL_URL`. Необязательные секреты:
-> `BINK_ORIG_DLL_TOKEN` (токен для скачивания) и `BINK_ORIG_DLL_SHA256`
-> (проверка хеша DLL). Тогда job `oracle-diff` скачивает DLL, собирает
-> `cmp8` и `audio_diff` и запускает `audio_diff_ra2mdre00`, `audio_diff_s04yr`
-> и `cmp8_goto_keyframe` с `-DBINK_REQUIRE_ORIG_DLL=ON`. Без
+> разместите DLL в asset приватного релиза этого репозитория и задайте
+> секрет `BINK_ORIG_DLL_URL` — API-ссылку на asset
+> (`https://api.github.com/repos/<owner>/<repo>/releases/assets/<id>`;
+> для приватного релиза обычная ссылка `/releases/download/...` даёт 404).
+> Необязательный секрет `BINK_ORIG_DLL_SHA256` проверяет хеш DLL. Токен
+> `BINK_ORIG_DLL_TOKEN` нужен только для внешнего URL; по умолчанию берётся
+> `GITHUB_TOKEN`. Тогда job `oracle-diff` скачивает DLL, собирает `cmp8` и
+> `audio_diff` и запускает `audio_diff_ra2mdre00`, `audio_diff_s04yr` и
+> `cmp8_goto_keyframe` с `-DBINK_REQUIRE_ORIG_DLL=ON`. Без
 > `BINK_ORIG_DLL_URL` job пропускается. Локально: `-DBINK_ORIG_DLL=<path>
 > -DBINK_REQUIRE_ORIG_DLL=ON`.
 
@@ -288,6 +297,16 @@ tools/
   coverage/         run_legs.py, union.py, classify.py (эталон в reference.json)
   media/            reencode_bik.bat
 third-party/        Тестовые .bik файлы (ra2mdre00.bik, s04yr-0.bik — в git)
+
+### Большие тестовые файлы
+
+`third-party/ra2mdre00.bik` (65 597 004 байт, 62,6 МиБ) и
+`third-party/s04yr-0.bik` (3 970 748 байт, 3,8 МиБ) лежат в git напрямую, без
+Git LFS. На них опираются golden-тесты, `cmp8` и `audio_diff`, а стабильного
+внешнего URL для скачивания нет. Из-за них `.git` занимает около 113 МиБ.
+История не переписывалась: полный перенос в LFS или удаление из истории
+требует force-push и ломает существующие клоны. Не добавляйте новые большие
+`.bik` без обсуждения.
 docs/               Документация (abi.md, MODULE_MAP.md, benchmarks.md,
                     fpu-precision.md, audit_tasks.md)
 ```
