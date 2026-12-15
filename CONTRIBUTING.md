@@ -49,3 +49,16 @@ are kept directly in git, without Git LFS, because the tests and CI depend on
 them and there is no stable external download URL. They make `.git` about
 113 MiB. Do not delete them without updating the tests and cmp8 commands, and
 do not add new large `.bik` files without discussion.
+
+## Commit messages
+
+Use a short imperative subject line (50 characters or less), an optional
+body explaining why, and no trailing period. Group related changes in one
+commit. Example:
+
+```
+Add range checks to bink_config load
+
+Clamp deblock_passes to 1-3 and deblock_thresh to 4-20 so a bad ini value
+cannot produce an out-of-bounds pass count.
+```
