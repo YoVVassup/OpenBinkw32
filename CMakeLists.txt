@@ -491,35 +491,76 @@ endif()
 # Second audio oracle: FFmpeg decodes the same bitstream independently, so a
 # match here checks our audio path, not just our own tool. FFmpeg's binkaudio
 # computes in single precision, so a small |delta| is expected.
+# ffmpeg used as an independent audio reference. Set -DBINK_FFMPEG_EXE to the
+# executable, or -DBINK_FFMPEG_DIR to the directory that holds ffmpeg.exe
+# (<dir>/ffmpeg.exe or <dir>/bin/ffmpeg.exe). Empty = auto-detect (cache, env,
+# FFMPEG_DIR, well-known paths, then PATH).
 set(BINK_FFMPEG_EXE "" CACHE FILEPATH
-    "ffmpeg used as an independent audio reference (empty = auto-detect)")
+    "ffmpeg executable used as an independent audio reference (empty = auto-detect)")
+set(BINK_FFMPEG_DIR "" CACHE PATH
+    "Directory containing ffmpeg.exe (empty = auto-detect)")
 option(BINK_REQUIRE_FFMPEG
     "Fail the configure step when ffmpeg is missing"
     OFF)
+# Resolve <dir>/ffmpeg.exe or <dir>/bin/ffmpeg.exe into outvar (empty if none).
+function(_bink_ffmpeg_from_dir dir outvar)
+    set(${outvar} "" PARENT_SCOPE)
+    if(NOT "${dir}" STREQUAL "")
+        foreach(_sub "/ffmpeg.exe" "/bin/ffmpeg.exe")
+            if(EXISTS "${dir}${_sub}")
+                set(${outvar} "${dir}${_sub}" PARENT_SCOPE)
+                return()
+            endif()
+        endforeach()
+    endif()
+endfunction()
+# -DBINK_FFMPEG_EXE may name a directory; a stale cached path is re-detected.
+if(BINK_FFMPEG_EXE AND IS_DIRECTORY "${BINK_FFMPEG_EXE}")
+    _bink_ffmpeg_from_dir("${BINK_FFMPEG_EXE}" _found)
+    set(BINK_FFMPEG_EXE "${_found}" CACHE FILEPATH
+        "ffmpeg executable used as an independent audio reference" FORCE)
+endif()
+if(BINK_FFMPEG_EXE AND NOT EXISTS "${BINK_FFMPEG_EXE}")
+    set(BINK_FFMPEG_EXE "" CACHE FILEPATH
+        "ffmpeg executable used as an independent audio reference (empty = auto-detect)" FORCE)
+endif()
 if(NOT BINK_FFMPEG_EXE)
-    foreach(_cand
-            "$ENV{BINK_FFMPEG_EXE}"
-            "E:/Converted_BIK/third-party/ffmpeg.exe"
-            "I:/Converted_BIK/third-party/ffmpeg.exe")
-        if(_cand AND EXISTS "${_cand}")
-            set(BINK_FFMPEG_EXE "${_cand}" CACHE FILEPATH
+    foreach(_dir "${BINK_FFMPEG_DIR}" "$ENV{BINK_FFMPEG_DIR}" "${FFMPEG_DIR}"
+                 "E:/Converted_BIK/third-party" "I:/Converted_BIK/third-party")
+        _bink_ffmpeg_from_dir("${_dir}" _found)
+        if(_found)
+            set(BINK_FFMPEG_EXE "${_found}" CACHE FILEPATH
                 "ffmpeg used as an independent audio reference" FORCE)
             break()
         endif()
     endforeach()
-    if(NOT BINK_FFMPEG_EXE)
-        find_program(_ffmpeg_on_path NAMES ffmpeg ffmpeg.exe)
-        if(_ffmpeg_on_path)
-            set(BINK_FFMPEG_EXE "${_ffmpeg_on_path}" CACHE FILEPATH
-                "ffmpeg used as an independent audio reference" FORCE)
-        endif()
+endif()
+if(NOT BINK_FFMPEG_EXE)
+    set(_cand "$ENV{BINK_FFMPEG_EXE}")
+    if(_cand AND IS_DIRECTORY "${_cand}")
+        _bink_ffmpeg_from_dir("${_cand}" _found)
+    elseif(_cand AND EXISTS "${_cand}")
+        set(_found "${_cand}")
+    else()
+        set(_found "")
+    endif()
+    if(_found)
+        set(BINK_FFMPEG_EXE "${_found}" CACHE FILEPATH
+            "ffmpeg used as an independent audio reference" FORCE)
+    endif()
+endif()
+if(NOT BINK_FFMPEG_EXE)
+    find_program(_ffmpeg_on_path NAMES ffmpeg ffmpeg.exe)
+    if(_ffmpeg_on_path)
+        set(BINK_FFMPEG_EXE "${_ffmpeg_on_path}" CACHE FILEPATH
+            "ffmpeg used as an independent audio reference" FORCE)
     endif()
 endif()
 # CI sets this so the audio_vs_ffmpeg tests cannot be skipped silently.
 if(BINK_REQUIRE_FFMPEG AND NOT BINK_FFMPEG_EXE)
     message(FATAL_ERROR
         "BINK_REQUIRE_FFMPEG=ON but ffmpeg was not found: install it, put it on "
-        "PATH, or set -DBINK_FFMPEG_EXE")
+        "PATH, or set -DBINK_FFMPEG_EXE or -DBINK_FFMPEG_DIR")
 endif()
 
 if(BUILD_TESTS AND BINK_FFMPEG_EXE)
