@@ -27,7 +27,7 @@ verified manually with a real ffmpeg build. See `docs/benchmarks.md`.
 
 ## Verification
 
-- [ ] Run full suite (359 tests) after each item.
+- [ ] Run full suite (453 TEST()) after each item.
 - [ ] Run ASan gate after memory-related items.
 - [x] Keep cmp8 at 1657/1657, 0 failed on passing fixtures (see **Known cmp8 limitations**).
 
