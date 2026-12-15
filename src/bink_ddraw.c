@@ -1366,294 +1366,190 @@ void __stdcall BinkBufferBlit(void* param, void* rect, s32 count) {
     }
 }
 
-s32 __stdcall BinkBufferOpen(void* window, s32 w, s32 h, s32 flags) {
-    BINKBUFFER* b;
-    s32 mode;
-    u32 reqCaps;
+// State shared between the BinkBufferOpen helpers.
+typedef struct {
+    s32 retryIdx;
     s32 chain;
     s32 stage;
-    s32 retryIdx;
+    u32 reqCaps;
     u32 scaleOpts;
+    u32 scaleBitsSrc;
     void* surface;
-    void* clipper;
     void* memDC;
     void* bmi;
-    void* screenHdc;
     void* hbitmap;
     u8* pvBits;
     void* oldBitmap;
-    s32 ddrawAcquired;
     s32 modeRefFlag;
     s32 isOverlay;
     s32 isBackbuffer;
     s32 swcursor;
     s32 clamp;
-    u32 scaleBitsSrc;
     s32 dibPitch;
-    s32 biWidth;
-    u32 fourcc;
-    s32 fillMode;
-    u32 reqBits;
-    void* masks;
-    s32 rect[4];
-    LOG_ORD(8);
-    b = 0;
-    mode = flags & BINKBUFFER_MODEMASK;
-    stage = mode;
-    reqCaps = (u32)flags & BINKBUFFER_REQMASK;
-    chain = 0;
-    retryIdx = 0;
-    scaleOpts = 0;
-    surface = 0;
-    clipper = 0;
-    memDC = 0;
-    bmi = 0;
-    screenHdc = 0;
-    hbitmap = 0;
-    pvBits = 0;
-    oldBitmap = 0;
-    ddrawAcquired = 0;
-    modeRefFlag = 0;
-    isOverlay = 0;
-    isBackbuffer = 0;
-    swcursor = 0;
-    clamp = 0;
-    scaleBitsSrc = 0;
-    dibPitch = flags;
-    biWidth = 0;
-    if (w == 0) goto ret0;
-    if (h == 0) goto ret0;
-    if (mode == BINKMODE_DIB) {
-        if (dd_apply_saved_mode(window, (s32)(((u32)flags >> 23) & 1)) != 0) {
-            modeRefFlag = 1;
-            chain = 0;
-            goto after_init;
-        }
-        ddrawAcquired = 1;
-        dd_init_ddraw(window, (s32)(((u32)flags >> 23) & 1));
-        chain = 0;
-        goto after_init;
-    }
-    ddrawAcquired = 1;
-    dd_init_ddraw(window, (s32)(((u32)flags >> 23) & 1));
-    if (!g_ddraw) {
-        if (mode != 0) goto err_ddraw;
-        chain = 0;
-        goto after_init;
-    }
-    if (mode == 0) {
-        chain = 1;
-        goto dispatch;
-    }
-    chain = mode;
-    goto dispatch;
+} BINKBUF_OPEN;
 
-dib_entry:
-    chain = 0;
-after_init:
-    if (modeRefFlag) goto check_bytespp;
-    if (g_ddraw && g_bytespp) goto check_bytespp;
-    if (dd_apply_saved_mode(window, (s32)(((u32)flags >> 23) & 1)) != 0) {
-        modeRefFlag = 1;
-    }
-check_bytespp:
-    if (g_bytespp < 2) goto bytespp_lt2;
-    screenHdc = GetDC((HWND)window);
-    memDC = CreateCompatibleDC((HDC)screenHdc);
+// Create the memory DC and the DIB section used by the GDI blit fallback.
+// On failure it cleans up its own partly created objects. Returns 1 on success.
+static int binkbuf_create_dib(void* window, s32 w, s32 h, u32 reqCaps, BINKBUF_OPEN* o) {
+    void* screenHdc = GetDC((HWND)window);
+    void* memDC = CreateCompatibleDC((HDC)screenHdc);
     ReleaseDC((HWND)window, (HDC)screenHdc);
-    if (!memDC) goto dib_fail;
-    bmi = bink_malloc(0x428);
-    if (!bmi) goto dib_fail;
+    if (!memDC) return 0;
+    void* bmi = bink_malloc(0x428);
+    if (!bmi) return 0;
     memset(bmi, 0, 0x428);
-    biWidth = (s32)(((((u32)g_bytespp * (u32)w) + 31u) & 0xFFFFFFE0u) / (u32)g_bytespp);
+    s32 biWidth = (s32)(((((u32)g_bytespp * (u32)w) + 31u) & 0xFFFFFFE0u) / (u32)g_bytespp);
     ((u32*)bmi)[0] = 0x28;
     ((u32*)bmi)[1] = (u32)biWidth;
     ((u32*)bmi)[2] = 0u - (u32)h;
     ((u16*)bmi)[6] = 1;
     ((u16*)bmi)[7] = (u16)(g_bytespp * 8);
     ((u32*)bmi)[4] = (g_bytespp == 3) ? 0u : 3u;
-    masks = (u8*)bmi + 0x28;
-    scaleOpts = (u32)dd_build_rgb_masks(screenHdc, masks);
-    hbitmap = CreateDIBSection((HDC)memDC, (BITMAPINFO*)bmi, 0, (void**)&pvBits, NULL, 0);
+    void* masks = (u8*)bmi + 0x28;
+    u32 scaleOpts = (u32)dd_build_rgb_masks(screenHdc, masks);
+    u8* pvBits = NULL;
+    void* hbitmap = CreateDIBSection((HDC)memDC, (BITMAPINFO*)bmi, 0, (void**)&pvBits, NULL, 0);
     if (!hbitmap) {
         DeleteDC((HDC)memDC);
         bink_free(bmi);
-        goto dib_fail;
+        return 0;
     }
-    oldBitmap = SelectObject((HDC)memDC, (HBITMAP)hbitmap);
-    dibPitch = (s32)(((u32)g_bytespp * (u32)biWidth + 3u) & 0xFFFFFFFCu);
-    reqBits = reqCaps ? 0x08000000u : 0;
-    scaleOpts |= reqBits;
-    stage = 2;
-    scaleBitsSrc = 0xFF000000u;
-    goto fill;
+    void* oldBitmap = SelectObject((HDC)memDC, (HBITMAP)hbitmap);
+    s32 dibPitch = (s32)(((u32)g_bytespp * (u32)biWidth + 3u) & 0xFFFFFFFCu);
+    u32 reqBits = reqCaps ? 0x08000000u : 0;
+    o->memDC = memDC;
+    o->bmi = bmi;
+    o->hbitmap = hbitmap;
+    o->pvBits = pvBits;
+    o->oldBitmap = oldBitmap;
+    o->dibPitch = dibPitch;
+    o->scaleOpts = scaleOpts | reqBits;
+    return 1;
+}
 
-dib_fail:
-    chain = 0;
-bytespp_lt2:
-    if (stage != 0) goto err_dib;
-    chain = 3;
-dispatch:
-    retryIdx = chain - 1;
-do_dispatch:
-    if ((u32)retryIdx > 9) goto after_disp;
-    switch (retryIdx) {
+// YUV fourcc / fill mode for the overlay and offscreen surface retries.
+static void binkbuf_yuv_format(s32 retryIdx, u32* fourcc, s32* fillMode) {
+    if (retryIdx == 2 || retryIdx == 5) {
+        *fourcc = 0x32315659u;
+        *fillMode = 0x0F;
+    } else if (retryIdx == 3 || retryIdx == 6) {
+        *fourcc = 0x32595559u;
+        *fillMode = 0x0D;
+    } else {
+        *fourcc = 0x59565955u;
+        *fillMode = 0x0E;
+    }
+}
+
+// Try one surface type selected by o->retryIdx. Returns 1 when a surface was
+// found (o->stage is set), 0 to try the next type, -1 for the original
+// err_mode path (unsupported mode message).
+static int binkbuf_try_surface(BINKBUF_OPEN* o, void* window, s32 w, s32 h) {
+    u32 fourcc;
+    s32 fillMode;
+    u32 reqBits;
+    switch (o->retryIdx) {
     case 0:
-        if (reqCaps != 0) break;
-        scaleOpts = (u32)dd_surface_type(g_primary);
-        if (scaleOpts == 0) break;
-        if (scaleOpts == 0xFFFFFFFFu) goto err_mode;
-        scaleOpts |= 0x04000000u;
-        stage = chain;
-        clamp = 1;
-        surface = g_primary;
-        swcursor = dd_is_software_cursor(surface, (void*)(size_t)GetClassLongA((HWND)window, -12));
-        break;
+        if (o->reqCaps != 0) return 0;
+        o->scaleOpts = (u32)dd_surface_type(g_primary);
+        if (o->scaleOpts == 0) return 0;
+        if (o->scaleOpts == 0xFFFFFFFFu) return -1;
+        o->scaleOpts |= 0x04000000u;
+        o->stage = o->chain;
+        o->clamp = 1;
+        o->surface = g_primary;
+        o->swcursor = dd_is_software_cursor(o->surface, (void*)(size_t)GetClassLongA((HWND)window, -12));
+        return 1;
     case 2:
     case 3:
     case 4:
-        if ((g_overlayMask & reqCaps) != reqCaps) break;
-        if (retryIdx == 2) {
-            fourcc = 0x32315659u;
-            fillMode = 0x0F;
-        } else if (retryIdx == 3) {
-            fourcc = 0x32595559u;
-            fillMode = 0x0D;
-        } else {
-            fourcc = 0x59565955u;
-            fillMode = 0x0E;
-        }
-        surface = dd_create_overlay(fourcc, w, h, fillMode);
-        if (!surface) break;
-        isOverlay = 1;
-        scaleOpts = (u32)dd_surface_type(surface) | 0x04000000u;
-        stage = chain;
-        scaleBitsSrc = g_overlayMask;
-        break;
+        if ((g_overlayMask & o->reqCaps) != o->reqCaps) return 0;
+        binkbuf_yuv_format(o->retryIdx, &fourcc, &fillMode);
+        o->surface = dd_create_overlay(fourcc, w, h, fillMode);
+        if (!o->surface) return 0;
+        o->isOverlay = 1;
+        o->scaleOpts = (u32)dd_surface_type(o->surface) | 0x04000000u;
+        o->stage = o->chain;
+        o->scaleBitsSrc = g_overlayMask;
+        return 1;
     case 5:
     case 6:
     case 7:
-        if ((g_offscreenMask & reqCaps) != reqCaps) break;
-        if (retryIdx == 5) {
-            fourcc = 0x32315659u;
-            fillMode = 0x0F;
-        } else if (retryIdx == 6) {
-            fourcc = 0x32595559u;
-            fillMode = 0x0D;
-        } else {
-            fourcc = 0x59565955u;
-            fillMode = 0x0E;
-        }
-        surface = dd_create_offscreen(fourcc, w, h, fillMode);
-        if (!surface) break;
-        reqBits = reqCaps ? 0x08000000u : 0;
-        scaleOpts = (u32)dd_surface_type(surface) | reqBits;
-        stage = chain;
-        scaleBitsSrc = g_offscreenMask;
-        isBackbuffer = 1;
-        break;
+        if ((g_offscreenMask & o->reqCaps) != o->reqCaps) return 0;
+        binkbuf_yuv_format(o->retryIdx, &fourcc, &fillMode);
+        o->surface = dd_create_offscreen(fourcc, w, h, fillMode);
+        if (!o->surface) return 0;
+        reqBits = o->reqCaps ? 0x08000000u : 0;
+        o->scaleOpts = (u32)dd_surface_type(o->surface) | reqBits;
+        o->stage = o->chain;
+        o->scaleBitsSrc = g_offscreenMask;
+        o->isBackbuffer = 1;
+        return 1;
     case 8:
     case 9:
-        if ((g_offscreenMask & reqCaps) != reqCaps) break;
-        fourcc = (retryIdx == 8) ? 0u : 1u;
+        if ((g_offscreenMask & o->reqCaps) != o->reqCaps) return 0;
+        fourcc = (o->retryIdx == 8) ? 0u : 1u;
         fillMode = 0;
-        surface = dd_create_offscreen(fourcc, w, h, fillMode);
-        if (!surface) break;
-        scaleOpts = (u32)dd_surface_type(surface);
-        if (scaleOpts == 0) {
-            ((void (__stdcall*)(void*))(*(void***)surface)[2])(surface);
-            surface = 0;
-            break;
+        o->surface = dd_create_offscreen(fourcc, w, h, fillMode);
+        if (!o->surface) return 0;
+        o->scaleOpts = (u32)dd_surface_type(o->surface);
+        if (o->scaleOpts == 0) {
+            ((void (__stdcall*)(void*))(*(void***)o->surface)[2])(o->surface);
+            o->surface = 0;
+            return 0;
         }
-        if (scaleOpts == 0xFFFFFFFFu) {
-            ((void (__stdcall*)(void*))(*(void***)surface)[2])(surface);
-            surface = 0;
-            goto err_mode;
+        if (o->scaleOpts == 0xFFFFFFFFu) {
+            ((void (__stdcall*)(void*))(*(void***)o->surface)[2])(o->surface);
+            o->surface = 0;
+            return -1;
         }
-        reqBits = reqCaps ? 0x08000000u : 0;
-        scaleOpts |= reqBits;
-        stage = chain;
-        scaleBitsSrc = g_offscreenMask;
-        isBackbuffer = 1;
-        break;
+        reqBits = o->reqCaps ? 0x08000000u : 0;
+        o->scaleOpts |= reqBits;
+        o->stage = o->chain;
+        o->scaleBitsSrc = g_offscreenMask;
+        o->isBackbuffer = 1;
+        return 1;
     default:
-        break;
+        return 0;
     }
-    goto after_disp;
+}
 
-err_mode:
-    strcpy(g_errorBuffer, kModeNotSupported);
-after_disp:
-    if (stage != 0) goto try_clips;
-    ++chain;
-    ++retryIdx;
-    g_errorBuffer[0] = 0;
-    if (retryIdx == 1) goto dib_entry;
-    if (retryIdx > 9) goto pick_error;
-    goto do_dispatch;
+// Set the failure message when no blit style worked.
+static void binkbuf_pick_error(void) {
+    const char* msg = (g_displayBits != 0 && (s32)g_displayBits <= 8)
+        ? k256Color : kNoBlitStyle;
+    strcpy(g_errorBuffer, msg);
+}
 
-try_clips:
-    if (surface) goto make_clipper;
-    if (g_errorBuffer[0] != 0) goto release_and_fail;
-    goto pick_error;
-
-make_clipper:
-    ((HRESULT (__stdcall*)(void*, u32, void**, void*))(*(void***)g_ddraw)[4])(
-        g_ddraw, 0, &clipper, 0);
-    goto fill;
-
-pick_error:
-    if (g_displayBits == 0) {
-        strcpy(g_errorBuffer, kNoBlitStyle);
-    } else if ((s32)g_displayBits <= 8) {
-        strcpy(g_errorBuffer, k256Color);
-    } else {
-        strcpy(g_errorBuffer, kNoBlitStyle);
-    }
-    goto release_and_fail;
-
-err_dib:
-    if (g_bytespp < 2) {
-        strcpy(g_errorBuffer, k256Color);
-    } else {
-        strcpy(g_errorBuffer, kNoDIBSection);
-    }
-release_and_fail:
-    if (ddrawAcquired) dd_release_ddraw();
-    if (modeRefFlag) dd_release_mode_ref();
-    goto ret0;
-
-err_ddraw:
-    strcpy(g_errorBuffer, kNoDirectDraw);
-    dd_release_ddraw();
-    goto ret0;
-
-fill:
-    b = (BINKBUFFER*)bink_malloc(0xA4);
+// Allocate the BINKBUFFER and fill it from the chosen surface/DIB state.
+static s32 binkbuf_fill(void* window, s32 w, s32 h, const BINKBUF_OPEN* o,
+                        void* clipper, s32 ddrawAcquired) {
+    s32 rect[4];
+    BINKBUFFER* b = (BINKBUFFER*)bink_malloc(0xA4);
     memset(b, 0, 0xA4);
     b->width = w;
     b->height = h;
-    b->scaleBits = scaleBitsSrc;
-    b->scaleOpts = scaleOpts;
-    b->surface = surface;
+    b->scaleBits = o->scaleBitsSrc;
+    b->scaleOpts = o->scaleOpts;
+    b->surface = o->surface;
     b->clipper = clipper;
-    b->swcursor = swcursor;
-    b->isOverlay = isOverlay;
-    b->isBackbuffer = isBackbuffer;
-    b->mode = stage;
-    b->clamp = clamp;
+    b->swcursor = o->swcursor;
+    b->isOverlay = o->isOverlay;
+    b->isBackbuffer = o->isBackbuffer;
+    b->mode = o->stage;
+    b->clamp = o->clamp;
     b->screenW = g_screenW;
     b->screenH = g_screenH;
     b->displayBits = g_displayBits;
-    b->hbitmap = hbitmap;
-    b->dibPitch = dibPitch;
-    b->bmi = bmi;
-    b->memDC = memDC;
+    b->hbitmap = o->hbitmap;
+    b->dibPitch = o->dibPitch;
+    b->bmi = o->bmi;
+    b->memDC = o->memDC;
     b->hwnd = window;
-    b->pvBits = pvBits;
-    b->oldBitmap = oldBitmap;
+    b->pvBits = o->pvBits;
+    b->oldBitmap = o->oldBitmap;
     b->ddrawAcquired = ddrawAcquired;
-    b->modeRefFlag = modeRefFlag;
+    b->modeRefFlag = o->modeRefFlag;
     GetWindowRect((HWND)window, (RECT*)rect);
     b->winWidth = rect[2] - rect[0];
     b->winHeight = rect[3] - rect[1];
@@ -1676,6 +1572,114 @@ fill:
             b->clipper, 0, window);
     }
     return (s32)(size_t)b;
+}
+
+s32 __stdcall BinkBufferOpen(void* window, s32 w, s32 h, s32 flags) {
+    BINKBUF_OPEN o;
+    s32 mode;
+    void* clipper = 0;
+    s32 ddrawAcquired = 0;
+    LOG_ORD(8);
+    memset(&o, 0, sizeof(o));
+    mode = flags & BINKBUFFER_MODEMASK;
+    o.stage = mode;
+    o.reqCaps = (u32)flags & BINKBUFFER_REQMASK;
+    o.dibPitch = flags;
+    if (w == 0) goto ret0;
+    if (h == 0) goto ret0;
+    if (mode == BINKMODE_DIB) {
+        if (dd_apply_saved_mode(window, (s32)(((u32)flags >> 23) & 1)) != 0) {
+            o.modeRefFlag = 1;
+            o.chain = 0;
+            goto after_init;
+        }
+        ddrawAcquired = 1;
+        dd_init_ddraw(window, (s32)(((u32)flags >> 23) & 1));
+        o.chain = 0;
+        goto after_init;
+    }
+    ddrawAcquired = 1;
+    dd_init_ddraw(window, (s32)(((u32)flags >> 23) & 1));
+    if (!g_ddraw) {
+        if (mode != 0) goto err_ddraw;
+        o.chain = 0;
+        goto after_init;
+    }
+    if (mode == 0) {
+        o.chain = 1;
+        goto dispatch;
+    }
+    o.chain = mode;
+    goto dispatch;
+
+dib_entry:
+    o.chain = 0;
+after_init:
+    if (o.modeRefFlag) goto check_bytespp;
+    if (g_ddraw && g_bytespp) goto check_bytespp;
+    if (dd_apply_saved_mode(window, (s32)(((u32)flags >> 23) & 1)) != 0) {
+        o.modeRefFlag = 1;
+    }
+check_bytespp:
+    if (g_bytespp < 2) goto bytespp_lt2;
+    if (!binkbuf_create_dib(window, w, h, o.reqCaps, &o)) goto dib_fail;
+    o.stage = 2;
+    o.scaleBitsSrc = 0xFF000000u;
+    goto fill;
+
+dib_fail:
+    o.chain = 0;
+bytespp_lt2:
+    if (o.stage != 0) goto err_dib;
+    o.chain = 3;
+dispatch:
+    o.retryIdx = o.chain - 1;
+do_dispatch:
+    if ((u32)o.retryIdx > 9) goto after_disp;
+    if (binkbuf_try_surface(&o, window, w, h) < 0)
+        strcpy(g_errorBuffer, kModeNotSupported);
+    goto after_disp;
+
+after_disp:
+    if (o.stage != 0) goto try_clips;
+    ++o.chain;
+    ++o.retryIdx;
+    g_errorBuffer[0] = 0;
+    if (o.retryIdx == 1) goto dib_entry;
+    if (o.retryIdx > 9) goto pick_error;
+    goto do_dispatch;
+try_clips:
+    if (o.surface) goto make_clipper;
+    if (g_errorBuffer[0] != 0) goto release_and_fail;
+    goto pick_error;
+
+make_clipper:
+    ((HRESULT (__stdcall*)(void*, u32, void**, void*))(*(void***)g_ddraw)[4])(
+        g_ddraw, 0, &clipper, 0);
+    goto fill;
+
+pick_error:
+    binkbuf_pick_error();
+    goto release_and_fail;
+
+err_dib:
+    if (g_bytespp < 2) {
+        strcpy(g_errorBuffer, k256Color);
+    } else {
+        strcpy(g_errorBuffer, kNoDIBSection);
+    }
+release_and_fail:
+    if (ddrawAcquired) dd_release_ddraw();
+    if (o.modeRefFlag) dd_release_mode_ref();
+    goto ret0;
+
+err_ddraw:
+    strcpy(g_errorBuffer, kNoDirectDraw);
+    dd_release_ddraw();
+    goto ret0;
+
+fill:
+    return binkbuf_fill(window, w, h, &o, clipper, ddrawAcquired);
 
 ret0:
     return 0;

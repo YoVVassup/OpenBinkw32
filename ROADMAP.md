@@ -75,12 +75,16 @@ production-ready for the narrow scope, with the risks below.
 
 ### P1 — high value
 
-- [ ] Split the longest functions. `BinkOpen` is 602 lines
+- [x] Split the longest functions. `BinkOpen` is 602 lines
   (`src/bink_lifecycle.c:302`), `bink_do_frame_impl` 469
   (`src/bink_pacing.c:206`), `bink_container_open` 374
   (`src/bink_container.c:152`), `BinkBufferOpen` 314
   (`src/bink_ddraw.c:1369`). Extract helpers only after behavior is pinned by
   tests.
+  Done (2026-12-15): extracted static helpers for each function. Function
+  lengths now: `BinkOpen` 111 lines, `bink_do_frame_impl` 59,
+  `bink_container_open` 35, `BinkBufferOpen` 111. Behavior unchanged: full
+  CTests pass (36/36, including oracle `audio_diff` and `cmp8_goto_keyframe`).
 - [x] Fix stale docs. `README.md:30` says VS2026 but the English section says
   VS2022. `docs/audit_tasks.md` still says "359/360 tests".
   `tools/coverage/README.md:3` cites a gitignored `Agent.md`. The README
