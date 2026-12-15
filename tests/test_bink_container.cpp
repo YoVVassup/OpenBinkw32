@@ -3674,3 +3674,16 @@ TEST(BinkContainer, ThreadedIoDecodesRealFileUnderLoad) {
 
     BinkClose(b);
 }
+
+TEST(BinkContainer, MultiTrackRealFileIfAvailable) {
+    const char* path = getenv("BINK_MULTI_TRACK_BIK");
+    if (!path || !*path) GTEST_SKIP() << "set BINK_MULTI_TRACK_BIK";
+    if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
+        GTEST_SKIP() << "file not present";
+
+    HBINK b = BinkOpen(path, 0);
+    ASSERT_NE(b, (HBINK)NULL);
+    ASSERT_GT(b->NumTracks, 1u);
+    BinkDoFrame(b);
+    BinkClose(b);
+}

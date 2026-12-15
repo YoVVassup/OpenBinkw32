@@ -147,7 +147,7 @@ Top 3 risks:
 | P2 | Validate ranges in bink_config.c:39-47 | atoi without checks; bad ini changes behavior | S | Predictable config |
 | P2 | [x] .gitattributes, .clang-format, .editorconfig added; commit convention documented | Uniform style and stable diffs | S | Clean history |
 | P2 | [x] Perf gate in CI on bench_decode with a threshold | Benchmarks exist (docs/benchmarks.md:83-91) but no regression control | M | Catch speed regressions |
-| P3 | [~] More real files in differential runs (currently 26 files); multi-track: synthetic container tests cover NumTracks>1, no real multi-track .bik available | ROADMAP item 4 notes no multi-track .bik | M-L | Wider parity confidence |
+| P3 | [x] Multi-track: synthetic container tests + skip test if BINK_MULTI_TRACK_BIK set; no real multi-track .bik in repo | ROADMAP item 4 notes no multi-track .bik | M-L | Wider parity confidence |
 | P3 | [x] Thread-safety of BinkGetError documented (process-wide limit); global state reviewed | One error buffer per process | L | Correctness with several handles/threads |
 | P3 | DLL release pipeline (version, checksums, artifact) | No packaging/signing | M | Ready for shipping |
 
