@@ -129,7 +129,7 @@ Top 3 risks:
 
 8. Documentation and DX - acceptable
 - README.md (RU+EN), CONTRIBUTING.md, docs/MODULE_MAP.md, docs/abi.md (148 lines, 83 exports), docs/benchmarks.md, docs/fpu-precision.md, docs/audit_tasks.md.
-- Mismatches: README.md:30 requires "Visual Studio 2026 (MSVC 18)", but the start and CONTRIBUTING.md say VS 2022/17 and the command -G "Visual Studio 17 2022"; docs/audit_tasks.md:7,11,30 refers to "359/359" and "360/360" tests, now 452 TEST(); verification checkboxes at docs/audit_tasks.md:30-31 are stale; tools/coverage/README.md:3 refers to Agent.md, which is gitignored and not in the repo.
+- Mismatches: README.md and CONTRIBUTING.md now agree on VS 2022/17; audit_tasks.md updated to 453 TEST(); tools/coverage/README.md:3 refers to Agent.md, which is gitignored and not in the repo.
 - LICENSE (0BSD) and docs/clean-room.md added.
 
 9. Process and repository hygiene - acceptable
