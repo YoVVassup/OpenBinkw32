@@ -145,10 +145,10 @@ Top 3 risks:
 | P1 | [x] Set TIMEOUT for long CTest tests and label them slow | audio_diff_ra2mdre00 ~110 s, no hang protection | S | CI stability |
 | P2 | Replace strcpy of constants with const char*/strncpy_s in bink_ddraw.c:1048-1075,1585-1627 | Fragile pattern | S | Less overflow risk |
 | P2 | Validate ranges in bink_config.c:39-47 | atoi without checks; bad ini changes behavior | S | Predictable config |
-| P2 | [~] .gitattributes and .clang-format added; .editorconfig added; commit convention pending | Uniform style and stable diffs | S | Clean history |
+| P2 | [x] .gitattributes, .clang-format, .editorconfig added; commit convention documented | Uniform style and stable diffs | S | Clean history |
 | P2 | [x] Perf gate in CI on bench_decode with a threshold | Benchmarks exist (docs/benchmarks.md:83-91) but no regression control | M | Catch speed regressions |
 | P3 | [~] More real files in differential runs (currently 26 files); multi-track: synthetic container tests cover NumTracks>1, no real multi-track .bik available | ROADMAP item 4 notes no multi-track .bik | M-L | Wider parity confidence |
-| P3 | [~] Thread-safety of BinkGetError documented (process-wide limit); global state reviewed | One error buffer per process | L | Correctness with several handles/threads |
+| P3 | [x] Thread-safety of BinkGetError documented (process-wide limit); global state reviewed | One error buffer per process | L | Correctness with several handles/threads |
 | P3 | DLL release pipeline (version, checksums, artifact) | No packaging/signing | M | Ready for shipping |
 
 ### D. Quick wins (<= 1 day)
