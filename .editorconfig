@@ -12,14 +12,6 @@ indent_size = 4
 
 [*.md]
 trim_trailing_whitespace = false
-[src/bink_lifecycle.c]
-end_of_line = crlf
 
-[src/bink_pacing.c]
-end_of_line = crlf
-
-[src/bink_ddraw.c]
-end_of_line = crlf
-
-[src/bink_container.c]
+[src/bink_{lifecycle,pacing,ddraw,container}.c]
 end_of_line = crlf
