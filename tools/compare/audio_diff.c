@@ -33,12 +33,7 @@ static const char* resolve_orig(const char* arg) {
     if (arg && *arg) return arg;
     const char* env = getenv("BINK_ORIG_DLL");
     if (env && *env) return env;
-    static const char* const cands[] = {
-        "E:\\\\Git\\\\Proxy_Bink32w\\\\Real\\\\binkw32_1.0q.dll",
-        "I:\\\\Git\\\\Proxy_Bink32w\\\\Real\\\\binkw32_1.0q.dll", NULL };
-    for (const char* const* p = cands; *p; p++)
-        if (GetFileAttributesA(*p) != INVALID_FILE_ATTRIBUTES) return *p;
-    return cands[0];
+    return NULL;
 }
 
 typedef struct {

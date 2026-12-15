@@ -16,7 +16,7 @@ param(
     [int]$Track = -1,
     [int]$MaxFrames = 0,
     [string]$OutDir = "$env:TEMP\dct_vs_ffmpeg",
-    [string]$FFmpeg = 'E:\Converted_BIK\third-party\ffmpeg.exe',
+    [string]$FFmpeg = '',
     [string]$Dump = ''
 )
 
@@ -26,6 +26,9 @@ $ErrorActionPreference = 'Stop'
 # keep the documented form working either way.
 $Files = @($Files | ForEach-Object { $_ -split ',' } | Where-Object { $_ -ne '' })
 $repo = Split-Path -Parent $PSScriptRoot
+if (-not $FFmpeg) { $cmd = Get-Command ffmpeg -ErrorAction SilentlyContinue; if ($cmd) { $FFmpeg = $cmd.Source } }
+if (-not $FFmpeg) { $cmd = Get-Command ffmpeg -ErrorAction SilentlyContinue; if ($cmd) { $FFmpeg = $cmd.Source } }
+if (-not $FFmpeg) { $cmd = Get-Command ffmpeg -ErrorAction SilentlyContinue; if ($cmd) { $FFmpeg = $cmd.Source } }
 if (-not $Dump) { $Dump = Join-Path $repo 'build\Release\audio_correctness.exe' }
 if (-not (Test-Path $Dump)) { throw "audio_correctness.exe not found at $Dump (build target audio_correctness)" }
 if (-not (Test-Path $FFmpeg)) { throw "ffmpeg not found at $FFmpeg" }

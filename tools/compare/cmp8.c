@@ -24,19 +24,10 @@ static const char* modename(int v) {
     return n[v & 7];
 }
 
-/* Default orig DLL: the sibling Proxy_Bink32w checkout has lived on E: and now
-   on I: - first candidate that exists wins. Falls back to the first entry when
-   neither does, so the LoadLibrary failure below names a path, not NULL. */
+/* Default orig DLL: BINK_ORIG_DLL env var; NULL if unset. */
 static const char* default_orig_dll(void) {
-    static const char* const cands[] = {
-        "E:\\Git\\Proxy_Bink32w\\Real\\binkw32_1.0q.dll",
-        "I:\\Git\\Proxy_Bink32w\\Real\\binkw32_1.0q.dll",
-        NULL
-    };
-    const char* const* p;
-    for (p = cands; *p; p++)
-        if (GetFileAttributesA(*p) != INVALID_FILE_ATTRIBUTES) return *p;
-    return cands[0];
+    const char* env = getenv("BINK_ORIG_DLL");
+    return (env && *env) ? env : NULL;
 }
 
 int main(int argc, char** argv) {

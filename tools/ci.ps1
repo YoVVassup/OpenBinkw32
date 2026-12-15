@@ -122,14 +122,11 @@ if ($Cmp8) {
         if (-not $OrigDll) {
             # The orig DLL sits in the sibling Proxy_Bink32w checkout, which has
             # lived on E: and now on I:; take the first one that exists.
-            foreach ($candidate in @(
-                "E:\Git\Proxy_Bink32w\Real\binkw32_1.0q.dll",
-                "I:\Git\Proxy_Bink32w\Real\binkw32_1.0q.dll"
-            )) {
-                if (Test-Path $candidate) { $OrigDll = $candidate; break }
+            if ($env:BINK_ORIG_DLL -and (Test-Path $env:BINK_ORIG_DLL)) {
+                $OrigDll = $env:BINK_ORIG_DLL
             }
             if (-not $OrigDll) {
-                Fail "orig DLL not found on E:\ or I:\Git\Proxy_Bink32w\Real (set BINK_ORIG_DLL or pass -OrigDll)"
+                Fail "orig DLL not found; set BINK_ORIG_DLL or pass -OrigDll"
             }
             Write-Host "orig DLL: $OrigDll"
         }

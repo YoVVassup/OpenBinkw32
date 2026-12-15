@@ -26,13 +26,8 @@ static PFN_Copy  o_copy, m_copy;
 static PFN_Goto  o_goto, m_goto;
 
 static const char* default_orig_dll(void) {
-    static const char* const cands[] = {
-        "E:\\Git\\Proxy_Bink32w\\Real\\binkw32_1.0q.dll",
-        "I:\\Git\\Proxy_Bink32w\\Real\\binkw32_1.0q.dll", NULL };
-    const char* const* p;
-    for (p = cands; *p; p++)
-        if (GetFileAttributesA(*p) != INVALID_FILE_ATTRIBUTES) return *p;
-    return cands[0];
+    const char* env = getenv("BINK_ORIG_DLL");
+    return (env && *env) ? env : NULL;
 }
 
 static int dump_frame(const char* dll, const char* file, int frame, const char* outpath,
