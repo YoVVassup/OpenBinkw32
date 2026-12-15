@@ -1,5 +1,5 @@
 {
-  "sources": "2026-12-09",
+  "sources": "2026-12-15",
   "legs": [
     "unit",
     "unit_log",
@@ -16,25 +16,34 @@
     "csrace",
     "miles"
   ],
-  "union": {
-    "covered": 10464,
-    "lines": 11169
-  },
+  "union": {"covered": 10559, "lines": 11363},
   "zeros": {
-    "unattributed": 311,
+    "unattributed": 410,
     "unexecuted": 0
   },
   "ambient": {
-    "binkw32.c": [
-      5996,
-      5997,
-      5998,
-      5999
+    "bink_ddraw.c": [
+      477,
+      478,
+      479,
+      481
     ]
   },
   "capabilities": {
     "real": [
       "RealDirectDraw.OverlayModeRunsUpdateOverlay"
+    ],
+    "unit": [
+      "BinkContainer.HighestOneSecondWalkStopsAtIndexSlots",
+      "VideoDecoder.DecodePlaneRunPatternOverrunClampsToLastByte"
+    ],
+    "unit_log": [
+      "BinkContainer.HighestOneSecondWalkStopsAtIndexSlots",
+      "VideoDecoder.DecodePlaneRunPatternOverrunClampsToLastByte"
+    ],
+    "unit_qdbg": [
+      "BinkContainer.HighestOneSecondWalkStopsAtIndexSlots",
+      "VideoDecoder.DecodePlaneRunPatternOverrunClampsToLastByte"
     ]
   }
 }

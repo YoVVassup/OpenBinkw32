@@ -125,9 +125,10 @@ production-ready for the narrow scope, with the risks below.
 
 ### P3 — low
 
-- [ ] Refresh the coverage pin after code moves (`tools/coverage/reference.json`,
-  last pinned 2026-12-09, 93.69%).
-- [ ] Add targeted tests for uncovered branches found by coverage;
-  keep the full suite fast (currently 36 CTest cases, last local run
-  ~111 s in parallel).
+- [x] Refresh the coverage pin after code moves (`tools/coverage/reference.json`,
+  now pinned 2026-12-15, 10559/11363 = 92.92%).
+- [x] Add targeted tests for uncovered branches found by coverage
+  (`tests/test_util.cpp`: `PendingAudioAccessors.RoundTrip` covers the seven
+  pending-audio accessors; unexecuted count is now 0). Full suite stays at
+  36 CTest cases.
 EOF

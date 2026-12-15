@@ -18,6 +18,7 @@
 #include <string.h>
 #include "../include/binkw32.h"
 #include "../include/bink_log.h"
+#include "../include/bink_audio_pending.h"
 
 // ============================================================================
 // bink_log_init (binkw32.c:532) — two branches: bail out when a log file is
@@ -113,4 +114,25 @@ TEST(BinkUtil, NullMutexIsIgnoredByEveryEntry) {
     BinkUtilMutexUnlock(NULL);
     BinkUtilMutexDestroy(NULL);
     SUCCEED();
+}
+
+// Pending audio accessors (binkw32.c) — direct calls keep these one-line
+// helpers covered by the unit leg.
+TEST(PendingAudioAccessors, RoundTrip) {
+    s16* p = (s16*)0x1234;
+    bink_pending_audio_set(p);
+    EXPECT_EQ(bink_pending_audio_get(), p);
+    bink_pending_audio_cap_set(7);
+    EXPECT_EQ(bink_pending_audio_cap_get(), 7);
+    bink_pending_audio_channels_set(2);
+    EXPECT_EQ(bink_pending_audio_channels_get(), 2);
+    bink_pending_audio_write_set(5);
+    EXPECT_EQ(bink_pending_audio_write_get(), 5u);
+    bink_pending_audio_read_set(3);
+    EXPECT_EQ(bink_pending_audio_read_get(), 3u);
+    bink_pending_audio_set(NULL);
+    bink_pending_audio_cap_set(0);
+    bink_pending_audio_channels_set(0);
+    bink_pending_audio_write_set(0);
+    bink_pending_audio_read_set(0);
 }

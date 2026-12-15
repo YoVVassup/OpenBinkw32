@@ -1,7 +1,7 @@
 # src/ coverage audit
 
 Reproduces the line-coverage numbers pinned in `reference.json`
-(union 10464/11169 = 93.69%, pinned 2026-12-09).
+(union 10559/11363 = 92.92%, pinned 2026-12-15).
 
 Requirements: [OpenCppCoverage](https://github.com/OpenCppCoverage/OpenCppCoverage) installed
 (default `C:\Program Files\OpenCppCoverage\OpenCppCoverage.exe`, pass `--occ` to change) and a
@@ -88,7 +88,7 @@ DDRAW reports `DDCAPS_OVERLAY = 0` / `CreateSurface` returns `DDERR_NOOVERLAYHW`
   not start a function. A misfire only moves lines between the first two buckets (and misnames a
   function), never into or out of the zero set, so the percentage does not depend on it.
 
-Reference result on the 2026-12-09 sources: **10464/11169 = 93.69%**, 705 zeros = 311 unattributed
+Reference result on the 2026-12-15 sources: **10559/11363 = 92.92%**, 414 zeros = 410 unattributed
 + 0 unexecuted + 4 ambient; the rest are MASM kernel lines, which `classify.py` leaves out of the
 split because they have no C function definitions. The earlier pin read 6602/7317 = 90.23%, and
 the two percentages are not comparable. It was taken before 2026-12-08, when the rdft kernel lived
@@ -101,7 +101,7 @@ now exercises `blit_scatter_region`, which held the 44 unexecuted lines of the o
 tree has no unexecuted lines left: `dd_release_mode_ref` needed `BINK_NOINLINE` (see its comment),
 and `miles_pending_drain` needed the `miles` leg. That figure is pinned in
 `reference.json` beside these tools, and both readers check every batch against it: a full
-14-leg run ends with `reference 2026-12-09: 10464/11169 = 93.69% - match` (or a `MISMATCH` line
+14-leg run ends with `reference 2026-12-15: 10559/11363 = 92.92% - match` (or a `MISMATCH` line
 carrying both figures), a subset of legs, or a batch that skipped a different set of tests, with
 `reference: not checked`. The exit status is 1 on a MISMATCH and 2 when the input is refused: a
 `reference.json` the line table no longer matches (`reference is stale: binkw32.c:5996 not in
