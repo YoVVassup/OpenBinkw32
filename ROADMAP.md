@@ -6,7 +6,7 @@ Item 9 (64-bit / binkw64 port) is intentionally excluded for now.
 ## 1. Corpus-based differential testing (highest value)
 Run cmp8-style comparison across many real .bik files (different revisions,
 resolutions, audio modes), not just ra2mdre00.bik. Original DLL is the oracle.
-- Status: done — sample run over 26 real .bik files (5 per directory in Clean_BIK/RA2, Clean_BIK/RA2YR, Final_BIK_RA1, Final_BIK_RA2, Final_BIK_RA2YR + alpha_test.bik): cmp8 1657/1657 combos pass on 25/26 files; the only failure is alpha_test.bik (128 combos, known original-vs-FFmpeg alpha discrepancy, item 6). audio_diff: 25/25 files bit-exact OK (all audio samples, up to 7158 frames / 21M samples per file). Corpus runner is tools/compare/run_corpus.sh; cmp8 SEH guard was removed because it masked real bugs in cmp8 itself.
+- Status: done — sample run over 26 real .bik files (5 per directory in Clean_BIK/RA2, Clean_BIK/RA2YR, Final_BIK_RA1, Final_BIK_RA2, Final_BIK_RA2YR + alpha_test.bik): cmp8 1657/1657 combos pass on 25/26 files; the only failure is alpha_test.bik (128 combos, known original-vs-FFmpeg alpha discrepancy, item 6). audio_diff: 25/25 files bit-exact OK (all audio samples, up to 7158 frames / 21M samples per file). Extra sample of 9 small <1MB files across locales: 9/9 cmp8 and audio_diff pass. Corpus runner is tools/compare/run_corpus.sh; cmp8 SEH guard was removed because it masked real bugs in cmp8 itself.
 
 ## 2. Fuzz the container parser (BinkOpen) on malformed files
 Hostile header/track-table/frame-index mutations. Already have container_fuzz;
