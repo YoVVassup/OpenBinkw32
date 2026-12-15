@@ -43,7 +43,9 @@ For this passing reference sample, the expected result is `checked 1657 combos,
 See `docs/MODULE_MAP.md` for the list of modules and their responsibilities.
 ## Third-party fixtures
 
-`third-party/s04yr-0.bik` (3.8 MB) and `third-party/ra2mdre00.bik` (63 MB) are
-reference Bink videos used by cmp8 and the golden tests. They are kept in the
-repository because the tests and cmp8 depend on them. Do not delete them without
-updating the tests and cmp8 commands.
+`third-party/ra2mdre00.bik` (62.6 MiB) and `third-party/s04yr-0.bik` (3.8 MiB)
+are reference Bink videos used by cmp8, audio_diff and the golden tests. They
+are kept directly in git, without Git LFS, because the tests and CI depend on
+them and there is no stable external download URL. They make `.git` about
+113 MiB. Do not delete them without updating the tests and cmp8 commands, and
+do not add new large `.bik` files without discussion.
