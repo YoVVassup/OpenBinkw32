@@ -76,7 +76,7 @@ The flags word passed to `_BinkOpen@8` controls container and decode options.
 |---|---|
 | `0x00000001` | (internal) |
 | `0x00020000` | Grayscale (`BINKGRAYSCALE`) |
-| `0x00100000` | Alpha channel present in the file header (read-only flag; not an open option) |
+| `0x00100000` | `BINKALPHA`: enable alpha decode. Must be set in the open flags AND in the file header `Flags`; otherwise alpha is disabled and alpha surfaces blit as transparent |
 | `0x04000000` | `BINKFROMMEMORY`: the filename pointer is actually a pointer to an in-memory .bik image |
 | `0x80000000` | `BINKNOTHREADEDIO`: disable background prefetch thread |
 

@@ -1507,7 +1507,7 @@ TEST(BinkContainer, AlphaFlagAllocatesAlphaPlanesAtOpen) {
     strcat_s(path, "test_alpha_open.bik");
     CreateBikWithTrack(path, 16, 16, 4, 0x8000, 0x100000);
 
-    HBINK b = BinkOpen(path, 0);
+    HBINK b = BinkOpen(path, BINKALPHA);
     ASSERT_NE(b, (HBINK)NULL);
     EXPECT_NE(b->VideoDecoder, (void*)NULL);
     BinkClose(b);
@@ -1585,7 +1585,7 @@ TEST(BinkContainer, AlphaFlagDecodeRunsAlphaPlanePaths) {
     }
     fclose(f);
 
-    HBINK b = BinkOpen(path, 0);
+    HBINK b = BinkOpen(path, BINKALPHA);
     ASSERT_NE(b, (HBINK)NULL);
     for (int i = 0; i < 4; i++) {
         EXPECT_EQ(BinkDoFrame(b), 0) << "frame " << i;
@@ -1645,7 +1645,7 @@ TEST(BinkContainer, DecodedAlphaReachesBinkCopyToBuffer) {
     }
     fclose(f);
 
-    HBINK b = BinkOpen(path, 0);
+    HBINK b = BinkOpen(path, BINKALPHA);
     ASSERT_NE(b, (HBINK)NULL) << BinkGetErrorString();
     EXPECT_EQ(BinkDoFrame(b), 0);
     EXPECT_NE(b->APlane, (u8*)NULL) << "decoded alpha must be published";
@@ -1686,7 +1686,7 @@ TEST(BinkContainer, RealAlphaFixturePublishesDecodedAlpha) {
     if (!fp) { GTEST_SKIP() << "fixture missing: " << path; return; }
     fclose(fp);
 
-    HBINK b = BinkOpen(path, 0);
+    HBINK b = BinkOpen(path, BINKALPHA);
     if (!b) { GTEST_SKIP() << "BinkOpen failed: " << BinkGetErrorString(); return; }
     ASSERT_NE(b->VideoDecoder, (void*)NULL);
     EXPECT_EQ(BinkDoFrame(b), 0);
@@ -1711,6 +1711,43 @@ TEST(BinkContainer, RealAlphaFixturePublishesDecodedAlpha) {
     EXPECT_GT(nonzero, 0) << "alpha plane was dropped to zero";
     EXPECT_GT(zero, 0) << "expected transparent background";
 
+    free(buf);
+    BinkClose(b);
+}
+
+// Original gates alpha on BOTH the open flag and the header Flags bit
+// (orig 1000806E/10008076: openFlags & headerFlags & 0x100000). Without
+// BINKALPHA in the open flags, an alpha file opens with no alpha plane and
+// alpha surfaces blit transparent, exactly like orig 1.0q.
+TEST(BinkContainer, AlphaRequiresOpenFlagAndHeaderFlag) {
+    BinkSetSoundSystem((void*)dummy_sound_system, 0);
+
+    char path[MAX_PATH];
+    snprintf(path, sizeof(path), "%s/bik_alpha_real.bik", BINK_TEST_FIXTURE_DIR);
+    FILE* fp = fopen(path, "rb");
+    if (!fp) { GTEST_SKIP() << "fixture missing: " << path; return; }
+    fclose(fp);
+
+    HBINK b = BinkOpen(path, 0);
+    if (!b) { GTEST_SKIP() << "BinkOpen failed: " << BinkGetErrorString(); return; }
+    EXPECT_EQ(BinkDoFrame(b), 0);
+    EXPECT_EQ(b->APlane, (u8*)NULL) << "alpha must stay off without BINKALPHA";
+    {
+        BINKVIDEODECODER* dec = (BINKVIDEODECODER*)b->VideoDecoder;
+        ASSERT_NE(dec, (BINKVIDEODECODER*)NULL);
+        EXPECT_EQ(dec->hasAlpha, 0);
+    }
+    {
+        u32* u = (u32*)b;
+        u8* map = (u8*)(uintptr_t)u[55];
+        if (map) memset(map, 1, u[57]);
+    }
+    const int pitch = 128 * 4;
+    u8* buf = (u8*)calloc(1, pitch * 128);
+    ASSERT_NE(buf, (u8*)NULL);
+    EXPECT_EQ(BinkCopyToBuffer(b, buf, pitch, 128, 0, 0, BINKSURFACE32A), 0);
+    for (int i = 0; i < 128 * 128; i++)
+        ASSERT_EQ((int)(((u32*)buf)[i] >> 24), 0) << "pixel " << i;
     free(buf);
     BinkClose(b);
 }
@@ -1941,7 +1978,7 @@ TEST(BinkOpenAlloc, AlphaPlaneAllocFailureDegradesToNoAlpha) {
 
     g_alpha_plane_allocs = 0;
     RADSetMemory((void*)fail_alpha_plane_alloc, (void*)plain_free_alpha);
-    HBINK b = BinkOpen(path, 0);
+    HBINK b = BinkOpen(path, BINKALPHA);
     RADSetMemory(NULL, NULL);          // restore before any assertion
     ASSERT_NE(b, (HBINK)NULL);
     ASSERT_NE(b->VideoDecoder, (void*)NULL);
@@ -2670,7 +2707,7 @@ TEST(BinkOpenAllocSweep, EveryOpenTimeAllocation) {
 
         sweep_ledger_reset(-1);
         RADSetMemory((void*)sweep_malloc, (void*)ledger_free);
-        HBINK baseline = BinkOpen(cases[ci].path, 0);
+        HBINK baseline = BinkOpen(cases[ci].path, BINKALPHA);
         int total = g_sweep_calls;
         int virtualCalls = g_sweep_virtual_calls;
         if (virtualCalls > 0) {
@@ -2691,7 +2728,7 @@ TEST(BinkOpenAllocSweep, EveryOpenTimeAllocation) {
             sweep_ledger_reset(n);
             BinkSetError(NULL);
             RADSetMemory((void*)sweep_malloc, (void*)ledger_free);
-            HBINK b = BinkOpen(cases[ci].path, 0);
+            HBINK b = BinkOpen(cases[ci].path, BINKALPHA);
             int hit = g_sweep_hit;
             int virtualFailure = g_sweep_virtual_failed;
             std::string error = BinkGetErrorString() ? BinkGetErrorString() : "";

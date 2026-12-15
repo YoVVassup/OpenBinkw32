@@ -3,6 +3,10 @@
 #include <stdlib.h>
 #include "binkw32.h"
 
+/* BINKALPHA open flag: original enables alpha only when BOTH the open flag
+   and the file header flag carry 0x100000. */
+#define ALPHA_OPEN 0x00100000u
+
 typedef HBINK (__stdcall *PFN_Open)(const char*, unsigned);
 typedef int   (__stdcall *PFN_Close)(HBINK);
 typedef int   (__stdcall *PFN_Do)(HBINK);
@@ -25,7 +29,7 @@ int main(int argc, char** argv) {
         if (!o_open || !o_close || !o_do) { printf("missing exports (orig)\n"); return 2; }
     }
 
-    HBINK mb = m_open(argv[2], 0);
+    HBINK mb = m_open(argv[2], ALPHA_OPEN);
     if (!mb) { printf("open failed (ours)\n"); return 2; }
     m_do(mb);
     unsigned char* mbase = (unsigned char*)mb;
@@ -36,12 +40,14 @@ int main(int argc, char** argv) {
     void* oaplane = NULL;
     unsigned oW = W;
     if (haveOrig) {
-        HBINK ob = o_open(argv[2], 0);
+        HBINK ob = o_open(argv[2], ALPHA_OPEN);
         if (!ob) { printf("open failed (orig)\n"); m_close(mb); return 2; }
         o_do(ob);
         unsigned char* obase = (unsigned char*)ob;
         oW = *(unsigned*)obase;
-        oaplane = *(void**)(obase + 220);
+        /* Original alpha plane pointer lives at +196 (+0xC4). +220 (+0xDC)
+           is the dirty-rect map, not alpha. */
+        oaplane = *(void**)(obase + 196);
         o_close(ob);
     }
 

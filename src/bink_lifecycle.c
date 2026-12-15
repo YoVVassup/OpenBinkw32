@@ -475,10 +475,14 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
                     BINK_FFLUSH();
                 }
             }
-            // Header Flags bit 0x100000 = alpha plane present (orig
-            // BINK+32 & 0x100000 -> alpha buffer alloc at :14496; FFmpeg
-            // BINK_FLAG_ALPHA). Alpha plane is full-resolution like Y.
-            dec->hasAlpha = !!(bink->BinkType & 0x100000);
+            // Alpha needs BOTH the open flag (BINKALPHA) and the header
+            // Flags bit 0x100000 (orig 1000806E/10008076: openFlags &
+            // headerFlags & 0x100000 -> alpha buffer alloc at :14496).
+            // Opening an alpha file with flags=0 leaves alpha disabled in
+            // orig, so BinkCopyToBuffer alpha surfaces stay transparent.
+            // Alpha plane is full-resolution like Y.
+            dec->hasAlphaStream = !!(bink->BinkType & 0x100000u);
+            dec->hasAlpha = ((bink->OpenFlags & bink->BinkType & 0x100000u) != 0);
             // Grayscale: orig ExpandBink :9119 skips U/V decode when bit 0x20000
             // (BINKGRAYSCALE); file encodes only the Y plane.
             dec->isGrayscale = !!(bink->BinkType & BINKGRAYSCALE);
@@ -553,7 +557,7 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
             // in the first fb bytes (raw portion is carved first).
             {
                 BINKPOOL p; p.tot = 0;
-                int alpha = !!(bink->BinkType & 0x100000u);
+                int alpha = ((bink->OpenFlags & bink->BinkType & 0x100000u) != 0);
                 if (alpha) bink_pool_push(&p, ySz);  // 4*cw*ch == padW*padH
                 if (!bink_foffs_all_odd(bink)) {
                     if (alpha) bink_pool_push(&p, ySz);

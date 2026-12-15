@@ -135,7 +135,8 @@ typedef struct {
     uint8_t* pubV;
 
     // Alpha support
-    int hasAlpha;
+    int hasAlpha;       // alpha plane allocated/decoded (open flag AND header)
+    int hasAlphaStream; // header Flags has BINKALPHA: frame has alpha section
 
     // Grayscale: file encodes only Y; orig ExpandBink Hex-Rays :9119 skips
     // U/V decode when (a13 & 0x20000) (BINKGRAYSCALE).

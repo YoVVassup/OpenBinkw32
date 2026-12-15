@@ -2539,27 +2539,39 @@ int bink_video_decoder_decode_frame(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, in
     // [32-bit Y size][Y][align32][V][align32][U]) — FFmpeg decode_frame
     // with BINK_FLAG_ALPHA: skip 32, bink_decode_plane(plane 3, isChroma=0).
     // Alpha is full-resolution like Y; motion refs prev frame's alpha.
-    if (dec->hasAlpha && dec->aPlane) {
-        int alphaRet;
-        // FFmpeg: skip the 32-bit alpha size prefix only for version >= 'i';
-        // BIKf/g/h have no prefix (old format + alpha does not exist in the
-        // wild; orig ExpandBink always jumps — kept FFmpeg-compatible).
-        if (!dec->oldFrameFormat)
-            bink_bs_skip(bs, 32); // alpha plane size prefix (orig uses it for the
-                                   // size-jump; FFmpeg skips — no corpus file to
-                                   // verify the jump against)
-        alphaRet = bink_decode_plane(dec, dec->aPlane, dec->refA,
-                                     dec->yStride, dec->width, dec->height,
-                                     0, bs);
-        if (alphaRet < 0) {
-            int y, yRowsA = (dec->height + 7) & ~7;
-            for (y = 0; y < yRowsA; y++)
-                memset(dec->aPlane + y * dec->yStride, 255, dec->width);
-        }
-        {
-            int bits_read = bink_bs_bits_read(bs);
-            if (bits_read & 0x1F)
-                bink_bs_skip(bs, 32 - (bits_read & 0x1F));
+    if (dec->hasAlphaStream) {
+        if (dec->hasAlpha && dec->aPlane) {
+            int alphaRet;
+            // FFmpeg: skip the 32-bit alpha size prefix only for version >= 'i';
+            // BIKf/g/h have no prefix (old format + alpha does not exist in the
+            // wild).
+            if (!dec->oldFrameFormat)
+                bink_bs_skip(bs, 32); // alpha plane size prefix
+            alphaRet = bink_decode_plane(dec, dec->aPlane, dec->refA,
+                                         dec->yStride, dec->width, dec->height,
+                                         0, bs);
+            if (alphaRet < 0) {
+                int y, yRowsA = (dec->height + 7) & ~7;
+                for (y = 0; y < yRowsA; y++)
+                    memset(dec->aPlane + y * dec->yStride, 255, dec->width);
+            }
+            {
+                int bits_read = bink_bs_bits_read(bs);
+                if (bits_read & 0x1F)
+                    bink_bs_skip(bs, 32 - (bits_read & 0x1F));
+            }
+        } else if (!dec->oldFrameFormat) {
+            // Header has alpha but the open flags did not enable it (orig
+            // needs BINKALPHA in both): skip the alpha section with the
+            // 32-bit size prefix, the same size-jump orig ExpandBink uses.
+            uint32_t alphaSize = bs_getbits(bs, 32);
+            if (alphaSize <= (uint32_t)frameBytes)
+                bs_seek_abs(bs, frameStart, frameBytes, alphaSize * 8u);
+            else {
+                int bits_read = bink_bs_bits_read(bs);
+                if (bits_read & 0x1F)
+                    bink_bs_skip(bs, 32 - (bits_read & 0x1F));
+            }
         }
     }
 
@@ -2652,7 +2664,7 @@ int bink_video_decoder_decode_frame(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, in
         //  - U->V: orig uses the plane decoder's dword-granular end pointer,
         //    which equals ceil32(consumption) — same as align below.
         if (plane_idx < 2) {
-            if (plane_idx == 0 && !dec->hasAlpha && !dec->oldFrameFormat) {
+            if (plane_idx == 0 && !dec->hasAlphaStream && !dec->oldFrameFormat) {
                 uint32_t target = ySize * 8u;
                 int bits_read = bink_bs_bits_read(bs);
                 int aligned = (bits_read + 31) & ~31;

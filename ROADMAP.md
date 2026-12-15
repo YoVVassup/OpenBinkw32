@@ -6,7 +6,7 @@ Item 9 (64-bit / binkw64 port) is intentionally excluded for now.
 ## 1. Corpus-based differential testing (highest value)
 Run cmp8-style comparison across many real .bik files (different revisions,
 resolutions, audio modes), not just ra2mdre00.bik. Original DLL is the oracle.
-- Status: done — sample run over 26 real .bik files (5 per directory in Clean_BIK/RA2, Clean_BIK/RA2YR, Final_BIK_RA1, Final_BIK_RA2, Final_BIK_RA2YR + alpha_test.bik): cmp8 1657/1657 combos pass on 25/26 files; the only failure is alpha_test.bik (128 combos, known original-vs-FFmpeg alpha discrepancy, item 6). audio_diff: 25/25 files bit-exact OK (all audio samples, up to 7158 frames / 21M samples per file). Extra sample of 9 small <1MB files across locales: 9/9 cmp8 and audio_diff pass. Corpus runner is tools/compare/run_corpus.sh; cmp8 SEH guard was removed because it masked real bugs in cmp8 itself.
+- Status: done — sample run over 26 real .bik files (5 per directory in Clean_BIK/RA2, Clean_BIK/RA2YR, Final_BIK_RA1, Final_BIK_RA2, Final_BIK_RA2YR + alpha_test.bik): cmp8 1657/1657 combos pass on all 26 files (alpha_test.bik fixed by item 6). audio_diff: 25/25 files bit-exact OK (all audio samples, up to 7158 frames / 21M samples per file). Extra sample of 9 small <1MB files across locales: 9/9 cmp8 and audio_diff pass. Corpus runner is tools/compare/run_corpus.sh; cmp8 SEH guard was removed because it masked real bugs in cmp8 itself.
 
 ## 2. Fuzz the container parser (BinkOpen) on malformed files
 Hostile header/track-table/frame-index mutations. Already have container_fuzz;
@@ -27,14 +27,14 @@ Comparative test; games depend on it for render optimisation.
 
 ## 6. Alpha plane handling tests
 Cover bik_alpha_real and other alpha fixtures; separate code path.
-- Status: documented — no change to our decode.
+- Status: done — root cause found, mismatch fixed.
 
 Summary of investigation:
-- original DLL's BinkCopyToBuffer never exposes alpha (all surfaces produce transparent alpha=0); the 32A blit is transparent because BinkCopyToBuffer never passes APlane. Reliable comparison is done by tools/compare/cmp_alpha, which reads APlane directly from both handles (ours at struct field, original at +220).
-- Result: ours APlane is byte-identical to FFmpeg alpha (16384/16384); original's APlane matches FFmpeg at only 12245/16384 (74.7%); 4139 pixels differ.
-- Spatial pattern of the 4139 differing pixels (new): clustered, not random. A contiguous block of rows 33-95 (~63 bad/row) plus r0=64, r8=4, r13=19, r123=3. Column spread across ~64 cols. 78 runs, max run length 96.
-- Differences are mostly negative (orig < ours) with a wide spread (-255..+255); both ranges [0,255]. Stride 128 is optimal; differences are continuous, not quantization. Original has far more zeros (3795 cases orig=0 vs ours nonzero, vs 204 the other way).
-- Conclusion: original's alpha decode genuinely differs from FFmpeg/ours in a sub-region of the frame. Cause is not a stride or quantization issue (likely a different code path or optimization in the original). Our decode matches the validated FFmpeg reference, so no change needed. cmp_alpha remains a manual tool (not in ctest) because it fails by design.
+- The earlier 4139-pixel mismatch was a measurement error, not a decode difference. tools/compare/cmp_alpha read the original handle at +220, which is the dirty-rect map (orig +0xDC), not alpha. The original alpha plane pointer is at +196 (+0xC4).
+- Original enables alpha only when BOTH the BinkOpen open flags and the file header Flags carry BINKALPHA (0x100000) (orig 1000806E/10008076). Our decoder enabled alpha from the header flag alone.
+- Original with BINKALPHA decodes alpha bit-identically to ours: cmp_alpha reports 16384/16384 equal (0 bad). Original's YUV planes are identical with and without BINKALPHA; without alpha plane the alpha section is skipped using its 32-bit size prefix at the frame start (size-jump), and Y->U uses align32 because the file has an alpha section.
+- Fixed: bink_lifecycle.c gates alpha plane allocation/decode on openFlags & headerFlags & BINKALPHA; bink_video_decoder.c tracks the header alpha section (hasAlphaStream), skips it by size prefix when no alpha plane is allocated, and gates the Y->U size-jump on !hasAlphaStream; cmp_alpha opens with BINKALPHA and reads orig +196; tests updated (BINKALPHA) and AlphaRequiresOpenFlagAndHeaderFlag added.
+- Result: cmp8 on tests/fixtures/bik_alpha_real.bik = alpha_test.bik: 1657 combos, 0 failed (was 128 failed). Full Release suite passes. cmp_alpha (manual tool) reports 0 bad.
 
 ## 7. Threaded IO path coverage
 Exercise BINKNOTHREADEDIO off and background prefetch under load.
