@@ -1,13 +1,13 @@
 # openbinkw32
 
-[English](README.md) | **Русский**
+[English](README.md) | **Русский** | [中文](README.zh.md)
+
+[![C11](https://img.shields.io/badge/C-11-blue.svg)]() [![MASM](https://img.shields.io/badge/Assembly-MASM-lightgrey.svg)]() [![CMake](https://img.shields.io/badge/CMake-3.28%2B-blue.svg)]() [![Windows](https://img.shields.io/badge/Windows-Win32%20x86-lightgrey.svg)]() [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 [![CI](https://github.com/YoVVassup/OpenBinkw32/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/YoVVassup/OpenBinkw32/actions/workflows/ci.yml)
 [![Oracle differential tests](https://github.com/YoVVassup/OpenBinkw32/actions/workflows/oracle.yml/badge.svg?branch=master)](https://github.com/YoVVassup/OpenBinkw32/actions/workflows/oracle.yml)
 [![Fuzz campaign](https://github.com/YoVVassup/OpenBinkw32/actions/workflows/fuzz-campaign.yml/badge.svg?branch=master)](https://github.com/YoVVassup/OpenBinkw32/actions/workflows/fuzz-campaign.yml)
 [![Performance](https://github.com/YoVVassup/OpenBinkw32/actions/workflows/perf.yml/badge.svg?branch=master)](https://github.com/YoVVassup/OpenBinkw32/actions/workflows/perf.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Platform: Win32 x86](https://img.shields.io/badge/platform-Win32%20x86-lightgrey.svg)](#требования)
 
 Чистовая реимплементация `binkw32.dll` 1.0q (RAD Game Tools Bink Video) на C11
 и MASM для Windows x86. Это drop-in замена: читает и декодирует Bink 1.x
@@ -291,15 +291,16 @@ src/                     Реализация DLL (C11 + MASM-ядра RDFT)
   version_info.rc.in     Шаблон ресурса версии (генерируется CMake)
 tests/                   GTest-наборы, фикстуры, golden PCM, CTest-скрипты
 tools/                   Harness, сравнение, фаззинг, бенчмарк, покрытие
-third-party/             ra2mdre00.bik и s04yr-0.bik (тестовые ролики в git)
+third-party/             Необязательные игровые сэмплы (см. THIRD_PARTY_NOTICES.md)
 docs/                    ABI, архитектура, карта модулей, clean-room,
                          бенчмарки, точность FPU, задачи аудита
 ```
 
 `third-party/ra2mdre00.bik` (65 597 004 байт) и `third-party/s04yr-0.bik`
-(3 970 748 байт) лежат в git без Git LFS. История не переписывалась; не
-добавляйте новые большие `.bik` без обсуждения. Список сторонних материалов и
-метод чистой комнаты — в `docs/clean-room.md`.
+(3 970 748 байт) — необязательные игровые сэмплы с неясными правами
+распространения. Перед публикацией или распространением см.
+`THIRD_PARTY_NOTICES.md`. Список сторонних материалов и метод чистой комнаты —
+в `docs/clean-room.md`.
 
 ## Лицензия
 

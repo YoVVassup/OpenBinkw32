@@ -293,3 +293,22 @@ jobs:
             build/Debug/fuzz.exe
             build/Debug/*.dll
           if-no-files-found: ignore
+
+  # Scan every commit in the repository for leaked secrets before the build
+  # jobs run. TruffleHog is open source and fails the job when it finds a
+  # secret (verified or unverified).
+  secret-scan:
+    name: secret-scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: TruffleHog secret scan
+        uses: trufflesecurity/trufflehog@main
+        with:
+          path: ./
+          base: ""
+          head: HEAD
+          extra_args: --fail
