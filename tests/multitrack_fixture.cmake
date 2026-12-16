@@ -57,6 +57,6 @@ if(NOT _t1)
 endif()
 set(_crc1 "${CMAKE_MATCH_3}")
 
-if(_crc0 STREQUAL _crc1)
+if("${_crc0}" STREQUAL "${_crc1}")
     message(FATAL_ERROR "track 0 and track 1 decoded to the same PCM CRC ${_crc0}")
 endif()

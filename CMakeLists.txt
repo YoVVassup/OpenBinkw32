@@ -510,7 +510,11 @@ if(BUILD_TESTS)
     # Generated 2-track fixture (real stereo 22050 Hz track + mono 44100 Hz
     # RDFT track): both tracks must decode with distinct metadata and PCM.
     find_package(Python3 COMPONENTS Interpreter QUIET)
-    if(Python3_Interpreter_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik")
+    if(NOT Python3_Interpreter_FOUND)
+        message(STATUS "multitrack_fixture test skipped: Python 3 interpreter not found")
+    elseif(NOT EXISTS "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik")
+        message(STATUS "multitrack_fixture test skipped: third-party/s04yr-0.bik is missing")
+    else()
         add_test(NAME multitrack_fixture
             COMMAND ${CMAKE_COMMAND}
                 "-DPYTHON=${Python3_EXECUTABLE}"
