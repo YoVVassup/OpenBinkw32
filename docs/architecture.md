@@ -11,7 +11,7 @@ exports, structs and calling convention as the original DLL.
 
 ## Main flow
 
-1. `DllMain` only stores the module handle. All real setup is lazy
+1. The DLL entry point only stores the module handle. All real setup is lazy
    (`bink_dll_init`, called from `BinkOpen`).
 2. `BinkOpen` (`src/bink_lifecycle.c`) allocates a `BINKSTRUCT`, then
    `bink_container_open` (`src/bink_container.c`) parses the header, tracks
@@ -30,7 +30,7 @@ exports, structs and calling convention as the original DLL.
   `bink_bitstream.c`, `bink_vlc.c`, `bink_huffman.c`.
 - Video: `bink_video.c`, `bink_video_decoder.c`, `bink_blit.c`,
   `bink_deblock.c`, `bink_pacing.c`.
-- Audio: `bink_audio.c`, `bink_audio_state.c`, `bink_audio_pending.c`,
+- Audio: `bink_audio.c`, `src/bink_audio_state.c`, `bink_audio_pending.c`,
   `bink_audio_device.c`, `bink_rdft.c`.
 - Platform: `bink_ddraw.c`, `bink_thread.c`, `bink_cs.c`, `bink_timer.c`,
   `bink_config.c`, `bink_memory.c`, `bink_error.c`, `bink_info.c`,
@@ -39,8 +39,10 @@ exports, structs and calling convention as the original DLL.
 ## Configuration
 
 `binkw32.ini` is read next to the DLL by `bink_config_load`
-(`src/bink_config.c`). It controls deblocking, audio, blit mode, logging and
-SIMD selection. Missing keys keep defaults.
+(`src/bink_config.c`). It controls deblocking (`deblocking`,
+`deblock_passes`, `deblock_thresh`), blit mode (`blit_mode`), logging
+(`log`), SIMD selection (`simd`) and stores the `format` key. Missing keys
+keep defaults.
 
 ## Threading and IO
 
@@ -55,10 +57,11 @@ buffer (`src/bink_error.c`), one DirectDraw handle, one audio device and the
 config struct. `BinkGetError`/`BinkSetError` are not thread-safe and the
 returned pointer is invalidated by the next `BinkSetError`. Per-handle state
 lives in `BINKSTRUCT`; process-wide state is documented here and in
-`docs/abi.md`. Audio and blit behavior is unchanged by this note.
+`docs/abi.md`.
 
 ## Testing
 
-CTest runs unit tests plus differential tests (`audio_diff`, `cmp8`) against
-the original DLL when `BINK_ORIG_DLL` points to it. Fuzzing of the container
-parser lives in `tools/fuzz/`.
+CTest runs 39 tests (3 of them need `BINK_ORIG_DLL`) and the GTest suite
+runs 474 test cases. Differential tests (`audio_diff`, `cmp8`) compare
+against the original DLL when `BINK_ORIG_DLL` points to it. Fuzzing of the
+container parser lives in `tools/fuzz/`.

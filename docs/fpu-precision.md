@@ -35,7 +35,8 @@ by 1, causing a CRC mismatch in `audio_diff`.
 
 The fix is to compile `src/bink_rdft.c` and `src/bink_audio.c` with `/arch:IA32`,
 which forces MSVC to use x87 instructions with 80-bit extended precision
-intermediates, matching the original DLL's behavior.
+intermediates, matching the original DLL's behavior. The test build also
+compiles `src/bink_audio_pending.c` with `/arch:IA32`.
 
 In `CMakeLists.txt`:
 
@@ -43,16 +44,17 @@ In `CMakeLists.txt`:
 set_source_files_properties(
     src/bink_rdft.c
     src/bink_audio.c
-    PROPERTIES COMPILE_OPTIONS "/arch:IA32"
+    PROPERTIES COMPILE_OPTIONS "$<$<C_COMPILER_ID:MSVC>:/arch:IA32>;$<$<C_COMPILER_ID:Clang>:-msse>"
 )
 ```
 
-And in `tests/CMakeLists.txt` (same files compiled into test binaries):
+And in `tests/CMakeLists.txt`:
 
 ```cmake
 set_source_files_properties(
     ${CMAKE_SOURCE_DIR}/src/bink_rdft.c
     ${CMAKE_SOURCE_DIR}/src/bink_audio.c
+    ${CMAKE_SOURCE_DIR}/src/bink_audio_pending.c
     PROPERTIES COMPILE_OPTIONS "/arch:IA32"
 )
 ```
@@ -62,28 +64,28 @@ set_source_files_properties(
 ### Critical (must use /arch:IA32)
 
 | Function | File | Why |
-|----------|------|-----|
+|---|---|---|
 | `bink_rdft()` | `src/bink_rdft.c` | Real DFT transform. Inline asm uses x87 instructions. Accumulated rounding in butterfly operations affects all output samples. |
 | `makewt()` | `src/bink_rdft.c` | Computes twiddle factors (cos/sin). Precision affects every subsequent butterfly. |
 | `makect()` | `src/bink_rdft.c` | Computes cosine table for RDFT. Precision affects rftfsub/rftbsub. |
-| `bink_audio_decode()` | `src/bink_audio.c` | DCT/RDFT audio decoding. Uses `sqrt()`, `pow()`, `cosf()`, `sinf()`. The `root` factor (`2.0/sqrt(frameLen)`) and quantization table (`pow(10, i * 0.0664)`) must match orig. |
-| `bink_audio_init()` | `src/bink_audio.c` | Computes `root`, `quantTable`, band boundaries. `BAND_STEP` must be `0.066399999f` (float constant `0x3D87FCB9`), cast to double in `pow` loops. |
+| `bink_audio_init()` | `src/bink_audio.c` | Computes `root`, `quantTable` and band boundaries. `BAND_STEP` is `0.066399999f` (float constant `0x3D87FCB9`), cast to double in the `pow` loops. |
+| `bink_audio_decode()` | `src/bink_audio.c` | DCT/RDFT audio decoding. Uses `sqrt()`, `pow()`, `cosf()` and `sinf()`. The `root` factor (`2.0/sqrt(frameLen)`) and quantization table (`pow(10, i * 0.0664)`) must match the original DLL. |
 
 ### Tolerant (32-bit is fine)
 
 | Function | File | Why |
-|----------|------|-----|
-| `bink_blit_*()` | `src/bink_blit.c` | YUV→RGB conversion. Uses integer arithmetic and lookup tables. No floating-point accumulation. |
-| `bink_container_*()` | `src/bink_container.c` | Container parsing. Pure integer/bitwise operations. |
-| `bink_huffman_*()` | `src/bink_huffman.c` | Huffman decoding. Integer/bitwise. |
-| `bink_vlc_*()` | `src/bink_vlc.c` | Variable-length codes. Integer/bitwise. |
-| `bink_bitstream_*()` | `src/bink_bitstream.c` | Bit reading. Integer/bitwise. |
+|---|---|---|
+| `bink_blit_*()` | `src/bink_blit.c` | YUV to RGB conversion. Uses integer arithmetic and lookup tables. No floating-point accumulation. |
+| `bink_container_*()` | `src/bink_container.c` | Container parsing. Pure integer and bitwise operations. |
+| `bink_huffman_*()` | `src/bink_huffman.c` | Huffman decoding. Integer and bitwise. |
+| `bink_vlc_*()` | `src/bink_vlc.c` | Variable-length codes. Integer and bitwise. |
+| `bink_bitstream_*()` | `src/bink_bitstream.c` | Bit reading. Integer and bitwise. |
 
-### Borderline (works but precision matters for bit-exactness)
+### Borderline (works, but precision matters for bit-exactness)
 
 | Function | File | Notes |
-|----------|------|-------|
-| `bink_video_decoder_*()` | `src/bink_video_decoder.c` | DCT/IDCT uses float, but the quantization is coarse enough that 32-bit vs 80-bit rarely flips output. On passing fixtures, cmp8 verifies 1657/1657 combos pass. Known exceptions are in `docs/audit_tasks.md`, section **Known cmp8 limitations**. |
+|---|---|---|
+| `bink_video_decoder_*()` | `src/bink_video_decoder.c` | DCT/IDCT uses float, but quantization is coarse enough that 32-bit vs 80-bit rarely flips output. Known mismatches are listed in `docs/audit_tasks.md`. |
 
 ## MSVC-Specific Observations
 
@@ -92,7 +94,8 @@ set_source_files_properties(
 MSVC inline asm does not dereference pointer variables in `fstp`/`fld` memory
 operands. The store silently goes to the wrong address.
 
-**Fix:** Load the pointer into a register first:
+Fix: load the pointer into a register first:
+
 ```asm
 mov   eax, dword ptr [ptr_var]
 fstp  dword ptr [eax]
@@ -102,7 +105,8 @@ fstp  dword ptr [eax]
 
 `fstp dword ptr [w + 8]` is rejected or miscompiled by MSVC inline asm.
 
-**Fix:**
+Fix:
+
 ```asm
 mov   eax, dword ptr [w]
 add   eax, 8
@@ -113,7 +117,8 @@ fstp  dword ptr [eax]
 
 `fdivr dword ptr [half_f]` produces incorrect results in some MSVC versions.
 
-**Fix:** Use register-based division:
+Fix: use register-based division:
+
 ```asm
 fld   dword ptr [half_f]
 fld   dword ptr [wk1r]
@@ -125,6 +130,7 @@ fstp  dword ptr [eax]
 
 `mov eax, dword ptr [a]` where `a` is a function parameter does not work
 in MSVC inline asm. Always copy to a local first:
+
 ```c
 float* ap = a;
 __asm { mov eax, dword ptr [ap] ... }
@@ -139,43 +145,41 @@ The original DLL (compiled in the 1.0q era) also used this default.
 ### 6. `fdivr qword ptr [half_d]` works with double operands
 
 Register-based division with `qword` (double) operands works correctly:
+
 ```asm
 fdivr qword ptr [half_d]
 ```
 
 ## Cross-Platform Port Notes
 
-For a cross-platform port (e.g., to GCC/Clang on Linux/macOS), the following
-considerations apply:
+For a cross-platform port (for example to GCC/Clang on Linux or macOS), the
+following considerations apply:
 
-1. **GCC/Clang default FPU behavior**: On x86, GCC defaults to 80-bit extended
-   precision for x87, matching MSVC's `/arch:IA32`. On x86-64, SSE2 is used
-   by default, which rounds to 32-bit. Use `-mfpmath=387` or `-mno-sse` to
-   force x87 on x86-64.
-
-2. **`long double`**: On x86 Linux, `long double` is 80-bit extended. On
-   x86-64 Linux, it's also 80-bit (unlike Windows where it's 64-bit). Use
-   `long double` for intermediate calculations to match.
-
-3. **`pow`/`sqrt` precision**: The C standard library's `pow`/`sqrt` may
+1. **GCC/Clang default FPU behavior:** on x86, GCC defaults to 80-bit
+   extended precision for x87, matching MSVC's `/arch:IA32`. On x86-64, SSE2
+   is used by default, which rounds to 32-bit. Use `-mfpmath=387` or
+   `-mno-sse` to force x87 on x86-64.
+2. **`long double`:** on x86 Linux, `long double` is 80-bit extended. On
+   Windows with MSVC, `long double` is 64-bit.
+3. **`pow`/`sqrt` precision:** the C standard library's `pow`/`sqrt` may
    produce slightly different results across platforms. The original DLL used
    MSVC's CRT. For bit-exactness, consider using the same CRT or implementing
    the math functions.
-
-4. **Inline asm portability**: MSVC inline asm (`__asm {}`) is not supported
-   by GCC/Clang. The rdft kernels in `src/bink_rdft.c` use MASM (`.asm` files)
-   which are Windows-only. A cross-platform port would need to rewrite these
-   in C or use GCC inline asm.
-
-5. **FPU control word**: On Linux, the default FPU control word is 0x37F
-   (extended precision), matching the original DLL. No explicit manipulation
-   needed. On Windows with `/arch:SSE2`, the control word is 0x27F (double
-   precision for SSE, but single for float ops).
+4. **Inline asm portability:** MSVC inline asm (`__asm {}`) is not supported
+   by GCC/Clang. The rdft kernels in `src/bink_rdft.c` use MASM (`.asm`
+   files), which are Windows-only. A cross-platform port would need to rewrite
+   these in C or use GCC inline asm.
+5. **FPU control word:** on Linux, the default FPU control word is 0x37F
+   (extended precision), matching the original DLL. On Windows with
+   `/arch:SSE2`, the control word is 0x27F.
 
 ## References
 
-- `CMakeLists.txt` lines 147-155 — `/arch:IA32` setting
-- `tests/CMakeLists.txt` lines 95-100 — same setting for test binaries
-- `src/bink_audio.c` lines 267-277 — BAND_STEP and quantTable computation
-- `src/bink_rdft.c` — inline asm makewt/makect/cftfsub/cftbsub
-- `src/*.asm` — MASM rdft kernels (bitrv2, cftb1st, cft_old, rftfsub, rftbsub)
+- `CMakeLists.txt`: `/arch:IA32` setting for `src/bink_rdft.c` and
+  `src/bink_audio.c`.
+- `tests/CMakeLists.txt`: the same setting, plus `src/bink_audio_pending.c`.
+- `src/bink_audio.c`: `bink_audio_init()` and `bink_audio_decode()`.
+- `src/bink_rdft.c`: `bink_rdft()`, `makewt()` and `makect()`.
+- `src/*.asm`: MASM rdft kernels (`bitrv2`, `cftb1st`, `cft_old`,
+  `rftfsub`, `rftbsub`).
+- `docs/audit_tasks.md`: known `cmp8` limitations.

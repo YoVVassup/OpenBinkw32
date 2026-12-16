@@ -14,8 +14,9 @@ name: Oracle differential tests
 # Without BINK_ORIG_DLL_URL the job skips and stays green.
 #
 # The corpus run (cmp8 + audio_diff over every .bik, weekly and on manual run)
-# uses the committed files (third-party/*.bik, bik_alpha_real.bik) plus an
-# optional zip archive of .bik files from a private URL:
+# uses the committed files (third-party/*.bik, tests/fixtures/bik_alpha_real.bik,
+# tests/fixtures/s07_p01e_final.bik) plus an optional zip archive of .bik files
+# from a private URL:
 #   BINK_CORPUS_URL       - optional URL of a zip with the extra corpus
 #   BINK_CORPUS_TOKEN     - optional bearer token; defaults to GITHUB_TOKEN
 #   BINK_CORPUS_SHA256    - optional expected SHA256 of the zip
@@ -124,7 +125,10 @@ jobs:
           mkdir -p parity-results parity-corpus
           python tools/compare/make_multitrack_fixture.py \
             third-party/s04yr-0.bik parity-multitrack.bik
-          for f in third-party/*.bik tests/fixtures/bik_alpha_real.bik parity-multitrack.bik; do
+          for f in third-party/*.bik \
+            tests/fixtures/bik_alpha_real.bik \
+            tests/fixtures/s07_p01e_final.bik \
+            parity-multitrack.bik; do
             if [ ! -f "$f" ]; then echo "::error::missing corpus file: $f"; exit 1; fi
             cp "$f" parity-corpus/
           done

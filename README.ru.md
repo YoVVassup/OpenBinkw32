@@ -115,9 +115,10 @@ waveOut, DirectSound, DirectDraw и звуковая система Bink — pro
 внутренний путь), включая обе дорожки реальной фикстуры
 `s07_p01e_final.bik`, `audio_crosscheck_*` против golden PCM,
 `make_audio_fixtures_*`, сгенерированную `multitrack_fixture` и
-`audio_vs_ffmpeg_*`, когда есть FFmpeg. Локально с FFmpeg и без оригинальной
-DLL это 39 тестов; при заданном `BINK_ORIG_DLL` добавляются
-`audio_diff_ra2mdre00`, `audio_diff_s04yr` и `cmp8_goto_keyframe`. Аудио-тесты
+`audio_vs_ffmpeg_*`, когда есть FFmpeg. При наличии FFmpeg, Python 3,
+закоммиченных тестовых роликов и `BINK_ORIG_DLL` CTest регистрирует 39
+тестов; `audio_diff_ra2mdre00`, `audio_diff_s04yr` и `cmp8_goto_keyframe` —
+3 теста, которым нужна оригинальная DLL. Аудио-тесты
 проверяют и публичный путь дорожки, и внутренний декодер, включая бит-точный
 golden PCM и FNV-1a дайджесты для больших реальных файлов.
 
@@ -193,17 +194,16 @@ cmake --build build --config Release --target cmp8 audio_diff
 44100 Гц RDFT-дорожка. `tests/multitrack_fixture.cmake` запускает генератор в
 CTest и проверяет, что обе дорожки декодируются с разными метаданными и PCM.
 `tests/fixtures/s07_p01e_final.bik` — реальная 2-дорожечная запись `BIKi`
-(41 кадр, две стерео RDFT-дорожки 44100 Гц). CTest проверяет её тестами
-`audio_internal_multitrack` и `audio_api_multitrack` с закреплёнными
-дайджестами PCM, а `MultiTrackRealFileIfAvailable` открывает и декодирует её
-через API контейнера.
+(41 кадр, две стерео RDFT-дорожки 44100 Гц). `audio_internal_multitrack` и
+`audio_api_multitrack` закрепляют обе дорожки, а `MultiTrackRealFixture`
+проверяет метаданные контейнера.
 
 ## Workflow
 
 | Workflow | Запуск | Что делает |
 |---|---|---|
 | `.github/workflows/ci.yml` | Push в `master`, pull request | Release-сборка с закреплённым FFmpeg 7.1 и полный CTest (`build-test`); Release ASan и тесты (`asan`); libFuzzer-прогон контейнера clang-cl (`libfuzzer`); Debug fuzz smoke на закоммиченных фикстурах (`fuzz-smoke`). |
-| `.github/workflows/oracle.yml` | Push, PR, еженедельно в понедельник 03:00 UTC, вручную | При заданном `BINK_ORIG_DLL_URL` собирает `cmp8`/`audio_diff` и запускает три oracle-теста CTest на push/PR. По расписанию и вручную также гоняет `cmp8` и `audio_diff` по `third-party/*.bik`, `bik_alpha_real.bik`, сгенерированной 2-track фикстуре и `.bik` из опционального zip-архива `BINK_CORPUS_URL`. Лог загружается артефактом `parity-results`. Без секрета job пропускается. |
+| `.github/workflows/oracle.yml` | Push, PR, еженедельно в понедельник 03:00 UTC, вручную | При заданном `BINK_ORIG_DLL_URL` собирает `cmp8`/`audio_diff` и запускает три oracle-теста CTest на push/PR. По расписанию и вручную также гоняет `cmp8` и `audio_diff` по `third-party/*.bik`, `tests/fixtures/bik_alpha_real.bik`, `tests/fixtures/s07_p01e_final.bik`, сгенерированной 2-track фикстуре и `.bik` из опционального zip-архива `BINK_CORPUS_URL`. Лог загружается артефактом `parity-results`. Без секрета job пропускается. |
 | `.github/workflows/perf.yml` | Еженедельно в понедельник 03:00 UTC, вручную | Бенчмарк `bench_decode` на `third-party/s04yr-0.bik` (252 кадра, surface 10) с порогом 50 fps. |
 | `.github/workflows/fuzz-campaign.yml` | Еженедельно в воскресенье 04:00 UTC, вручную | Release-сборка с ASan и длинная кампания: 2000 итераций контейнера, по 200000 итераций битстрима и Huffman, 50 итераций аудио-коэффициентов и 100 итераций аудио-декода. Лог пишется в `fuzz-logs/campaign.log` и загружается артефактом `fuzz-campaign`. |
 | `.github/workflows/release.yml` | Вручную (`workflow_dispatch`) | Вход `tag` (обязательный) и `version` в формате `a.b.c.d` (по умолчанию из цифр тега, например `v1.2.3` → `1.2.3.0`). Собирает Win32 Release DLL, проверяет ресурс версии, считает SHA-256 для DLL и PDB, загружает артефакт `binkw32-<tag>` и публикует GitHub Release с `binkw32.dll`, `binkw32.pdb` и `checksums.txt`. |

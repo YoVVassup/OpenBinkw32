@@ -22,11 +22,11 @@ Arguments:
 - `file.bik` — input file.
 - `frames` — frame limit. Default: all frames.
 - `surface` — `10` = 565 (default), `3` = 32bpp, `1` = 24bpp,
-  `0` = decode only (no blit, comparable to FFmpeg).
+  `0` = decode only (no blit).
 
 The last line is machine-readable:
 
-```
+```text
 RESULT fps=... wall_ms=... file_MBps=... out_MBps=... median_ms=... p95_ms=... min_ms=...
 ```
 
@@ -50,7 +50,7 @@ Optional environment variables:
 
 When FFmpeg runs, the script prints one machine-readable line:
 
-```
+```text
 RESULT source=ffmpeg frames=... wall_ms=... fps=... file_MBps=...
 ```
 
@@ -116,8 +116,7 @@ external build.
 
 ## Performance gate (CI)
 
-An optional, non-blocking performance gate lives in `.github/workflows/perf.yml`.
-It runs on `workflow_dispatch` and on a weekly schedule, not on normal PRs.
-It builds `bench_decode`, runs it on `third-party/s04yr-0.bik` (252 frames,
-surface 10) and fails if the measured fps is below the documented threshold
-of 50 fps.
+A separate performance gate lives in `.github/workflows/perf.yml`. It runs on
+`workflow_dispatch` and on a weekly schedule. It builds `bench_decode`, runs it
+on `third-party/s04yr-0.bik` (252 frames, surface 10) and fails if the
+measured fps is below the documented threshold of 50 fps.
