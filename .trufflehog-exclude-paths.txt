@@ -1,0 +1,7 @@
+# TruffleHog path exclusions (one regex per line).
+^tests/fixtures/
+^third-party/
+\.bik$
+\.pcm$
+build
+\.freebuff

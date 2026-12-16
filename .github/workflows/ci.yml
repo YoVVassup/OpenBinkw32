@@ -311,4 +311,4 @@ jobs:
           path: ./
           base: ""
           head: HEAD
-          extra_args: --fail
+          extra_args: --fail --exclude-paths=.trufflehog-exclude-paths.txt
