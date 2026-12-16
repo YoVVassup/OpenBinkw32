@@ -254,7 +254,8 @@ throughput for any `binkw32` build. Numbers on an Intel Core i3-10100 / Windows
 
 These are indicative measurements, not a benchmark suite; details and
 reproduction commands are in `docs/benchmarks.md`. The CI performance gate
-requires at least 50 fps on `s04yr-0.bik`.
+requires at least 50 fps on `s04yr-0.bik`. `tests/fixtures/ra2.bik`
+(939 frames, 540x960) is the small fixture for quick checks.
 
 ## Project structure
 

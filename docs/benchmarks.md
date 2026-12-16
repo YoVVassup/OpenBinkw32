@@ -14,6 +14,10 @@ cmake --build build --config Release --target bench_decode
 ```powershell
 build\Release\bench_decode.exe build\bin\Release\binkw32.dll tests\fixtures\bik_gray_flag.bik 300 10
 build\Release\bench_decode.exe "$env:BINK_ORIG_DLL" tests\fixtures\bik_gray_flag.bik 300 10
+
+# Fast check on the small fixture:
+build/Release/bench_decode.exe build/bin/Release/binkw32.dll tests/fixtures/ra2.bik 100 10
+
 ```
 
 Arguments:
@@ -75,6 +79,17 @@ tools/bench/run_bench.sh --runs 3 build/Release/bench_decode.exe third-party/s04
 ```
 
 Use `10` instead of `0` for the `+blit` rows.
+
+## Fast fixture
+
+`tests/fixtures/ra2.bik` is 540x960 and has 939 frames. It is the small
+fixture for quick checks. Sample result:
+
+```
+file=tests/fixtures/ra2.bik size=9361924 bytes
+video=540x960 frames=939 surface=10
+RESULT fps=65.95 wall_ms=14238.1 file_MBps=0.63 out_MBps=0.00 median_ms=15.706 p95_ms=16.247 min_ms=0.392
+```
 
 Decode only (no blit, `surface=0`):
 
