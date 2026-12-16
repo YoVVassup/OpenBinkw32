@@ -70,6 +70,7 @@ Top 3 risks:
 
 ### Completed (2026-12-15)
 
+- Scheduled fuzz campaign: .github/workflows/fuzz-campaign.yml runs weekly and on manual dispatch with an ASan Release build, 2000 container iterations, 200000 bit/Huffman iterations, 50 audio-coeffs and 100 audio-decode iterations; the log is uploaded as the `fuzz-campaign` artifact.
 - Release pipeline: .github/workflows/release.yml validates the tag, derives/accepts `a.b.c.d` version (`-DBINK_VERSION`), checks the DLL version resource, writes SHA-256 checksums for DLL and PDB, uploads a workflow artifact and publishes the DLL, PDB and checksums to the GitHub release.
 
 - LICENSE (0BSD) + docs/clean-room.md (method, reference-only projects, third-party material).

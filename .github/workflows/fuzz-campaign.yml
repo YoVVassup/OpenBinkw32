@@ -1,0 +1,84 @@
+name: Fuzz campaign
+
+# Long fuzz campaign on a schedule (and manual dispatch).
+# Builds the fuzz tool with ASan in Release, runs each fuzz mode with far more
+# iterations than the CI smoke job, writes all output to fuzz-logs/campaign.log
+# and uploads the log as the fuzz-campaign artifact.
+on:
+  schedule:
+    - cron: '0 4 * * 0'
+  workflow_dispatch:
+
+env:
+  BUILD_DIR: build
+
+jobs:
+  fuzz-campaign:
+    name: fuzz-campaign-asan-x86
+    runs-on: windows-2022
+    timeout-minutes: 360
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Configure + build (ASan)
+        shell: bash
+        run: |
+          cmake -S . -B "$BUILD_DIR" -G "Visual Studio 17 2022" -A Win32 \
+            -DBUILD_TESTS=OFF -DENABLE_ASAN=ON
+          cmake --build "$BUILD_DIR" --config Release --target fuzz openbinkw32 --parallel
+
+      - name: Run fuzz campaign
+        shell: bash
+        run: |
+          set -uo pipefail
+          BIN="$BUILD_DIR/Release/fuzz.exe"
+          mkdir -p fuzz-logs
+          LOG=fuzz-logs/campaign.log
+          : > "$LOG"
+          [ -f "$BIN" ] || { echo "::error::missing $BIN"; exit 1; }
+          echo "fuzz campaign started: $(date -u +%Y-%m-%dT%H:%M:%SZ)" | tee -a "$LOG"
+          fail=0
+
+          run_mode() {
+            local name="$1" tmo="$2" asan="$3"
+            shift 3
+            echo "===== $name: $* =====" | tee -a "$LOG"
+            local rc=0
+            ASAN_OPTIONS="$asan" timeout "$tmo" "$BIN" "$@" 2>&1 | tee -a "$LOG" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              echo "PASS: $name" | tee -a "$LOG"
+            else
+              if [ "$rc" -eq 124 ]; then
+                echo "::error::$name timed out after ${tmo}s"
+              else
+                echo "::error::$name failed (rc=$rc)"
+              fi
+              echo "FAIL: $name (rc=$rc)" | tee -a "$LOG"
+              fail=$((fail + 1))
+            fi
+          }
+
+          run_mode container 1800 \
+            "abort_on_error=1:allocator_may_return_null=1:handle_segv=0" \
+            --fuzz-container tests/fixtures 2000 0xC0DE0B1
+          run_mode bits 300 "abort_on_error=1" \
+            --fuzz-bits 200000 0xB17F00D
+          run_mode huffman 300 "abort_on_error=1" \
+            --fuzz-huffman 200000 0xB17F00E
+          run_mode audio-coeffs 600 "abort_on_error=1" \
+            --fuzz-audio-coeffs 50 0xC0EF001
+          run_mode audio-decode 600 "abort_on_error=1" \
+            --fuzz-audio-decode 100 0xB1A5
+
+          echo "fuzz campaign finished: $(date -u +%Y-%m-%dT%H:%M:%SZ), failures=$fail" | tee -a "$LOG"
+          exit $((fail > 0 ? 1 : 0))
+
+      - name: Upload fuzz campaign log
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: fuzz-campaign
+          path: fuzz-logs/campaign.log
+          if-no-files-found: ignore
