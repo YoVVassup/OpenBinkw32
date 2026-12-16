@@ -80,15 +80,15 @@ Decode only (no blit, `surface=0`):
 
 | File | Size | Frames | openbinkw32 | original 1.0q | FFmpeg (no blit) |
 |---|---:|---:|---:|---:|---:|
-| `bik_gray_flag.bik` (320x240) | 322 KiB | 30 (FFmpeg 29) | 79.8 fps | 93.5 fps | ~2636 fps |
-| `s04yr-0.bik` (800x600) | 3.8 MiB | 252 | 68.9 fps | 68.9 fps | 1527 fps |
+| `bik_gray_flag.bik` (1920x820) | 132 MiB | 300 | 65.8 fps | 65.6 fps | not measured |
+| `s04yr-0.bik` (1920x1080) | 64.6 MiB | 252 | 75.6 fps | 75.8 fps | not measured |
 
 Decode + blit (`surface=10`, 565):
 
 | File | Size | Frames | openbinkw32 | original 1.0q |
 |---|---:|---:|---:|---:|
-| `bik_gray_flag.bik` (320x240) | 322 KiB | 30 | 78.5 fps | 68.5 fps |
-| `s04yr-0.bik` (800x600) | 3.8 MiB | 252 | 68.9 fps | 34.5 fps |
+| `bik_gray_flag.bik` (1920x820) | 132 MiB | 300 | 64.9 fps | 32.8 fps |
+| `s04yr-0.bik` (1920x1080) | 64.6 MiB | 252 | 74.6 fps | 39.7 fps |
 
 FFmpeg decoded 29 of 30 frames from `bik_gray_flag.bik`. Its `fps` value uses
 the real decoded count. The FFmpeg gray runs took 10-12 ms, so that `fps` is

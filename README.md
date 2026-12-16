@@ -249,8 +249,8 @@ throughput for any `binkw32` build. Numbers on an Intel Core i3-10100 / Windows
 
 | File | openbinkw32 decode-only | original 1.0q decode-only | openbinkw32 decode+blit | original 1.0q decode+blit |
 |---|---:|---:|---:|---:|
-| `bik_gray_flag.bik` (320x240) | 79.8 fps | 93.5 fps | 78.5 fps | 68.5 fps |
-| `s04yr-0.bik` (800x600) | 68.9 fps | 68.9 fps | 68.9 fps | 34.5 fps |
+| `bik_gray_flag.bik` (1920x820) | 65.8 fps | 65.6 fps | 64.9 fps | 32.8 fps |
+| `s04yr-0.bik` (1920x1080) | 75.6 fps | 75.8 fps | 74.6 fps | 39.7 fps |
 
 These are indicative measurements, not a benchmark suite; details and
 reproduction commands are in `docs/benchmarks.md`. The CI performance gate
