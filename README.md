@@ -190,11 +190,11 @@ Known `cmp8` exceptions (`bik_gray_flag.bik`, `bik_rdft_dc.bik`,
 original DLL reading uninitialized memory or crashing during probing, not from
 our decoder. `tools/compare/run_corpus.sh` runs `cmp8` across a directory of
 files. `tools/compare/make_multitrack_fixture.py` builds a 2-track fixture from
-`third-party/s04yr-0.bik`: the real stereo 22050 Hz track plus a distinct mono
+`third-party/s04yr-0.bik`: the real stereo 48000 Hz track plus a distinct mono
 44100 Hz RDFT track. `tests/multitrack_fixture.cmake` runs it in CTest and
 checks that both tracks decode with different metadata and PCM.
 `tests/fixtures/s07_p01e_final.bik` is a real 2-track `BIKi` recording
-(41 frames, two 44100 Hz stereo RDFT tracks). `audio_internal_multitrack` and
+(2843 frames, 48000 Hz stereo and 24000 Hz mono tracks). `audio_internal_multitrack` and
 `audio_api_multitrack` pin both tracks, and `MultiTrackRealFixture` checks the
 container metadata.
 
@@ -296,9 +296,9 @@ docs/                    ABI, architecture, module map, clean-room, benchmarks,
                          FPU precision, audit tasks
 ```
 
-`third-party/ra2mdre00.bik` (65,597,004 bytes) and `third-party/s04yr-0.bik`
-(3,970,748 bytes) are optional game samples with unclear redistribution
-rights. See `THIRD_PARTY_NOTICES.md` before publishing or redistributing them.
+`third-party/ra2mdre00.bik` and `third-party/s04yr-0.bik`
+are user-provided samples. Rights remain with their owner.
+See `THIRD_PARTY_NOTICES.md`.
 `docs/clean-room.md` lists third-party reference material and the clean-room
 method.
 

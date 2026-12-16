@@ -131,7 +131,7 @@ cmake --build build --config Release --target cmp8 audio_diff
     third-party\ra2mdre00.bik $env:BINK_ORIG_DLL
 ```
 
-`docs/audit_tasks.md` 记录了已知的 `cmp8` 例外（`bik_gray_flag.bik`、`bik_rdft_dc.bik`、`bik_dct_dc.bik`）；它们来自原始 DLL 读取未初始化内存或 probing 时崩溃，不是我们解码器的错误。`tools/compare/run_corpus.sh` 对目录中的文件运行 `cmp8`。`tools/compare/make_multitrack_fixture.py` 从 `third-party/s04yr-0.bik` 构建 2 轨道文件：真实的 22050 Hz 立体声轨道，加上独立的 44100 Hz 单声道 RDFT 轨道。`tests/multitrack_fixture.cmake` 在 CTest 中运行生成器，并检查两条轨道是否以不同元数据和 PCM 解码。`tests/fixtures/s07_p01e_final.bik` 是真实的 2 轨道 `BIKi` 录制（41 帧，两条 44100 Hz 立体声 RDFT 轨道）。`audio_internal_multitrack` 和 `audio_api_multitrack` 固定两条轨道，`MultiTrackRealFixture` 检查容器元数据。
+`docs/audit_tasks.md` 记录了已知的 `cmp8` 例外（`bik_gray_flag.bik`、`bik_rdft_dc.bik`、`bik_dct_dc.bik`）；它们来自原始 DLL 读取未初始化内存或 probing 时崩溃，不是我们解码器的错误。`tools/compare/run_corpus.sh` 对目录中的文件运行 `cmp8`。`tools/compare/make_multitrack_fixture.py` 从 `third-party/s04yr-0.bik` 构建 2 轨道文件：真实的 48000 Hz 立体声轨道，加上独立的 44100 Hz 单声道 RDFT 轨道。`tests/multitrack_fixture.cmake` 在 CTest 中运行生成器，并检查两条轨道是否以不同元数据和 PCM 解码。`tests/fixtures/s07_p01e_final.bik` 是真实的 2 轨道 `BIKi` 录制（2843 帧，48000 Hz 立体声和 24000 Hz 单声道轨道）。`audio_internal_multitrack` 和 `audio_api_multitrack` 固定两条轨道，`MultiTrackRealFixture` 检查容器元数据。
 
 ## 工作流
 
@@ -217,7 +217,7 @@ docs/                    ABI、架构、模块地图、clean-room、benchmark、
                          FPU 精度、审计任务
 ```
 
-`third-party/ra2mdre00.bik`（65,597,004 字节）和 `third-party/s04yr-0.bik`（3,970,748 字节）是权利归属不清的可选游戏样本。发布或再分发前请参阅 `THIRD_PARTY_NOTICES.md`。第三方材料列表和 clean-room 方法见 `docs/clean-room.md`。
+`third-party/ra2mdre00.bik` 和 `third-party/s04yr-0.bik` 是用户提供的样本。权利仍归其所有者。详见 `THIRD_PARTY_NOTICES.md`。第三方材料列表和 clean-room 方法见 `docs/clean-room.md`。
 
 ## 许可证
 
