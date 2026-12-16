@@ -48,5 +48,5 @@ typedef struct FakeMss {
     // Drain-path capture (test_miles_audio.cpp): every byte
     // _AIL_load_sample_buffer was handed, appended in call order.
     int loadSnapTotal;               // bytes appended to loadSnap
-    unsigned char loadSnap[131072];  // first 128 KiB of it
+    unsigned char loadSnap[262144];  // first 256 KiB of it
 } FakeMss;

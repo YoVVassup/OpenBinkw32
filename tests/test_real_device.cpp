@@ -338,7 +338,7 @@ TEST(RealDirectSound, SetSoundSystemThenOpenRunsDevopen) {
     EXPECT_NE(*(void**)(dev + 0x00), (void*)NULL);
     EXPECT_NE(*(void**)(dev + 0x1C), (void*)NULL);
     EXPECT_EQ(*(u32*)(dev + 0x28), 1u);
-    EXPECT_EQ(*(u32*)(dev + 0x30), 22050u);
+    EXPECT_EQ(*(u32*)(dev + 0x30), 48000u);
 
     close(b);
 }

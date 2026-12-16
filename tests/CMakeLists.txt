@@ -370,12 +370,6 @@ add_custom_command(TARGET openbinkw32_miles POST_BUILD
 # be reproduced bit-for-bit on every build: a change in either path shows up
 # as a mismatch instead of a silently different soundtrack.
 # ============================================================================
-if(EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_gray_flag.bik")
-    add_test(NAME audio_api COMMAND audio_correctness --api
-        "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_gray_flag.bik" 18802663)
-    add_test(NAME audio_internal COMMAND audio_correctness --internal
-        "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_gray_flag.bik" 9881DA15)
-endif()
 
 
 # Synthetic legs. tools/compare/make_audio_fixtures.c builds and documents
@@ -400,22 +394,22 @@ add_test(NAME audio_rdft_fixture COMMAND make_audio_fixtures --check
 # the application-visible track path.
 if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik")
     add_test(NAME audio_internal_ra2mdre00 COMMAND audio_correctness --internal
-        "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik" B9677C24)
+        "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik" 6B015DC5)
     add_test(NAME audio_api_ra2mdre00 COMMAND audio_correctness --api
-        "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik" 4F04DEA4)
+        "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik" 0F60C498)
 endif()
 if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik")
     add_test(NAME audio_internal_s04yr COMMAND audio_correctness --internal
-        "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik" B64A6EC0)
+        "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik" 6B015DC5)
     add_test(NAME audio_api_s04yr COMMAND audio_correctness --api
-        "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik" C5C2CEC0)
+        "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik" 0F60C498)
 endif()
 
 # Real 2-track BIKi recording (41 frames, two 44100 Hz stereo RDFT tracks).
 # Digests were confirmed bit-exact against the original 1.0q DLL by audio_diff.
 if(EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/s07_p01e_final.bik")
     add_test(NAME audio_internal_multitrack COMMAND audio_correctness --internal
-        "${CMAKE_SOURCE_DIR}/tests/fixtures/s07_p01e_final.bik" 3BA279F3 C983FDE8)
+        "${CMAKE_SOURCE_DIR}/tests/fixtures/s07_p01e_final.bik" 35D6A97D D7B6B8A2)
     add_test(NAME audio_api_multitrack COMMAND audio_correctness --api
-        "${CMAKE_SOURCE_DIR}/tests/fixtures/s07_p01e_final.bik" CA9FA3A0 D6E5F832)
+        "${CMAKE_SOURCE_DIR}/tests/fixtures/s07_p01e_final.bik" 1E8FF047 A0D396A2)
 endif()

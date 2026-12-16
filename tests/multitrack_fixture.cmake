@@ -36,13 +36,13 @@ if(NOT dec_rc EQUAL 0)
 endif()
 message("${dec_out}")
 
-string(REGEX MATCH "tracks=2 frames=252" _hdr "${dec_out}")
+string(REGEX MATCH "tracks=2 frames=1809" _hdr "${dec_out}")
 if(NOT _hdr)
-    message(FATAL_ERROR "expected 2 tracks and 252 frames in:\n${dec_out}")
+    message(FATAL_ERROR "expected 2 tracks and 1809 frames in:\n${dec_out}")
 endif()
 
 string(REGEX MATCH
-    "internal track=0 rate=22050 ch=2 dct=0 samples=([1-9][0-9]*) bytes=([1-9][0-9]*) crc=([0-9A-Fa-f]+)"
+    "internal track=0 rate=48000 ch=2 dct=0 samples=([1-9][0-9]*) bytes=([1-9][0-9]*) crc=([0-9A-Fa-f]+)"
     _t0 "${dec_out}")
 if(NOT _t0)
     message(FATAL_ERROR "track 0 missing or wrong metadata/PCM in:\n${dec_out}")

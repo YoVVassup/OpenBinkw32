@@ -3682,7 +3682,7 @@ TEST(BinkContainer, MultiTrackRealFixture) {
     HBINK b = BinkOpen(path, 0);
     ASSERT_NE(b, (HBINK)NULL);
     ASSERT_EQ(b->NumTracks, 2u);
-    ASSERT_EQ(b->NumFrames, 41u);
+    ASSERT_EQ(b->NumFrames, 2843u);
     BinkDoFrame(b);
     BinkClose(b);
 }

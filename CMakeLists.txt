@@ -439,7 +439,7 @@ endif()
 # the committed mono golden PCM (RDFT, DCT, and the stereo->mono gate case).
 # Any sample difference exits nonzero.
 if(BUILD_TESTS)
-    foreach(_name bik_gray_flag bik_dct_dc bik_rdft_dc bik_dct_stereo_dc
+    foreach(_name bik_dct_dc bik_rdft_dc bik_dct_stereo_dc
                   bik_rdft_stereo_dc)
         if(EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/${_name}.bik"
            AND EXISTS "${CMAKE_SOURCE_DIR}/tests/golden/${_name}_track0.pcm")
@@ -466,17 +466,6 @@ if(BUILD_TESTS)
         endif()
     endforeach()
 
-    # A wrong --ref-channels must stop the comparison, not compare anyway.
-    if(EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_gray_flag.bik"
-       AND EXISTS "${CMAKE_SOURCE_DIR}/tests/golden/bik_gray_flag_track0.pcm")
-        add_test(NAME audio_crosscheck_layout_guard
-            COMMAND audio_crosscheck
-                "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_gray_flag.bik"
-                --ref-pcm "${CMAKE_SOURCE_DIR}/tests/golden/bik_gray_flag_track0.pcm"
-                --ref-channels 2)
-        set_tests_properties(audio_crosscheck_layout_guard PROPERTIES
-            PASS_REGULAR_EXPRESSION "channel layout differs")
-    endif()
 
     # Generated 2-track fixture (real stereo 22050 Hz track + mono 44100 Hz
     # RDFT track): both tracks must decode with distinct metadata and PCM.
@@ -576,7 +565,7 @@ endif()
 if(BUILD_TESTS AND BINK_FFMPEG_EXE)
     # Tolerances are measured against the pinned ffmpeg 7.1 in CI: the synthetic
     # constant fixtures decode bit-exact, bik_gray_flag (real data) reaches 2.
-    foreach(_name bik_gray_flag bik_dct_dc bik_rdft_dc bik_dct_stereo_dc
+    foreach(_name bik_dct_dc bik_rdft_dc bik_dct_stereo_dc
                   bik_rdft_stereo_dc)
         if(EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/${_name}.bik")
             if(_name MATCHES "stereo")

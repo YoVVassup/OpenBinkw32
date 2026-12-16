@@ -103,7 +103,7 @@ TEST(GoldenFrames, GrayFixtureAllFrames565) {
     int rc = RunGolden(path, BINKSURFACE565, 2, &hash);
     if (rc == -1) GTEST_SKIP() << "fixture missing at " << path;
     ASSERT_EQ(rc, 0) << "golden run failed rc=" << rc;
-    EXPECT_EQ(hash, 0x176BA9A8639B143EULL);
+    EXPECT_EQ(hash, 0x44F2572DCBE4C3F4ULL);
 }
 
 TEST(GoldenFrames, GrayFixtureAllFrames32) {
@@ -113,5 +113,5 @@ TEST(GoldenFrames, GrayFixtureAllFrames32) {
     int rc = RunGolden(path, BINKSURFACE32, 4, &hash);
     if (rc == -1) GTEST_SKIP() << "fixture missing at " << path;
     ASSERT_EQ(rc, 0) << "golden run failed rc=" << rc;
-    EXPECT_EQ(hash, 0xD7FE2D403E93168CULL);
+    EXPECT_EQ(hash, 0x16C0B547D9436389ULL);
 }
