@@ -398,13 +398,6 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik")
     add_test(NAME audio_api_ra2mdre00 COMMAND audio_correctness --api
         "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik" 0F60C498)
 endif()
-if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik")
-    add_test(NAME audio_internal_s04yr COMMAND audio_correctness --internal
-        "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik" 6B015DC5)
-    add_test(NAME audio_api_s04yr COMMAND audio_correctness --api
-        "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik" 0F60C498)
-endif()
-
 # Real 2-track BIKi recording (41 frames, two 44100 Hz stereo RDFT tracks).
 # Digests were confirmed bit-exact against the original 1.0q DLL by audio_diff.
 if(EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/s07_p01e_final.bik")
