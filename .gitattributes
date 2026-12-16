@@ -20,6 +20,8 @@ src/bink_lifecycle.c -text
 src/bink_pacing.c -text
 src/bink_ddraw.c -text
 src/bink_container.c -text
+CMakeLists.txt -text
+docs/audit_tasks.md -text
 tests/fixtures/bik_gray_flag.bik filter=lfs diff=lfs merge=lfs -text
 tests/fixtures/red_alert_movie.bik filter=lfs diff=lfs merge=lfs -text
 *.bik filter=lfs diff=lfs merge=lfs -text
