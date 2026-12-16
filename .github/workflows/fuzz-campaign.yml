@@ -62,7 +62,7 @@ jobs:
 
           run_mode container 1800 \
             "abort_on_error=1:allocator_may_return_null=1:handle_segv=0" \
-            --fuzz-container tests/fixtures 2000 0xC0DE0B1
+            --fuzz-container tests/fixtures 2000 0xC0DE0B1 0
           run_mode bits 300 "abort_on_error=1" \
             --fuzz-bits 200000 0xB17F00D
           run_mode huffman 300 "abort_on_error=1" \

@@ -181,6 +181,13 @@ Workflow `.github/workflows/ci.yml` запускает три джобы:
 > `BINK_CORPUS_TOKEN`, по умолчанию `GITHUB_TOKEN`). Лог сохраняется
 > артефактом `parity-results`.
 
+Раз в неделю, по воскресеньям в 04:00 UTC (и вручную через `workflow_dispatch`),
+workflow `.github/workflows/fuzz-campaign.yml` собирает `fuzz` с ASan в Release
+и запускает длинную fuzz-кампанию: `--fuzz-container` — 2000 итераций,
+`--fuzz-bits` и `--fuzz-huffman` — по 200000, `--fuzz-audio-coeffs` — 50,
+`--fuzz-audio-decode` — 100. Полный лог пишется в `fuzz-logs/campaign.log`
+и загружается артефактом `fuzz-campaign`.
+
 ### Релиз DLL
 
 Релиз запускается вручную в GitHub Actions: **Actions → Release → Run workflow**.
@@ -306,7 +313,7 @@ src/                Реализация
   bink_memory.c     Аллокатор и логирование
   bink_stubs.c      Заглушки и низкоуровневый API
   exports.def       Экспорты DLL
-  version_info.rc.in  Шаблон ресурса версии (генерируется CMake)
+  version_info.rc.in Шаблон ресурса версии (генерируется CMake)
 tests/              GTest-сьюты + fake_mss32.c (Miles-фикстура)
   fixtures/         .bik-фикстуры (включая malformed и alpha)
   golden/           Эталонные PCM (оригинальная DLL bit-exact; синтетические — из коэффициентов)
