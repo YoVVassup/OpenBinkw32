@@ -398,7 +398,7 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/yuri_movie.bik")
     add_test(NAME audio_api_yuri_movie COMMAND audio_correctness --api
         "${CMAKE_SOURCE_DIR}/third-party/yuri_movie.bik" 0F60C498)
 endif()
-# Real 2-track BIKi recording (41 frames, two 44100 Hz stereo RDFT tracks).
+# Real 2-track BIKi recording (2843 frames, 48000 Hz stereo and 24000 Hz mono tracks).
 # Digests were confirmed bit-exact against the original 1.0q DLL by audio_diff.
 if(EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/red_alert_movie.bik")
     add_test(NAME audio_internal_multitrack COMMAND audio_correctness --internal

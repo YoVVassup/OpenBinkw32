@@ -193,7 +193,7 @@ cmake --build build --config Release --target cmp8 audio_diff
 44100 Гц RDFT-дорожка. `tests/multitrack_fixture.cmake` запускает генератор в
 CTest и проверяет, что обе дорожки декодируются с разными метаданными и PCM.
 `tests/fixtures/red_alert_movie.bik` — реальная 2-дорожечная запись `BIKi`
-(41 кадр, две стерео RDFT-дорожки 44100 Гц). `audio_internal_multitrack` и
+(2843 кадра, дорожки 48000 Гц стерео и 24000 Гц моно). `audio_internal_multitrack` и
 `audio_api_multitrack` закрепляют обе дорожки, а `MultiTrackRealFixture`
 проверяет метаданные контейнера.
 
