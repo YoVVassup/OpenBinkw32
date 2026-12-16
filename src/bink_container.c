@@ -599,7 +599,7 @@ void bink_container_close(BINKSTRUCT* bink) {
     // decoder_free of that pool owns it — only release a table we allocated.
     if (bink->FrameOffsets) {
         int inPool = 0;
-        if (!bink->useFFmpeg && bink->VideoDecoder) {
+        if (bink->VideoDecoder) {
             const BINKVIDEODECODER* d = (const BINKVIDEODECODER*)bink->VideoDecoder;
             if (d->bundleData &&
                 (const u8*)bink->FrameOffsets >= d->bundleData &&

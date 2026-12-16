@@ -32,7 +32,6 @@ This file lists the main source modules and their responsibility.
 - `src/bink_info.c`: summary and info API.
 - `src/bink_stubs.c`: stub and low-level functions.
 - `src/bink_config.c`: configuration loading.
-- `src/bink_ffmpeg.c`: optional FFmpeg path.
 - `src/bink_rdft.c`, `src/bink_rdft_orig.c`: RDFT helpers.
 
 ## Headers

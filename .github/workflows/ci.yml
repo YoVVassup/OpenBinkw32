@@ -12,7 +12,7 @@ env:
   # release tag so the URL and the checksum do not move.
   FFMPEG_URL: https://github.com/mozilla/perf-automation/releases/download/FFMPEG-v7.1/ffmpeg-n7.1-latest-win64-gpl-shared-7.1.zip
   FFMPEG_SHA256: 7301589e262a43bc66243c6b3bbfe7a18664935fc9daf67a5408cfbcff87827c
-  FFMPEG_DIR: ffmpeg-n7.1-latest-win64-gpl-shared-7.1
+  FFMPEG_PACKAGE: ffmpeg-n7.1-latest-win64-gpl-shared-7.1
 
 jobs:
   # Windows is the target platform: MSVC x86 builds binkw32 and runs the tests.
@@ -36,7 +36,7 @@ jobs:
             throw "ffmpeg zip checksum $hash does not match $env:FFMPEG_SHA256"
           }
           Expand-Archive -Path $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'ffmpeg') -Force
-          $bin = Join-Path $env:RUNNER_TEMP "ffmpeg/$env:FFMPEG_DIR/bin"
+          $bin = Join-Path $env:RUNNER_TEMP "ffmpeg/$env:FFMPEG_PACKAGE/bin"
           $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding ascii -Append
           & (Join-Path $bin 'ffmpeg.exe') -hide_banner -version | Select-Object -First 1
 

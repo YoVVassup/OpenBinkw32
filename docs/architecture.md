@@ -6,7 +6,7 @@ Short overview of the code layout. For the full module list see
 ## What it is
 
 `openbinkw32` is a drop-in replacement for the original `binkw32.dll`
-(0BSD, clean room). It decodes Bink 1 (`.bik`) files and exposes the same
+(MIT, clean room). It decodes Bink 1 (`.bik`) files and exposes the same
 exports, structs and calling convention as the original DLL.
 
 ## Main flow
@@ -34,7 +34,7 @@ exports, structs and calling convention as the original DLL.
   `bink_audio_device.c`, `bink_rdft.c`.
 - Platform: `bink_ddraw.c`, `bink_thread.c`, `bink_cs.c`, `bink_timer.c`,
   `bink_config.c`, `bink_memory.c`, `bink_error.c`, `bink_info.c`,
-  `bink_stubs.c`, `bink_ffmpeg.c`.
+  `bink_stubs.c`.
 
 ## Configuration
 

@@ -7,8 +7,6 @@ BinkConfig g_binkConfig = {
     .deblocking = 0,
     .deblock_passes = 2,
     .deblock_thresh = 12,
-    .use_ffmpeg = 0,
-    .ffmpeg_codec = "",
     .format = "auto",
     .blit_mode = "10q",
     .log = 0,
@@ -46,8 +44,6 @@ void bink_config_load(BinkConfig* cfg, const char* path) {
             if (v < 4) v = 4; if (v > 20) v = 20;
             cfg->deblock_thresh = v;
         }
-        else if (strcmp(key, "use_ffmpeg") == 0) cfg->use_ffmpeg = atoi(val) ? 1 : 0;
-        else if (strcmp(key, "ffmpeg_codec") == 0) snprintf(cfg->ffmpeg_codec, sizeof(cfg->ffmpeg_codec), "%s", val);
         else if (strcmp(key, "format") == 0) snprintf(cfg->format, sizeof(cfg->format), "%s", val);
         else if (strcmp(key, "blit_mode") == 0) snprintf(cfg->blit_mode, sizeof(cfg->blit_mode), "%s", val);
         else if (strcmp(key, "log") == 0) cfg->log = atoi(val) ? 1 : 0;

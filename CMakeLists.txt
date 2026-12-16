@@ -12,13 +12,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 # Build:
 #   cmake -B build -G "Visual Studio 18 2026" -A Win32
 #   cmake --build build --config Release
-#
-# With FFmpeg support:
-#   cmake -B build -DUSE_FFMPEG=ON -DFFMPEG_DIR=D:/Git/openbinkw32/ffmpeg-install -G "Visual Studio 18 2026" -A Win32
 # ============================================================================
-
-option(USE_FFMPEG "Enable FFmpeg decoder for non-Bink formats" OFF)
-set(FFMPEG_DIR "" CACHE PATH "Path to FFmpeg installation (contains bin/, include/, lib/)")
 
 # AddressSanitizer build: instruments memory accesses to catch OOB/use-after-free/UB.
 # ASan is incompatible with /GL (whole-program optimization) and /LTCG, so those
@@ -106,11 +100,6 @@ set(SOURCES
     src/bink_config.c
 )
 
-if(USE_FFMPEG AND FFMPEG_DIR)
-    list(APPEND SOURCES src/bink_ffmpeg.c)
-    message(STATUS "FFmpeg support enabled: ${FFMPEG_DIR}")
-endif()
-
 # DLL version resource (a.b.c.d). Override with -DBINK_VERSION=... (release CI
 # derives it from the release tag).
 set(BINK_VERSION "1.0.0.0" CACHE STRING "binkw32.dll file/product version (a.b.c.d)")
@@ -189,15 +178,6 @@ target_compile_options(openbinkw32 PRIVATE /W4 /we4013 /analyze)
 # MASM object files lack SAFESEH handlers; disable SAFESEH for the 32-bit
 # DLL to avoid LNK2026/LNK1281 in Debug builds.
 target_link_options(openbinkw32 PRIVATE /SAFESEH:NO)
-
-if(USE_FFMPEG AND FFMPEG_DIR)
-    target_include_directories(openbinkw32 PRIVATE ${FFMPEG_DIR}/include)
-    target_compile_definitions(openbinkw32 PRIVATE USE_FFMPEG)
-    target_link_directories(openbinkw32 PRIVATE ${FFMPEG_DIR}/lib)
-    target_link_libraries(openbinkw32 PRIVATE
-        avformat avcodec avutil swscale swresample avfilter
-    )
-endif()
 
 set_target_properties(openbinkw32 PROPERTIES
     OUTPUT_NAME "binkw32"
@@ -337,15 +317,6 @@ target_compile_definitions(audio_correctness PRIVATE
 target_compile_options(audio_correctness PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:/W3 /WX- >)
 target_link_libraries(audio_correctness PRIVATE kernel32 user32 winmm)
 target_link_options(audio_correctness PRIVATE /SAFESEH:NO)
-if(USE_FFMPEG AND FFMPEG_DIR)
-    target_include_directories(audio_correctness PRIVATE ${FFMPEG_DIR}/include)
-    target_compile_definitions(audio_correctness PRIVATE USE_FFMPEG)
-    target_link_directories(audio_correctness PRIVATE ${FFMPEG_DIR}/lib)
-    target_link_libraries(audio_correctness PRIVATE
-        avformat avcodec avutil swscale swresample avfilter
-    )
-endif()
-
 # Rebuilds tests/fixtures/bik_{dct,rdft}_dc.bik — the committed synthetic audio
 # fixtures — from the block/container layout documented in its header. CTest
 # runs it with --check against each committed file, so the binaries stay
@@ -534,7 +505,7 @@ endif()
 # ffmpeg used as an independent audio reference. Set -DBINK_FFMPEG_EXE to the
 # executable, or -DBINK_FFMPEG_DIR to the directory that holds ffmpeg.exe
 # (<dir>/ffmpeg.exe or <dir>/bin/ffmpeg.exe). Empty = auto-detect (cache, env,
-# FFMPEG_DIR, well-known paths, then PATH).
+# well-known paths, then PATH).
 set(BINK_FFMPEG_EXE "" CACHE FILEPATH
     "ffmpeg executable used as an independent audio reference (empty = auto-detect)")
 set(BINK_FFMPEG_DIR "" CACHE PATH
@@ -565,7 +536,7 @@ if(BINK_FFMPEG_EXE AND NOT EXISTS "${BINK_FFMPEG_EXE}")
         "ffmpeg executable used as an independent audio reference (empty = auto-detect)" FORCE)
 endif()
 if(NOT BINK_FFMPEG_EXE)
-    foreach(_dir "${BINK_FFMPEG_DIR}" "$ENV{BINK_FFMPEG_DIR}" "${FFMPEG_DIR}")
+    foreach(_dir "${BINK_FFMPEG_DIR}" "$ENV{BINK_FFMPEG_DIR}")
         _bink_ffmpeg_from_dir("${_dir}" _found)
         if(_found)
             set(BINK_FFMPEG_EXE "${_found}" CACHE FILEPATH

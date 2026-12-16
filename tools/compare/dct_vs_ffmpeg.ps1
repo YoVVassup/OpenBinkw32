@@ -35,15 +35,6 @@ if (-not (Test-Path $FFmpeg)) { throw "ffmpeg not found at $FFmpeg" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Remove-Item (Join-Path $OutDir 'mismatches.log') -ErrorAction SilentlyContinue
 
-# The tool links the FFmpeg decoder when built with USE_FFMPEG, so it needs
-# those DLLs on the path. They live in the project's ffmpeg-install/bin (the
-# build tree), which is not necessarily next to the standalone ffmpeg.exe used
-# as the reference.
-$ffBin = Split-Path -Parent $FFmpeg
-$ffDlls = Join-Path $repo 'ffmpeg-install\bin'
-$oldPath = $env:PATH
-$env:PATH = "$ffDlls;$ffBin;$env:PATH"
-
 $cmpSrc = @'
 import array, sys
 def load(p):

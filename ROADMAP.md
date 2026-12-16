@@ -57,7 +57,7 @@ openbinkw32 is a clean-room reimplementation of binkw32.dll 1.0q for Windows x86
 Key findings:
 1. Technically mature: modular split, 92.92% line coverage (tools/coverage/reference.json: 10559/11363), ASan + fuzz + differential tests vs the original DLL.
 2. Main risk: differential tests (cmp8, audio_diff, cmp8_goto_keyframe, cmp_alpha) do not run in CI without the proprietary original DLL (CMakeLists.txt:410-445). CI checks only golden hashes and fixtures.
-3. LICENSE (0BSD) and docs/clean-room.md added. Legal risk reduced; GPL/LGPL references remain reference-only.
+3. LICENSE (MIT) and docs/clean-room.md added. Legal risk reduced; GPL/LGPL references remain reference-only.
 4. Heavy repository: third-party/ra2mdre00.bik is 65.6 MB, third-party/s04yr-0.bik is 4.0 MB in git; .git is 118 MB; no LFS.
 5. Monolithic functions and global state hinder growth: BinkOpen 602 lines (src/bink_lifecycle.c:302), bink_do_frame_impl 469 (src/bink_pacing.c:206), bink_container_open 374 (src/bink_container.c:152), BinkBufferOpen 314 (src/bink_ddraw.c:1369); 92 static g_* and 13 sync primitives.
 
@@ -73,7 +73,7 @@ Top 3 risks:
 - Release pipeline: .github/workflows/release.yml validates the tag, derives/accepts `a.b.c.d` version (`-DBINK_VERSION`), checks the DLL version resource, writes SHA-256 checksums for DLL and PDB, uploads a workflow artifact and publishes the DLL, PDB and checksums to the GitHub release.
 - Scheduled fuzz campaign: .github/workflows/fuzz-campaign.yml runs weekly and on manual dispatch with an ASan Release build, 2000 container iterations, 200000 bit/Huffman iterations, 50 audio-coeffs and 100 audio-decode iterations; the log is uploaded as the `fuzz-campaign` artifact.
 
-- LICENSE (0BSD) + docs/clean-room.md (method, reference-only projects, third-party material).
+- LICENSE (MIT) + docs/clean-room.md (method, reference-only projects, third-party material).
 - Oracle differential tests in private CI: .github/workflows/oracle.yml (BINK_ORIG_DLL_URL secret), CMake option BINK_REQUIRE_ORIG_DLL=ON.
 - Split long functions: BinkOpen 111 lines, bink_do_frame_impl 59, bink_container_open 35, BinkBufferOpen 111. Full CTest pass (36/36).
 - Stale docs fixed: README VS 2022, audit_tasks test count, coverage README, README structure.
@@ -105,7 +105,7 @@ Top 3 risks:
 - No network/DB/web surface; main attack surface is parsing damaged .bik files.
 - Parser protections exist: limits NumTracks <= 256, sizes <= 32767, NumFrames <= 2^20 (src/bink_container.c:235-240), frame index validation (bink_container.c:462-478); fuzz + ASan in CI.
 - 32-bit DLL builds with /SAFESEH:NO because of MASM (CMakeLists.txt comment); ASan job in CI disables leak detection (ASAN_OPTIONS: detect_leaks=0).
-- Legal: LICENSE (0BSD) and docs/clean-room.md added; GPL/LGPL references remain reference-only.
+- Legal: LICENSE (MIT) and docs/clean-room.md added; GPL/LGPL references remain reference-only.
 
 4. Testing - good (with caveat)
 - 452 TEST(), 36 CTest tests locally; coverage 93.69% (tools/coverage/reference.json), golden PCM, golden frame hashes, fixtures, fake MSS32 (tests/fake_mss32.c).
@@ -124,7 +124,7 @@ Top 3 risks:
 - DLL_PROCESS_DETACH is empty (bink_lifecycle.c:88-89) - resources are freed in BinkClose; this matches the usage model.
 
 7. Dependencies and infrastructure - acceptable
-- No runtime dependencies except system DLLs; FFmpeg is optional (USE_FFMPEG, default OFF).
+- No runtime dependencies except system DLLs. FFmpeg is used only as an external test oracle for cross-checks, not linked into the DLL.
 - CMake 3.28+, MSVC x86 required (MASM in src/*.asm, inline asm in bink_rdft.c).
 - CI: GitHub Actions, checkout@v5, upload-artifact@v5, FFmpeg 7.1 pinned with SHA256 (.github/workflows/ci.yml:10-14).
 - Hardcoded paths: CMakeLists.txt:413-414 (E:/Git/Proxy_Bink32w/...), CMakeLists.txt:529 (E:/Converted_BIK/third-party), tools/bench/run_bench.sh:26, tools/compare/dct_vs_ffmpeg.ps1:19, tools/run_cmp8_all.sh:4. Works locally but hurts portability.
@@ -132,8 +132,8 @@ Top 3 risks:
 
 8. Documentation and DX - acceptable
 - README.md (RU+EN), CONTRIBUTING.md, docs/MODULE_MAP.md, docs/abi.md (148 lines, 83 exports), docs/benchmarks.md, docs/fpu-precision.md, docs/audit_tasks.md.
-- Mismatches: README.md and CONTRIBUTING.md now agree on VS 2022/17; audit_tasks.md updated to 454 TEST(); the stale Agent.md reference in tools/coverage/README.md is gone.
-- LICENSE (0BSD) and docs/clean-room.md added.
+- Mismatches: README.md and CONTRIBUTING.md now agree on VS 2022/17; audit_tasks.md updated to 417 TEST(); the stale Agent.md reference in tools/coverage/README.md is gone.
+- LICENSE (MIT) and docs/clean-room.md added.
 
 9. Process and repository hygiene - acceptable
 - 221 commits, one author; mixed messages: Add(27), Fix(24), ROADMAP, Blit, coverage: etc. - not Conventional Commits, but meaningful.

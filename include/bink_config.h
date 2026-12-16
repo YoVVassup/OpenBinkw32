@@ -10,8 +10,6 @@ typedef struct {
     int deblocking;
     int deblock_passes;
     int deblock_thresh;
-    int use_ffmpeg;
-    char ffmpeg_codec[64];
     char format[32];
     char blit_mode[16];
     int log;              /* 1 = write bink.log (env BINK_LOG=1 also enables) */

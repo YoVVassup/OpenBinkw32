@@ -21,7 +21,7 @@ BEGIN
             VALUE "FileDescription", "OpenBinkw32 - Bink Video Decoder"
             VALUE "FileVersion", "@BINK_VERSION@"
             VALUE "InternalName", "binkw32"
-            VALUE "LegalCopyright", "Public Domain"
+            VALUE "LegalCopyright", "Copyright (c) 2026 YoWassup <yowassup1992@gmail.com>"
             VALUE "OriginalFilename", "binkw32.dll"
             VALUE "ProductName", "OpenBinkw32"
             VALUE "ProductVersion", "@BINK_VERSION@"

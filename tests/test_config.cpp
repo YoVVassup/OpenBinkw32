@@ -67,16 +67,12 @@ TEST(Config, LoadBasicKeys) {
         "deblocking=1\n"
         "deblock_passes=3\n"
         "deblock_thresh=7\n"
-        "use_ffmpeg=1\n"
-        "ffmpeg_codec=bink\n"
         "format=yuv420p\n");
     BinkConfig c = freshConfig();
     bink_config_load(&c, ini.get());
     EXPECT_EQ(c.deblocking, 1);
     EXPECT_EQ(c.deblock_passes, 3);
     EXPECT_EQ(c.deblock_thresh, 7);
-    EXPECT_EQ(c.use_ffmpeg, 1);
-    EXPECT_STREQ(c.ffmpeg_codec, "bink");
     EXPECT_STREQ(c.format, "yuv420p");
 }
 
@@ -134,15 +130,15 @@ TEST(Config, LoadUnknownKeyIgnored) {
 }
 
 TEST(Config, LoadStringTruncation) {
-    // ffmpeg_codec is a fixed buffer; long value must be truncated safely.
+    // format is a fixed buffer; long value must be truncated safely.
     BinkConfig c = freshConfig();
     std::string longVal(1000, 'x');
-    std::string content = "ffmpeg_codec=" + longVal + "\n";
+    std::string content = "format=" + longVal + "\n";
     TempIni ini("cfg_longstr.ini", content.c_str());
     bink_config_load(&c, ini.get());
     // Should be truncated to buffer size - 1
-    EXPECT_LT(strlen(c.ffmpeg_codec), sizeof(c.ffmpeg_codec));
-    EXPECT_EQ(c.ffmpeg_codec[0], 'x');
+    EXPECT_LT(strlen(c.format), sizeof(c.format));
+    EXPECT_EQ(c.format[0], 'x');
 }
 
 TEST(Config, LoadCrlfLineEndings) {
@@ -178,7 +174,6 @@ TEST(Config, DefaultsAreSane) {
     EXPECT_EQ(g_binkConfig.deblocking, 0);
     EXPECT_EQ(g_binkConfig.deblock_passes, 2);
     EXPECT_EQ(g_binkConfig.deblock_thresh, 12);
-    EXPECT_EQ(g_binkConfig.use_ffmpeg, 0);
     EXPECT_STREQ(g_binkConfig.format, "auto");
     EXPECT_STREQ(g_binkConfig.blit_mode, "10q");
     EXPECT_EQ(g_binkConfig.log, 0);

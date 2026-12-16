@@ -3001,8 +3001,7 @@ TEST(BinkOpenAlloc, PreloadOomFailsOpenLikeOrig) {
 // failing in bink_thread_spawn frees the package and returns NULL, and
 // BinkOpen unwinds through BinkClose exactly like orig (:14665). The
 // CreateThread import of THIS module (binkw32.c is compiled into the test
-// exe) is IAT-swapped for the duration of one open — same technique as
-// test_ffmpeg.cpp's av_frame_get_buffer failure.
+// exe) is IAT-swapped for the duration of one open.
 // ============================================================================
 
 static DWORD WINAPI FailCreateThread(LPSECURITY_ATTRIBUTES sa, SIZE_T st,

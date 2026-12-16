@@ -1,363 +1,304 @@
 # openbinkw32
 
-Чистовая реимплементация `binkw32.dll` 1.0q (RAD Game Tools Bink Video) на C11.
-Drop-in замена: читает и декодирует Bink-видео, совместима по API с оригинальной
-DLL, без внешних зависимостей (только KERNEL32/USER32/WINMM/GDI32).
+**English** | [Русский](README.ru.md)
 
-## English
+[![CI](https://github.com/YoVVassup/OpenBinkw32/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/YoVVassup/OpenBinkw32/actions/workflows/ci.yml)
+[![Oracle differential tests](https://github.com/YoVVassup/OpenBinkw32/actions/workflows/oracle.yml/badge.svg?branch=master)](https://github.com/YoVVassup/OpenBinkw32/actions/workflows/oracle.yml)
+[![Fuzz campaign](https://github.com/YoVVassup/OpenBinkw32/actions/workflows/fuzz-campaign.yml/badge.svg?branch=master)](https://github.com/YoVVassup/OpenBinkw32/actions/workflows/fuzz-campaign.yml)
+[![Performance](https://github.com/YoVVassup/OpenBinkw32/actions/workflows/perf.yml/badge.svg?branch=master)](https://github.com/YoVVassup/OpenBinkw32/actions/workflows/perf.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Platform: Win32 x86](https://img.shields.io/badge/platform-Win32%20x86-lightgrey.svg)](#requirements)
 
-openbinkw32 is a clean-room reimplementation of `binkw32.dll` 1.0q (RAD Game Tools
-Bink Video) in C11. It is a drop-in replacement: it reads and decodes Bink video,
-matches the original DLL API, and has no external dependencies (only
-KERNEL32/USER32/WINMM/GDI32).
+Clean-room reimplementation of `binkw32.dll` 1.0q (RAD Game Tools Bink Video)
+in C11 and MASM for Windows x86. It is a drop-in replacement: it reads and
+decodes Bink 1.x `.bik` files, matches the original DLL ABI (83 exports), and
+links no third-party runtime libraries. The shipped DLL uses only Windows
+system DLLs and the static MSVC CRT (`/MT`).
 
-Build with Visual Studio 2022 (MSVC 17) or later and CMake 3.28+:
+## Features
+
+- Bink 1.x video decoding: DCT/IDCT, motion vectors, Huffman/VLC bitstreams,
+  dirty rectangles, scaling, grayscale and alpha planes, deblocking filter.
+- Bit-exact YUV→RGB blitting for supported pixel formats and surfaces, plus
+  `BinkBuffer*` and DirectDraw/GDI fallbacks.
+- RDFT and DCT audio decoding with bit-exact PCM output, multiple audio tracks,
+  pending audio writes, and waveOut, DirectSound and Miles (`MSS32.DLL`) output.
+- Original 1.0q behaviour preserved for frame pacing, frame skipping, seeking
+  (`BinkGoto` to keyframes), error strings and summary/stat slots.
+- No external dependencies in the DLL itself. FFmpeg and GoogleTest are only
+  needed for test cross-checks; the DLL contains no FFmpeg decoder.
+
+See `docs/abi.md` for the export list, `docs/architecture.md` for the module
+layout and `docs/MODULE_MAP.md` for a one-line map of every module.
+
+## Requirements
+
+- Windows with Visual Studio 2022 (MSVC 17) or newer, x86 (Win32) toolset and
+  MASM (`ml.exe`).
+- CMake 3.28 or newer and a `Win32` generator configuration.
+- Python 3 is optional: it is used by the generated multi-track CTest fixture.
+- Optional: `MSS32.DLL` for the Miles audio path; FFmpeg only for test
+  cross-checks of audio and frames; the original `binkw32_1.0q.dll` for
+  differential tests (proprietary, not included).
+
+## Build
 
 ```powershell
 cmake -B build -G "Visual Studio 17 2022" -A Win32
 cmake --build build --config Release
 ```
 
-Run all tests:
+Outputs:
+
+- `build\bin\Release\binkw32.dll` — the drop-in DLL.
+- `build\bin\Release\binkw32.pdb` — debug symbols matching that DLL.
+
+Release keeps `/O2 /GL` and `/LTCG`, but also emits symbols (`/Zi` + `/DEBUG`,
+`/OPT:REF /OPT:ICF`) so OpenCppCoverage and debuggers can resolve functions and
+source lines. Only the file name `binkw32.pdb` is stored in the DLL
+(`/PDBALTPATH`). The version resource is generated from
+`src/version_info.rc.in` by CMake; the default version is `1.0.0.0` and can be
+changed with `-DBINK_VERSION=a.b.c.d` (each part must be ≤ 65535).
+
+Key CMake options:
+
+| Option | Default | Purpose |
+|---|---|---|
+| `BUILD_TESTS` | `ON` | Build GTest suites and register CTest tests |
+| `ENABLE_ASAN` | `OFF` | Build with MSVC AddressSanitizer |
+| `BINK_VERSION` | `1.0.0.0` | DLL file/product version in `a.b.c.d` form |
+| `BINK_ORIG_DLL` | empty | Path to the original `binkw32_1.0q.dll` |
+| `BINK_REQUIRE_ORIG_DLL` | `OFF` | Fail configure if the original DLL is missing |
+| `BINK_FFMPEG_EXE` / `BINK_FFMPEG_DIR` | auto-detect | FFmpeg executable for cross-checks |
+| `BINK_REQUIRE_FFMPEG` | `OFF` | Fail configure if FFmpeg is missing |
+| `BUILD_LIBFUZZER` | `OFF` | Build the clang-cl libFuzzer container harness |
+
+## Install
+
+Replace the original `binkw32.dll` in the game folder with this
+`binkw32.dll`. The DLL uses the static CRT and does not need VCRUNTIME140 or
+`api-ms-win-crt-*`. Copy `binkw32.pdb` too if you want readable crash dumps or
+coverage attribution. Optional configuration and logging work is done through
+`binkw32.ini` beside the DLL (see below).
+
+## Tests
+
+CTest drives all tests. With `BUILD_TESTS=ON` (default) from `build\`:
 
 ```powershell
-cd build
 ctest -C Release --output-on-failure
 ```
 
-## Сборка
+There are six GTest executables, each in its own process because waveOut,
+DirectSound, DirectDraw and the Bink sound system latch process-wide state:
 
-Требуется Visual Studio 2022 (MSVC 17) или новее, компонент C/C++, и CMake ≥ 3.28.
-
-```powershell
-cmake -B build -G "Visual Studio 17 2022" -A Win32
-cmake --build build --config Release
-```
-
-Результат: `build\bin\Release\binkw32.dll` и `build\bin\Release\binkw32.pdb`.
-Release остаётся оптимизированным (`/O2 /GL`, линковка `/LTCG`), но собирается с
-символами (`/Zi` + `/DEBUG`): без `binkw32.pdb` рядом с DLL OpenCppCoverage не
-разложит строки по `src/`, а отладчик не покажет имена функций. Дед-стрип при
-этом сохранён (`/OPT:REF` + `/OPT:ICF`), а в саму DLL записывается только имя
-`binkw32.pdb` (`/PDBALTPATH`), без абсолютного пути сборки.
-
-## Тестирование
-
-Восемь независимых бинарников (каждый — отдельный процесс, потому что
-устройства waveOut/DirectSound/DirectDraw и sound-драйвер Bink —
-process-wide одноразовые переключатели):
-
-| Бинарник | Что проверяет |
+| Binary | What it covers |
 |---|---|
-| `openbinkw32_tests` | Unit-тесты. Исходники компилируются напрямую, без DLL. Внутренние алгоритмы: контейнер, blit, bitstream, Huffman, RDFT, VLC, декодер видео. |
-| `openbinkw32_apitests` | API через `LoadLibraryA` + `GetProcAddress`. Экспорты DLL, waveOut-вывод, Miles-загрузчик (fake MSS32.DLL). |
-| `openbinkw32_realtests` | DirectSound / DirectDraw на живом оборудовании. Пропускаются на WDDM/виртуалках без устройств. |
-| `openbinkw32_nolat` | Miles-загрузчик против `MSS32.DLL` без `_AIL_digital_latency@4`: fallback на 64-мс заглушку и скриптованные отказы `memAlloc`. Своя копия DLL и свой `MSS32.DLL`. |
-| `openbinkw32_csrace` | Гонка первого обращения к аудио-CS: K потоков одновременно вызывают `BinkSetSoundOnOff(b, 0)`. |
-| `openbinkw32_miles` | Miles-вывод: реальный `.bik` через fake MSS32.DLL — декодированный PCM доходит до `_AIL_load_sample_buffer` без искажений, в том числе для 8-битной дорожки (масштабирование s16-кольца в u8). Свой процесс: sound-драйвер ставится один раз на процесс. |
-| `test_dll_api` | Смоук загрузчика: `LoadLibraryA("binkw32.dll")`, резолв экспортов по имени и ординалу, открытие файла. |
-| `test_bink_player` | Декодирование реального `.bik` через DLL, покадровый прогон. |
+| `openbinkw32_tests` | 474 GTest cases (417 `TEST`, 57 `TEST_F`) compiled from the sources directly. Container, bitstream, Huffman, VLC, video decoder, blit, RDFT, audio, golden frames/PCM, config and scale-switch tests. |
+| `openbinkw32_apitests` | Public API through `LoadLibraryA` + `GetProcAddress`, exports, waveOut output, Miles loader with the fake `MSS32.DLL`. |
+| `openbinkw32_realtests` | Live DirectSound and DirectDraw devices; skips on machines without usable devices. |
+| `openbinkw32_nolat` | Miles loader against `MSS32.DLL` without `_AIL_digital_latency@4`: 64 ms fallback and scripted `memAlloc` failures. |
+| `openbinkw32_csrace` | First-touch race on the audio critical section (`BinkSetSoundOnOff` from several threads). |
+| `openbinkw32_miles` | Real `.bik` through the fake `MSS32.DLL`: decoded PCM reaches `_AIL_load_sample_buffer`, including an 8-bit track. |
 
-Запуск всех через CTest:
+Two harness tools are also registered with CTest when the fixtures exist:
 
-```powershell
-cd build
-ctest -C Release --output-on-failure
-```
+- `test_dll_api` loads `binkw32.dll`, resolves exports by name and ordinal, and
+  opens a `.bik` file.
+- `test_bink_player` decodes a short frame window from a real `.bik` through
+  the DLL.
+
+CTest also registers `audio_correctness` checks (API and internal PCM digests),
+`audio_crosscheck_*` against committed golden PCM, `make_audio_fixtures_*`
+generator checks, the generated `multitrack_fixture` check, and FFmpeg
+`audio_vs_ffmpeg_*` checks when FFmpeg is available. Locally with FFmpeg and
+without the original DLL that is 37 tests; `audio_diff_ra2mdre00`,
+`audio_diff_s04yr` and `cmp8_goto_keyframe` add 3 more when
+`BINK_ORIG_DLL` points to the original DLL. The audio checks verify both the
+public track path and the internal decoder path, including bit-exact golden
+PCM and FNV-1a digests for the large real files.
 
 ### AddressSanitizer
 
-Отдельная сборка с MSVC ASan (`/fsanitize=address`) ловит выходы за границы,
-use-after-free и перекрывающиеся `memcpy`. ASan несовместим с `/GL`/`/LTCG`
-(в этой сборке они отключаются); рантайм ASan копируется рядом с тестовыми
-бинарниками автоматически:
+MSVC ASan (`/fsanitize=address`) is supported for a separate build. It catches
+out-of-bounds accesses, use-after-free and overlapping `memcpy`; `/GL` and
+`/LTCG` are disabled in that build and the ASan runtime is copied next to the
+test executables automatically:
 
 ```powershell
 cmake -B build-asan -G "Visual Studio 17 2022" -A Win32 -DENABLE_ASAN=ON
 cmake --build build-asan --config Release
-cd build-asan
-ctest -C Release --output-on-failure -R "^(openbinkw32_tests|openbinkw32_apitests|openbinkw32_realtests|openbinkw32_nolat|openbinkw32_csrace)$"
+ctest --test-dir build-asan -C Release --output-on-failure `
+  -R "^(openbinkw32_tests|openbinkw32_apitests|openbinkw32_realtests|openbinkw32_nolat|openbinkw32_csrace)$"
 ```
 
-Два теста `HugeHeight*` пропускаются под ASan: 32-битный процесс не может
-зарезервировать shadow-память под их многогигабайтные запросы.
+Under ASan the two `HugeHeight*` tests are skipped because a 32-bit process
+cannot reserve their multi-gigabyte shadow-memory requests. LeakSanitizer
+(`detect_leaks`) is not supported by MSVC ASan on Win32; leaks are checked by
+allocation counters in the tests (`g_alloc_live`, `g_wave_alloc_live`).
 
-Поиск утечек (LSan, `detect_leaks`) не поддерживается MSVC ASan на Win32:
-рантайм печатает `detect_leaks is not supported on this platform`. Поэтому
-`ASAN_OPTIONS` не задаёт `detect_leaks`, а утечки ловят счётчики аллокаций
-в тестах (`g_alloc_live` в `test_bink_container.cpp`, `g_wave_alloc_live` в
-`test_audio_output.cpp`).
-
-Обычный прогон `tools\ci.ps1` теперь выполняет обе фазы — Release + полный
-ctest и ASan + все тестовые бинарники (unit, API, real-file, no-latency, CS-race;
-только `test_bink_player` и `test_dll_api` остаются вне гейта), — поэтому
-регрессии памяти ловятся автоматически:
+`tools\ci.ps1` runs the Release phase and the ASan gate locally:
 
 ```powershell
-.\tools\ci.ps1            # Release-тесты + ASan-гейт
-.\tools\ci.ps1 -SkipAsan  # только Release (быстрый локальный прогон)
-.\tools\ci.ps1 -Asan      # только ASan-гейт
+.\tools\ci.ps1 -SkipAsan                 # Release build + full CTest
+.\tools\ci.ps1                          # Release + ASan phases
+.\tools\ci.ps1 -Asan                     # ASan gate only
+.\tools\ci.ps1 -Generator "Visual Studio 17 2022"
 ```
 
-Или по отдельности (из `build\tests\Release\`):
+### Audio and golden checks
+
+`tools/compare/audio_correctness.c` checks the decoder three ways:
+
+- `--api` follows the public API (`BinkOpenTrack` + `BinkGetTrackData`) and
+  hashes the PCM an application receives. It only sees tracks that pass the
+  `0x8000` open gate, so DCT tracks are rejected there.
+- `--internal` walks the container's audio packets and calls the internal
+  decoder directly, hashing every decoded sample. This is the only path for
+  DCT tracks.
+- `--dump OUT.pcm` writes interleaved s16le PCM (only with `--internal` and
+  `--track N`).
+
+Committed `tests/golden/*.pcm` files are byte-for-byte reference output from
+the original DLL (or derived from coefficients for synthetic fixtures).
+`AudioGolden.*` verifies the synthetic fixtures; `AudioGoldenRealContent.*`
+pins FNV-1a digests, sample counts, rates, channel counts and transform kinds
+for `ra2mdre00.bik` and `s04yr-0.bik`.
+
+### Differential checks against the original DLL
+
+`cmp8` compares frames, dirty rects and stat slots byte-for-byte against the
+original 1.0q DLL. On passing fixtures it must print `checked 1657 combos,
+0 failed` (448 static combos, 600 multiframe, 609 from-memory). `audio_diff`
+compares decoded PCM track-by-track and must report bit-exact output.
+`tools/compare/frame_dump.c` and `frame_oracle.py` compare frames against
+FFmpeg.
+
+Usage:
 
 ```powershell
-.\openbinkw32_tests.exe
-.\openbinkw32_apitests.exe
-.\openbinkw32_realtests.exe
+cmake --build build --config Release --target cmp8 audio_diff
+.\build\Release\audio_diff.exe .\build\bin\Release\binkw32.dll `
+    third-party\s04yr-0.bik $env:BINK_ORIG_DLL
+.\build\Release\cmp8.exe .\build\bin\Release\binkw32.dll `
+    third-party\ra2mdre00.bik $env:BINK_ORIG_DLL
 ```
 
-Игрок:
+Known `cmp8` exceptions (`bik_gray_flag.bik`, `bik_rdft_dc.bik`,
+`bik_dct_dc.bik`) are documented in `docs/audit_tasks.md`; they come from the
+original DLL reading uninitialized memory or crashing during probing, not from
+our decoder. `tools/compare/run_corpus.sh` runs `cmp8` across a directory of
+files. `tools/compare/make_multitrack_fixture.py` builds a 2-track fixture from
+`third-party/s04yr-0.bik`: the real stereo 22050 Hz track plus a distinct mono
+44100 Hz RDFT track. `tests/multitrack_fixture.cmake` runs it in CTest and
+checks that both tracks decode with different metadata and PCM. A real
+original multi-track recording is not in the repository.
 
-```powershell
-cd build\Release
-.\test_bink_player.exe "E:\Git\openbinkw32\third-party\ra2mdre00.bik" 120
-```
+## Workflows
 
-### Аудио: golden PCM и audio_correctness
-
-`tools/compare/audio_correctness.c` — утилита для проверки аудио-декодера:
-
-- `--api` — ходит через публичный API (`BinkOpenTrack` + `BinkGetTrackData`),
-  хэширует PCM, который получает приложение. Видит только треки, проходящие
-  gate `0x8000` (DCT-треки отклоняются).
-- `--internal` — читает аудио-пакеты из контейнера напрямую и гонит их
-  через `bink_audio_*`, хэширует все декодированные сэмплы. Единственный путь
-  для DCT-треков.
-- `--dump OUT.pcm` — записывает сырой interleaved s16le поток (только с
-  `--internal` и `--track N`).
-
-Закоммиченные golden PCM-файлы (`tests/golden/*.pcm`) — эталонный вывод
-оригинальной DLL, проверенный `audio_diff` (bit-exact). C++-тесты
-`AudioGolden.*` в `openbinkw32_tests` сверяют декодер с ними байт-в-байт.
-
-Для реальных роликов PCM слишком большой (~21 МБ на `ra2mdre00.bik`), поэтому
-`AudioGoldenRealContent.*` пинят FNV-1a дайджест, число сэмплов, rate, число
-каналов и тип трека вместо самих файлов. Дайджест покрывает каждый сэмпл —
-сверка остаётся бит-в-бит, без допуска. Значения сняты `audio_correctness
---internal` и подтверждены `audio_diff` против orig 1.0q
-(10 522 260 + 740 880 сэмплов, bit-exact).
-
-```powershell
-cmake --build build --config Release --target openbinkw32_tests
-cd build\tests\Release
-.\openbinkw32_tests.exe --gtest_filter="AudioGolden*"
-```
-
-### CI (GitHub Actions)
-
-Workflow `.github/workflows/ci.yml` запускает три джобы:
-
-- **build-test** (windows-2022): сборка Release, полный `ctest` (включая
-  golden PCM-тесты и audio_diff при наличии orig DLL).
-- **asan** (windows-2022): сборка Release с `/fsanitize=address`, запуск
-  unit + API + Miles + CS-race + test_dll_api + test_bink_player под ASan.
-- **fuzz-smoke**: сборка Debug, фаззинг-смоук на закоммиченных фикстурах,
-  проверка `audio_correctness` на всех committed `.bik`.
-
-> **Примечание:** `cmp8` и `audio_diff` требуют оригинальную `binkw32_1.0q.dll`
-> (проприетарная), поэтому в публичном CI пропускаются. Локально запускаются
-> при наличии DLL по стандартным путям или через `BINK_ORIG_DLL`.
->
-> Для приватного CI есть отдельный workflow `.github/workflows/oracle.yml`:
-> разместите DLL в asset приватного релиза этого репозитория и задайте
-> секрет `BINK_ORIG_DLL_URL` — API-ссылку на asset
-> (`https://api.github.com/repos/<owner>/<repo>/releases/assets/<id>`;
-> для приватного релиза обычная ссылка `/releases/download/...` даёт 404).
-> Необязательный секрет `BINK_ORIG_DLL_SHA256` проверяет хеш DLL. Токен
-> `BINK_ORIG_DLL_TOKEN` нужен только для внешнего URL; по умолчанию берётся
-> `GITHUB_TOKEN`. Тогда job `oracle-diff` скачивает DLL, собирает `cmp8` и
-> `audio_diff` и запускает `audio_diff_ra2mdre00`, `audio_diff_s04yr` и
-> `cmp8_goto_keyframe` с `-DBINK_REQUIRE_ORIG_DLL=ON`. Без
-> `BINK_ORIG_DLL_URL` job пропускается. Локально: `-DBINK_ORIG_DLL=<path>
-> -DBINK_REQUIRE_ORIG_DLL=ON`.
->
-> Раз в неделю (и вручную через `workflow_dispatch`) workflow также гоняет
-> `cmp8` и `audio_diff` по всему корпусу: закоммиченные `third-party/*.bik`
-> и `bik_alpha_real.bik`, сгенерированный multi-track файл
-> (`tools/compare/make_multitrack_fixture.py`: реальная стерео-дорожка 22050 Гц
-> из `s04yr-0.bik` и отдельная моно 44100 Гц RDFT-дорожка) плюс `.bik` из zip-архива по секрету
-> `BINK_CORPUS_URL` (необязательные `BINK_CORPUS_SHA256` и
-> `BINK_CORPUS_TOKEN`, по умолчанию `GITHUB_TOKEN`). Лог сохраняется
-> артефактом `parity-results`.
-
-Раз в неделю, по воскресеньям в 04:00 UTC (и вручную через `workflow_dispatch`),
-workflow `.github/workflows/fuzz-campaign.yml` собирает `fuzz` с ASan в Release
-и запускает длинную fuzz-кампанию: `--fuzz-container` — 2000 итераций,
-`--fuzz-bits` и `--fuzz-huffman` — по 200000, `--fuzz-audio-coeffs` — 50,
-`--fuzz-audio-decode` — 100. Полный лог пишется в `fuzz-logs/campaign.log`
-и загружается артефактом `fuzz-campaign`.
-
-### Релиз DLL
-
-Релиз запускается вручную в GitHub Actions: **Actions → Release → Run workflow**.
-Вход `tag` (обязательный) задаёт тег будущего релиза, например `v1.0.0`.
-Вход `version` (необязательный) задаёт версию DLL в формате `a.b.c.d`.
-Без него версия берётся из цифр тега: `v1.2.3` даёт `1.2.3.0`.
-Каждая часть версии должна быть не больше 65535.
-
-Workflow собирает `openbinkw32` (Win32, Release, статический CRT), проверяет
-версию в ресурсе DLL и падает при расхождении. В артефакт `binkw32-<tag>`
-и в GitHub Release входят:
-
-- `binkw32.dll` — собранная DLL;
-- `binkw32.pdb` — отладочные символы к этой DLL;
-- `checksums.txt` — SHA-256 для DLL и PDB.
-
-### Сравнение с оригиналом (cmp8)
-
-`tools/compare/` содержит утилиты для байт-в-байт сверки с orig 1.0q
-(`E:\` или `I:\Git\Proxy_Bink32w\Real\binkw32_1.0q.dll` — берётся первый
-существующий; другой путь — через `-OrigDll`/`BINK_ORIG_DLL`). На проходных
-фикстурах ключевой прогон — 1657 проверок: 448 статических (8 open ×
-[6 surface × 8 copy + YV12 × 8]), 600 multiframe (300 goto-кадров ×
-[rects + байт-в-байт]) и 609 frommem (300 кадров × [rects + байт-в-байт] +
-9 stat-слотов):
-
-```
-video 800x600  buf 1664x2464
-multiframe: 300 goto frames checked, 0 bad
-frommem: 300 goto frames + 9 stat slots checked, 0 bad
-
-checked 1657 combos, 0 failed
-```
-
-Регрессия: на проходных фикстурах **cmp8 должен давать 1657/1657,
-0 failed.** Известные исключения (`bik_gray_flag.bik`, `bik_rdft_dc.bik`)
-описаны в `docs/audit_tasks.md`, раздел **Known cmp8 limitations**.
-
-### Дифференциальный оракул против FFmpeg (frame_oracle)
-
-`tools/compare/frame_dump.c` и `tools/compare/frame_oracle.py` сверяют наш
-декодер с FFmpeg покадрово по CRC на закоммиченных фикстурах
-(`third-party/ra2mdre00.bik`, `third-party/s04yr-0.bik`).
-
-Сборка `frame_dump` (обычная конфигурация, без FFmpeg):
-
-```powershell
-cmake -B build -G "Visual Studio 17 2022" -A Win32
-cmake --build build --config Release --target frame_dump
-```
-
-Запуск (требуется `ffmpeg.exe`; путь через `--ffmpeg` или переменную `FFMPEG`):
-
-```powershell
-$env:FFMPEG = "C:\path\to\ffmpeg.exe"
-python tools\compare\frame_oracle.py build\Release\binkw32.dll `
-    third-party\s04yr-0.bik build\Release\frame_dump.exe
-```
-
-Ожидаемый результат — `checked N frames, 0 mismatches`. Временные файлы
-удаляются автоматически (сохранить — `--keep-temp`); ограничить число кадров —
-`--max-frames N`.
-
-## Логирование
-
-По умолчанию лог выключен (оригинал не пишет лог-файл; наши ~124 сайта
-`fprintf` дали бы ~752K строк и замедлили декод в 4–14 раз).
-
-Включить переменной окружения:
-
-```powershell
-$env:BINK_LOG = "1"
-```
-
-Пишет `bink.log` рядом с запускаемым EXE (fallback — рабочая директория).
-
-## Конфигурация (`binkw32.ini`)
-
-Файл рядом с DLL. Секция `[openbinkw32]`:
-
-| Ключ | По умолч. | Описание |
+| Workflow | Trigger | What it does |
 |---|---|---|
-| `deblocking` | `0` | Фильтр деблокинга: 0=выкл, 1=вкл (иногда ухудшает banding) |
-| `deblock_passes` | `2` | Число проходов деблокинга (1–3) |
-| `deblock_thresh` | `12` | Порог деблокинга (4–20, выше = сильнее) |
-| `use_ffmpeg` | `1` | Использовать FFmpeg-декодер (если собран с `USE_FFMPEG`) |
-| `format` | `auto` | `auto` — определять по заголовку, `bink` — только Bink |
-| `blit_mode` | `10q` | Конверсия YUV→RGB: `10q` (binkw32 1.0q) или `27g` (2.7g + dither) |
+| `.github/workflows/ci.yml` | Push to `master`, pull request | Build Release with pinned FFmpeg 7.1 and run full CTest (`build-test`); Release ASan build and tests (`asan`); clang-cl libFuzzer container run (`libfuzzer`); Debug fuzz smoke on committed fixtures (`fuzz-smoke`). |
+| `.github/workflows/oracle.yml` | Push, PR, weekly Monday 03:00 UTC, manual | With `BINK_ORIG_DLL_URL`: builds `cmp8`/`audio_diff` and runs the three oracle CTest tests on push/PR. On schedule and manual runs it also runs `cmp8` and `audio_diff` over `third-party/*.bik`, `bik_alpha_real.bik`, the generated 2-track fixture, and `.bik` files from an optional zip at `BINK_CORPUS_URL`. Logs are uploaded as `parity-results`. Without the secret it skips green. |
+| `.github/workflows/perf.yml` | Weekly Monday 03:00 UTC, manual | Benchmarks `bench_decode` on `third-party/s04yr-0.bik` (252 frames, surface 10) and fails below 50 fps. |
+| `.github/workflows/fuzz-campaign.yml` | Weekly Sunday 04:00 UTC, manual | Builds Release with ASan and runs 2000 container iterations, 200000 bitstream iterations, 200000 Huffman iterations, 50 audio-coefficient iterations and 100 audio-decode iterations. The log is uploaded as `fuzz-campaign` (`fuzz-logs/campaign.log`). |
+| `.github/workflows/release.yml` | Manual `workflow_dispatch` | Takes a required `tag` and optional `version` in `a.b.c.d` form (default derived from tag digits, e.g. `v1.2.3` → `1.2.3.0`). Builds the Win32 Release DLL, checks the version resource, writes SHA-256 for DLL and PDB, uploads the `binkw32-<tag>` artifact and publishes a GitHub Release with `binkw32.dll`, `binkw32.pdb` and `checksums.txt`. |
 
-## Структура проекта
+Secrets and variables for optional workflows:
+
+- `BINK_ORIG_DLL_URL` — URL of the original DLL (for private release assets use
+  the API asset URL). Optional: `BINK_ORIG_DLL_SHA256`, `BINK_ORIG_DLL_TOKEN`
+  (defaults to `GITHUB_TOKEN`).
+- `BINK_CORPUS_URL` — optional URL of a zip archive with extra `.bik` files for
+  the weekly oracle corpus. Optional: `BINK_CORPUS_SHA256`, `BINK_CORPUS_TOKEN`.
+- `FUZZ_ASAN` repository variable — set to `1` to make the CI fuzz-smoke job
+  build with ASan.
+
+The repository is private, so GitHub Actions usage for private repositories
+draws from the plan's monthly included compute allowance. See GitHub's
+Actions billing documentation for current limits and rates.
+
+## Configuration and logging
+
+`binkw32.ini` is read from the folder containing the DLL. The `[openbinkw32]`
+section accepts:
+
+| Key | Default | Notes |
+|---|---|---|
+| `deblocking` | `0` | Non-zero enables the deblocking filter. |
+| `deblock_passes` | `2` | Clamped to 1–3. |
+| `deblock_thresh` | `12` | Clamped to 4–20; higher is stronger. |
+| `blit_mode` | `10q` | `10q` = original 1.0q conversion; `27g` = 2.7g conversion with dither tables. |
+| `simd` | `auto` | `auto`, `off`, `sse2`, `sse41` or `avx2`. |
+| `log` | `0` | `1` enables `bink.log`; `BINK_LOG=1` enables it too. |
+
+Logging is off by default because the original DLL
+writes no log and logging adds overhead (~124 `fprintf` sites). When enabled,
+`bink.log` is written next to the executable (falling back to the working
+directory).
+
+## Performance
+
+`tools/bench/bench_decode.c` measures maximum-speed decode (and optional blit)
+throughput for any `binkw32` build. Numbers on an Intel Core i3-10100 / Windows
+10, MSVC 19.44 Release:
+
+| File | openbinkw32 decode-only | original 1.0q decode-only | openbinkw32 decode+blit | original 1.0q decode+blit |
+|---|---:|---:|---:|---:|
+| `bik_gray_flag.bik` (320x240) | 79.8 fps | 93.5 fps | 78.5 fps | 68.5 fps |
+| `s04yr-0.bik` (800x600) | 68.9 fps | 68.9 fps | 68.9 fps | 34.5 fps |
+
+These are indicative measurements, not a benchmark suite; details and
+reproduction commands are in `docs/benchmarks.md`. The CI performance gate
+requires at least 50 fps on `s04yr-0.bik`.
+
+## Project structure
 
 ```
-include/            Публичные заголовки (binkw32.h — структуры, флаги, константы)
-                    и модульные заголовки bink_*.h
-src/                Реализация
-  binkw32.c         Остальной API и общее состояние
-  bink_lifecycle.c  DllMain, BinkOpen/BinkOpenWithOptions, BinkClose
-  bink_container.c  Парсер заголовка Bink (.bik), треки, FrameOffsets
-  bink_video.c      Вход в декодирование кадра, YUV-плоскости, серый кадр
-  bink_video_decoder.c  Декодер видео: DCT/IDCT, motion vectors, Huffman/VLC
-  bink_blit.c       Конверсия YUV→RGB, масштабирование, dither
-  bink_deblock.c    Деблокинг
-  bink_pacing.c     Пейсинг, пропуск кадров, таймер
-  bink_audio.c      Декодер аудио: DCT/RDFT, бандлы, квантизация
-  bink_audio_state.c    Состояние аудио-дорожек
-  bink_audio_pending.c  Отложенный аудио-вывод (кольцевой буфер)
-  bink_audio_device.c   Вывод звука: waveOut, DirectSound, Miles
-  bink_bitstream.c  Потоковый читатель бит
-  bink_huffman.c    Huffman-деревья
-  bink_vlc.c        Variable-length codes
-  bink_rdft.c       Real discrete Fourier transform (аудио)
-  bink_rdft_orig.c  Оригинальный RDFT (справочный)
-  bitrv2.asm, cftb1st.asm, cft_old.asm, rftbsub.asm, rftfsub.asm
-                    MASM-ядра RDFT
-  bink_ddraw.c      DirectDraw и BinkBuffer
-  bink_thread.c     Фоновый поток
-  bink_cs.c         Критические секции (аудио)
-  bink_timer.c      RADTimerRead
-  bink_config.c     Чтение binkw32.ini
-  bink_ffmpeg.c     Опциональный путь через FFmpeg (USE_FFMPEG)
-  bink_error.c      Ошибки
-  bink_info.c       Информация о файле
-  bink_memory.c     Аллокатор и логирование
-  bink_stubs.c      Заглушки и низкоуровневый API
-  exports.def       Экспорты DLL
-  version_info.rc.in Шаблон ресурса версии (генерируется CMake)
-tests/              GTest-сьюты + fake_mss32.c (Miles-фикстура)
-  fixtures/         .bik-фикстуры (включая malformed и alpha)
-  golden/           Эталонные PCM (оригинальная DLL bit-exact; синтетические — из коэффициентов)
-  test_audio_golden.cpp  Сверка декодера с golden PCM
-tools/
-  harness/          test_bink_player, test_dll_api
-  compare/          audio_correctness (--api/--internal/--dump), make_audio_fixtures,
-                    make_multitrack_fixture.py,
-                    audio_diff, audio_crosscheck, cmp8, cmp_alpha, yuv_diff,
-                    frame_dump, frame_oracle.py, run_corpus.sh, golden_hash,
-                    ffmpeg_crosscheck.cmake, dct_vs_ffmpeg.ps1
-  bench/            bench_decode.c, run_bench.sh
-  fuzz/             container_fuzz.c
-  coverage/         run_legs.py, union.py, classify.py (эталон в reference.json)
-  media/            reencode_bik.bat
-third-party/        Тестовые .bik файлы (ra2mdre00.bik, s04yr-0.bik — в git)
-
-### Большие тестовые файлы
-
-`third-party/ra2mdre00.bik` (65 597 004 байт, 62,6 МиБ) и
-`third-party/s04yr-0.bik` (3 970 748 байт, 3,8 МиБ) лежат в git напрямую, без
-Git LFS. На них опираются golden-тесты, `cmp8` и `audio_diff`, а стабильного
-внешнего URL для скачивания нет. Из-за них `.git` занимает около 113 МиБ.
-История не переписывалась: полный перенос в LFS или удаление из истории
-требует force-push и ломает существующие клоны. Не добавляйте новые большие
-`.bik` без обсуждения.
-docs/               Документация (abi.md, MODULE_MAP.md, benchmarks.md,
-                    fpu-precision.md, audit_tasks.md)
+include/                 Public API and module headers
+src/                     DLL implementation (C11 + MASM RDFT kernels)
+  binkw32.c              Remaining API and shared state
+  bink_lifecycle.c       DLL entry, BinkOpen/BinkOpenWithOptions, BinkClose
+  bink_container.c       .bik header, track table and frame offsets
+  bink_video.c           Frame entry, planes, gray fallback
+  bink_video_decoder.c   Video decoder: DCT/IDCT, motion, Huffman/VLC
+  bink_blit.c            YUV→RGB blit, scaling, dither
+  bink_deblock.c         Deblocking filter
+  bink_pacing.c          Pacing, frame skipping, timer
+  bink_audio.c           Audio decoder (DCT/RDFT)
+  bink_audio_state.c     Per-handle audio state
+  bink_audio_pending.c   Pending audio ring buffer
+  bink_audio_device.c    waveOut, DirectSound, Miles output
+  bink_bitstream.c       Bitstream reader
+  bink_huffman.c         Huffman decoding
+  bink_vlc.c             Variable-length codes
+  bink_rdft.c            RDFT (and MASM kernels bitrv2, cftb1st, cft_old,
+                         rftbsub, rftfsub)
+  bink_ddraw.c           DirectDraw and BinkBuffer
+  bink_thread.c          Background IO thread
+  bink_cs.c              Audio critical section
+  bink_timer.c           RADTimerRead
+  bink_config.c          binkw32.ini reader
+  bink_error.c           Error API
+  bink_info.c            Summary/info API
+  bink_memory.c          Allocator and logging
+  bink_stubs.c           Low-level API and stubs
+  exports.def            83 DLL exports
+  version_info.rc.in     Version resource template (generated by CMake)
+tests/                   GTest suites, fixtures, golden PCM, CTest scripts
+tools/                   Harness, comparison, fuzzing, benchmark, coverage tools
+third-party/             ra2mdre00.bik and s04yr-0.bik (committed test movies)
+docs/                    ABI, architecture, module map, clean-room, benchmarks,
+                         FPU precision, audit tasks
 ```
 
-## Лицензия и происхождение кода
+`third-party/ra2mdre00.bik` (65,597,004 bytes) and `third-party/s04yr-0.bik`
+(3,970,748 bytes) are stored in git without Git LFS. The repository history
+was not rewritten; do not add more large `.bik` files without discussing it
+first. `docs/clean-room.md` lists third-party reference material and the
+clean-room method.
 
-Проект распространяется по лицензии 0BSD (`LICENSE`). Метод чистой комнаты,
-список сторонних материалов (Ooura FFT, встроенный логотип Bink, тестовые
-`.bik`, опциональный FFmpeg) и правила для контрибьюторов описаны в
-`docs/clean-room.md`.
+## License
 
-## Зависимости
-
-- **GoogleTest** — подтягивается автоматически через CMake `FetchContent` (v1.15.2).
-- **MSS32.DLL** — опционально; без неё аудио-вывод идёт через waveOut/DirectSound.
-
-## Установка
-
-Скопируйте `binkw32.dll` в каталог игры рядом с оригинальным `binkw32.dll`
-(или вместо него). DLL собрана со статическим CRT (`/MT`) — не требует
-VCRUNTIME140 / api-ms-win-crt-*.
+MIT — see `LICENSE`. Third-party material keeps its own terms; details and
+contribution rules are in `docs/clean-room.md` and `CONTRIBUTING.md`.

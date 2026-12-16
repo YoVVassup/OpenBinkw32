@@ -49,7 +49,6 @@ set(UNIT_TEST_SOURCES
     test_config.cpp
     test_video.cpp
     test_util.cpp
-    test_ffmpeg.cpp
     test_scale_switch.cpp
 )
 
@@ -84,7 +83,6 @@ set(UNIT_TEST_IMPL_SOURCES
     ${CMAKE_SOURCE_DIR}/src/bink_vlc.c
     ${CMAKE_SOURCE_DIR}/src/bink_config.c
     ${CMAKE_SOURCE_DIR}/src/binkw32.c
-    ${CMAKE_SOURCE_DIR}/src/bink_ffmpeg.c
     ${CMAKE_SOURCE_DIR}/tools/audio_walk.c
 )
 
@@ -98,8 +96,7 @@ target_compile_definitions(openbinkw32_tests PRIVATE
     _CRT_SECURE_NO_WARNINGS
     BINK_STATIC_BUILD
     $<$<BOOL:${ENABLE_ASAN}>:BINK_ASAN=1>
-    # Container/media fixtures used by the FFmpeg backend tests (both the
-    # decodable ones and the deliberately-unopenable ones). Baked in at
+    # Container/media fixtures used by the unit tests. Baked in at
     # configure time so tests don't hardcode a drive letter.
     "BINK_TEST_FIXTURE_DIR=\"${CMAKE_SOURCE_DIR}/tests/fixtures\""
     "BINK_TEST_GOLDEN_DIR=\"${CMAKE_SOURCE_DIR}/tests/golden\""
@@ -119,17 +116,6 @@ set_source_files_properties(
 target_link_libraries(openbinkw32_tests PRIVATE GTest::gtest_main kernel32 user32 winmm)
 target_link_options(openbinkw32_tests PRIVATE /SAFESEH:NO)
 bink_release_symbols(openbinkw32_tests)
-
-# bink_ffmpeg.c compiles to an empty TU without USE_FFMPEG (it is fully
-# #ifdef'd), so mirror the DLL's FFmpeg wiring whenever it is enabled.
-if(USE_FFMPEG AND FFMPEG_DIR)
-    target_include_directories(openbinkw32_tests PRIVATE ${FFMPEG_DIR}/include)
-    target_compile_definitions(openbinkw32_tests PRIVATE USE_FFMPEG)
-    target_link_directories(openbinkw32_tests PRIVATE ${FFMPEG_DIR}/lib)
-    target_link_libraries(openbinkw32_tests PRIVATE
-        avformat avcodec avutil swscale swresample avfilter
-    )
-endif()
 
 bink_copy_asan_runtime(openbinkw32_tests)
 add_test(NAME openbinkw32_tests COMMAND openbinkw32_tests)

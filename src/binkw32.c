@@ -17,9 +17,6 @@
 #include "bink_video_decoder.h"
 #include "bink_config.h"
 #include "bink_log.h"
-#ifdef USE_FFMPEG
-#include "bink_ffmpeg.h"
-#endif
 #include <windows.h>
 #include <mmreg.h>
 #include <mmsystem.h>

@@ -14,9 +14,6 @@
 #include "bink_pacing.h"
 #include "bink_thread.h"
 #include "bink_video_decoder.h"
-#ifdef USE_FFMPEG
-#include "bink_ffmpeg.h"
-#endif
 #include <windows.h>
 #include <mmreg.h>
 #include <mmsystem.h>
@@ -88,7 +85,7 @@ static int bink_dll_init(void) {
     }
     g_radEpoch = RADTimerRead();   // pin timer epoch + TotalTime anchor (lazy, at first use)
     bink_log_init();
-    if (g_binkLog) { BINK_LOG( "=== DLL_PROCESS_ATTACH === deblocking=%d passes=%d thresh=%d use_ffmpeg=%d format=%s log=%d simd=%s\n", g_binkConfig.deblocking, g_binkConfig.deblock_passes, g_binkConfig.deblock_thresh, g_binkConfig.use_ffmpeg, g_binkConfig.format, g_binkConfig.log, g_binkConfig.simd); BINK_FFLUSH(); }
+    if (g_binkLog) { BINK_LOG( "=== DLL_PROCESS_ATTACH === deblocking=%d passes=%d thresh=%d format=%s log=%d simd=%s\n", g_binkConfig.deblocking, g_binkConfig.deblock_passes, g_binkConfig.deblock_thresh, g_binkConfig.format, g_binkConfig.log, g_binkConfig.simd); BINK_FFLUSH(); }
     return 1;
 }
 
@@ -431,7 +428,7 @@ static BINK_NOINLINE void bink_open_init_video(BINKSTRUCT* bink) {
             // bump-3392, smashes every entry -> goto100 seeks 0x05050504 ->
             // short read -> sticky latch -> doC=1). An index bigger than the
             // tail keeps its own allocation (div_0012/div_0020, open-class).
-            if (bink->FrameOffsets && !bink->useFFmpeg) {
+            if (bink->FrameOffsets) {
                 u32 cap = bink_index_cap(((u32*)bink)[59]);
                 u32 tail = dec->bundlePoolTotal - dec->bundlePoolBump;
                 int moved = 0;
@@ -891,8 +888,6 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
     ((s32*)bink)[129] = g_radEpoch;
     u32 openT0 = (u32)RADTimerRead();
 
-    // FFmpeg non-Bink format support removed: only native Bink decoding remains.
-    // FFmpeg code (bink_ffmpeg.c/h) is kept as reference implementation.
     // Don't set offset 492 to -1 — let audio system work naturally
     if (!bink_container_open(bink, filename, flags)) {
         if (g_memOwner == bink) g_memOwner = NULL;
@@ -974,8 +969,8 @@ HBINK __stdcall BinkOpenWithOptions(const char* filename, u32 flags, void* unuse
 }
 
 void __stdcall BinkClose(HBINK bink) { LOG_ORD(16);
-    if (g_binkLog) { BINK_LOG( "BinkClose(%p) NumTracks=%u AudioDecoders=%p useFFmpeg=%d\n",
-        bink, bink ? bink->NumTracks : 0, bink ? (void*)bink->AudioDecoders : NULL, bink ? bink->useFFmpeg : 0); BINK_FFLUSH(); }
+    if (g_binkLog) { BINK_LOG( "BinkClose(%p) NumTracks=%u AudioDecoders=%p\n",
+        bink, bink ? bink->NumTracks : 0, bink ? (void*)bink->AudioDecoders : NULL); BINK_FFLUSH(); }
     if (!bink) { return; }
     if (g_memOwner == bink) g_memOwner = NULL;   // stop attributing allocs
 
@@ -993,13 +988,6 @@ void __stdcall BinkClose(HBINK bink) { LOG_ORD(16);
         bink_thread_free((void*)(uintptr_t)((u32*)bink)[64]);
         ((u32*)bink)[64] = 0;
     }
-
-#ifdef USE_FFMPEG
-    if (bink->useFFmpeg && bink->VideoDecoder) {
-        bink_ffmpeg_close((int)(intptr_t)bink->VideoDecoder);
-        bink->VideoDecoder = NULL;
-    }
-#endif
 
     // Free audio from global state
     audio_state_remove(bink);
@@ -1045,7 +1033,7 @@ void __stdcall BinkClose(HBINK bink) { LOG_ORD(16);
 
     // Pointer publication: the fields may alias decoder-owned planes (or the
     // transferred pub* buffers) — those are released by decoder_free below.
-    if (!bink->useFFmpeg && bink->VideoDecoder) {
+    if (bink->VideoDecoder) {
         BINKVIDEODECODER* d = (BINKVIDEODECODER*)bink->VideoDecoder;
         if (bink->YPlane && (bink->YPlane == d->yPlane || bink->YPlane == d->refY || bink->YPlane == d->pubY)) bink->YPlane = NULL;
         if (bink->UPlane && (bink->UPlane == d->uPlane || bink->UPlane == d->refU || bink->UPlane == d->pubU)) bink->UPlane = NULL;

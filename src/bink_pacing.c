@@ -561,44 +561,6 @@ static BINK_NOINLINE int bink_do_frame_native_decode(HBINK bink, BINKVIDEODECODE
     return 0;
 }
 
-#ifdef USE_FFMPEG
-// FFmpeg backend frame decode. Returns 0.
-static BINK_NOINLINE s32 bink_do_frame_ffmpeg(HBINK bink, u32 t0) {
-    // FFmpeg mode — decode frame via FFmpeg (runs even if dec is NULL)
-    if (!bink->YPlane && bink->Width > 0 && bink->Height > 0) {
-        int yS = ((bink->Width + 15) & ~15);
-        int uvS = yS >> 1;
-        int uvH = (bink->Height + 1) / 2;
-        bink->yStride = yS;
-        bink->uvStride = uvS;
-        bink->YPlane = (u8*)bink_malloc(yS * bink->Height + 4096);
-        bink->UPlane = (u8*)bink_malloc(uvS * uvH + 4096);
-        bink->VPlane = (u8*)bink_malloc(uvS * uvH + 4096);
-        if (bink->YPlane) memset(bink->YPlane, 128, yS * bink->Height);
-        if (bink->UPlane) memset(bink->UPlane, 128, uvS * uvH);
-        if (bink->VPlane) memset(bink->VPlane, 128, uvS * uvH);
-    }
-    int ffHandle = (int)(intptr_t)bink->VideoDecoder;
-    bink_ffmpeg_decode(ffHandle, bink->YPlane, bink->UPlane, bink->VPlane,
-                       bink->yStride, bink->uvStride, bink->Width, bink->Height);
-    // FFmpeg mode has no per-block info → every cell of the frame is
-    // dirty (map only exists when container_open ran).
-    {
-        u32* u = (u32*)bink;
-        u8* m = (u8*)(uintptr_t)u[55];
-        if (u[141] && !u[217] && m)
-            memset(m, 1, bink_dirty_map_bytes(bink));
-        u[45] = 0xFFFFFFFF;   // orig :15812 — GetRects count cache
-    }
-    bink->LastDecoded = (s32)bink->FrameNum;
-    bink->FrameNum++;
-    ((u32*)bink)[143] += (u32)RADTimerRead() - t0;
-    bink_do_frame_stats(bink, t0);
-    bink->io.prefetchFlag = 0;  // orig :15822 (tail of the decode gate)
-    return 0;
-}
-#endif
-
 // Stub path (no video decoder object): repoint publication planes and let
 // bink_video_decode_frame gray-fill the frame. Marks every cell dirty.
 static BINK_NOINLINE void bink_do_frame_stub(HBINK bink, u32 t0) {
@@ -606,15 +568,14 @@ static BINK_NOINLINE void bink_do_frame_stub(HBINK bink, u32 t0) {
     // fields alias the decoder's current planes, so repoint them at the
     // transferred pub* buffers first (keeps prev-frame history intact
     // for a later Goto-back decode — matches pre-publication behavior).
-    if (!bink->useFFmpeg && bink->VideoDecoder) {
+    if (bink->VideoDecoder) {
         BINKVIDEODECODER* d = (BINKVIDEODECODER*)bink->VideoDecoder;
         if (d->pubY && (bink->YPlane == d->yPlane || bink->YPlane == d->refY)) bink->YPlane = d->pubY;
         if (d->pubU && (bink->UPlane == d->uPlane || bink->UPlane == d->refU)) bink->UPlane = d->pubU;
         if (d->pubV && (bink->VPlane == d->vPlane || bink->VPlane == d->refV)) bink->VPlane = d->pubV;
     }
     bink_video_decode_frame(bink);
-    // The stub gray-fills the whole frame → every cell dirty (no block
-    // info to mark with, same as the FFmpeg path above).
+    // The stub gray-fills the whole frame → every cell dirty.
     {
         u32* u = (u32*)bink;
         u8* m = (u8*)(uintptr_t)u[55];
@@ -712,13 +673,9 @@ static s32 bink_do_frame_impl(HBINK bink) {
 
     BINKVIDEODECODER* dec = (BINKVIDEODECODER*)bink->VideoDecoder;
     if (g_binkLog) {
-        BINK_LOG( "DF:%p F=%d N=%u useFFmpeg=%d\n", dec, bink->FrameNum, bink->NumFrames, bink->useFFmpeg);
+        BINK_LOG( "DF:%p F=%d N=%u\n", dec, bink->FrameNum, bink->NumFrames);
         BINK_FFLUSH();
     }
-#ifdef USE_FFMPEG
-    if (bink->useFFmpeg)
-        return bink_do_frame_ffmpeg(bink, t0);
-#endif
     if (dec) {
         if (bink_do_frame_native_decode(bink, dec, t0))
             return 1;
@@ -824,13 +781,6 @@ s32 __stdcall BinkGoto(HBINK bink, s32 frame, s32 flags) { LOG_ORD(30);
         bink_stage_frame(bink, (u32)target, 1);   // 8AF0 always reads (no cache)
         bink->LastFrameNum = bink->FrameNum + 1;
         bink->FrameNum = (u32)target;
-#ifdef USE_FFMPEG
-        if (bink->useFFmpeg && bink->LastDecoded != target) {
-            int ffHandle = (int)(intptr_t)bink->VideoDecoder;
-            if (ffHandle > 0)
-                bink_ffmpeg_seek(ffHandle, target);
-        }
-#endif
         bink->io.prefetchFlag = 0;   // orig :15967 (LABEL_15)
         return 0;
     }
@@ -841,17 +791,6 @@ s32 __stdcall BinkGoto(HBINK bink, s32 frame, s32 flags) { LOG_ORD(30);
         return (s32)bink->NumFrames;
     }
     bink->LastFrameNum = bink->FrameNum + 1;
-#ifdef USE_FFMPEG
-    if (bink->useFFmpeg) {
-        int ffHandle = (int)(intptr_t)bink->VideoDecoder;
-        if (ffHandle > 0)
-            bink_ffmpeg_seek(ffHandle, target);
-        if (target > 0) bink->LastDecoded = target - 1;
-        bink->FrameNum = (u32)target;
-        bink->io.prefetchFlag = 0;   // orig :15967 (LABEL_15)
-        return 0;
-    }
-#endif
     // orig :15972-15979 (hr_close.txt): keyframe re-sync — when going
     // backwards, or when the target's keyframe sits ahead of the current
     // position, 8AF0 stages the keyframe first (goto1's lr/unrd move IS

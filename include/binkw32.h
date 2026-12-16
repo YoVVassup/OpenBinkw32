@@ -376,7 +376,7 @@ typedef struct BINK {
 
     // Video decoder state
     void* VideoDecoder;
-    int useFFmpeg;  // 1 if using FFmpeg decoder instead of built-in Bink
+    int useFFmpeg;  // ABI-reserved slot (original field); always 0
 
     // Internal frame buffers
     u8* YPlane;
