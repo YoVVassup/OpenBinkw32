@@ -77,10 +77,10 @@ workflows change.
 
 ## Third-party fixtures
 
-`third-party/ra2mdre00.bik` and `third-party/s04yr-0.bik`
+`third-party/yuri_movie.bik` and `third-party/s04yr-0.bik`
 are committed directly to git, without Git LFS, because tests
 and CI depend on them. The real multi-track fixture
-`tests/fixtures/s07_p01e_final.bik` is also committed.
+`tests/fixtures/red_alert_movie.bik` is also committed.
 
 The two large movies total about 129 MiB, and `.git` is about 130 MiB locally.
 Do not delete these files without updating the tests and scripts. Discuss new

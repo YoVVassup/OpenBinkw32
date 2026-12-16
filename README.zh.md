@@ -83,7 +83,7 @@ ctest -C Release --output-on-failure
 - `test_dll_api` 加载 `binkw32.dll`，按名称和序号解析导出，并打开 `.bik` 文件。
 - `test_bink_player` 通过 DLL 解码真实 `.bik` 的短帧窗口。
 
-CTest 还注册 `audio_correctness` 检查（API 和内部 PCM 摘要），包括真实 fixture `s07_p01e_final.bik` 的两条轨道、`audio_crosscheck_*` 对 golden PCM 的检查、`make_audio_fixtures_*` 生成器检查、生成的 `multitrack_fixture` 检查，以及 FFmpeg 可用时的 `audio_vs_ffmpeg_*` 检查。在 FFmpeg、Python 3、提交的测试影片和 `BINK_ORIG_DLL` 都可用时，CTest 注册 39 个测试；`audio_diff_ra2mdre00`、`audio_diff_s04yr` 和 `cmp8_goto_keyframe` 是 3 个需要原始 DLL 的测试。音频检查验证公开轨道路径和内部解码器路径，包括字节级精确 golden PCM 以及大真实文件的 FNV-1a 摘要。
+CTest 还注册 `audio_correctness` 检查（API 和内部 PCM 摘要），包括真实 fixture `red_alert_movie.bik` 的两条轨道、`audio_crosscheck_*` 对 golden PCM 的检查、`make_audio_fixtures_*` 生成器检查、生成的 `multitrack_fixture` 检查，以及 FFmpeg 可用时的 `audio_vs_ffmpeg_*` 检查。在 FFmpeg、Python 3、提交的测试影片和 `BINK_ORIG_DLL` 都可用时，CTest 注册 39 个测试；`audio_diff_yuri_movie`、`audio_diff_s04yr` 和 `cmp8_goto_keyframe` 是 3 个需要原始 DLL 的测试。音频检查验证公开轨道路径和内部解码器路径，包括字节级精确 golden PCM 以及大真实文件的 FNV-1a 摘要。
 
 ### AddressSanitizer
 
@@ -115,7 +115,7 @@ ctest --test-dir build-asan -C Release --output-on-failure `
 - `--internal` 读取容器音频包并直接调用内部解码器，哈希所有解码后的样本。这是 DCT 轨道的唯一路径。
 - `--dump OUT.pcm` 写入 interleaved s16le PCM（仅与 `--internal` 和 `--track N` 一起使用）。
 
-提交的 `tests/golden/*.pcm` 是原始 DLL 的字节级精确参考输出（合成 fixture 来自系数）。`AudioGolden.*` 验证合成 fixture；`AudioGoldenRealContent.*` 固定 `ra2mdre00.bik` 和 `s04yr-0.bik` 的 FNV-1a 摘要、样本数、采样率、声道数和变换类型。
+提交的 `tests/golden/*.pcm` 是原始 DLL 的字节级精确参考输出（合成 fixture 来自系数）。`AudioGolden.*` 验证合成 fixture；`AudioGoldenRealContent.*` 固定 `yuri_movie.bik` 和 `s04yr-0.bik` 的 FNV-1a 摘要、样本数、采样率、声道数和变换类型。
 
 ### 与原始 DLL 的差分检查
 
@@ -128,17 +128,17 @@ cmake --build build --config Release --target cmp8 audio_diff
 .\build\Release\audio_diff.exe .\build\bin\Release\binkw32.dll `
     third-party\s04yr-0.bik $env:BINK_ORIG_DLL
 .\build\Release\cmp8.exe .\build\bin\Release\binkw32.dll `
-    third-party\ra2mdre00.bik $env:BINK_ORIG_DLL
+    third-party\yuri_movie.bik $env:BINK_ORIG_DLL
 ```
 
-`docs/audit_tasks.md` 记录了已知的 `cmp8` 例外（`bik_gray_flag.bik`、`bik_rdft_dc.bik`、`bik_dct_dc.bik`）；它们来自原始 DLL 读取未初始化内存或 probing 时崩溃，不是我们解码器的错误。`tools/compare/run_corpus.sh` 对目录中的文件运行 `cmp8`。`tools/compare/make_multitrack_fixture.py` 从 `third-party/s04yr-0.bik` 构建 2 轨道文件：真实的 48000 Hz 立体声轨道，加上独立的 44100 Hz 单声道 RDFT 轨道。`tests/multitrack_fixture.cmake` 在 CTest 中运行生成器，并检查两条轨道是否以不同元数据和 PCM 解码。`tests/fixtures/s07_p01e_final.bik` 是真实的 2 轨道 `BIKi` 录制（2843 帧，48000 Hz 立体声和 24000 Hz 单声道轨道）。`audio_internal_multitrack` 和 `audio_api_multitrack` 固定两条轨道，`MultiTrackRealFixture` 检查容器元数据。
+`docs/audit_tasks.md` 记录了已知的 `cmp8` 例外（`bik_gray_flag.bik`、`bik_rdft_dc.bik`、`bik_dct_dc.bik`）；它们来自原始 DLL 读取未初始化内存或 probing 时崩溃，不是我们解码器的错误。`tools/compare/run_corpus.sh` 对目录中的文件运行 `cmp8`。`tools/compare/make_multitrack_fixture.py` 从 `third-party/s04yr-0.bik` 构建 2 轨道文件：真实的 48000 Hz 立体声轨道，加上独立的 44100 Hz 单声道 RDFT 轨道。`tests/multitrack_fixture.cmake` 在 CTest 中运行生成器，并检查两条轨道是否以不同元数据和 PCM 解码。`tests/fixtures/red_alert_movie.bik` 是真实的 2 轨道 `BIKi` 录制（2843 帧，48000 Hz 立体声和 24000 Hz 单声道轨道）。`audio_internal_multitrack` 和 `audio_api_multitrack` 固定两条轨道，`MultiTrackRealFixture` 检查容器元数据。
 
 ## 工作流
 
 | 工作流 | 触发 | 作用 |
 |---|---|---|
 | `.github/workflows/ci.yml` | push 到 `master`、pull request | 使用固定的 FFmpeg 7.1 构建 Release 并运行完整 CTest（`build-test`）；Release ASan 构建和测试（`asan`）；clang-cl libFuzzer 容器运行（`libfuzzer`）；提交的 fixture 上的 Debug fuzz smoke（`fuzz-smoke`）。 |
-| `.github/workflows/oracle.yml` | Push、PR、每周一 03:00 UTC、手动 | 在设置 `BINK_ORIG_DLL_URL` 时构建 `cmp8`/`audio_diff`，并在 push/PR 上运行三个 oracle CTest 测试。在计划和手动运行中，还对 `third-party/*.bik`、`tests/fixtures/bik_alpha_real.bik`、`tests/fixtures/s07_p01e_final.bik`、生成的 2 轨道 fixture，以及 `BINK_CORPUS_URL` 提供的可选 zip 中的 `.bik` 运行 `cmp8` 和 `audio_diff`。日志作为 `parity-results` 上传。没有 secret 时跳过并保持绿色。 |
+| `.github/workflows/oracle.yml` | Push、PR、每周一 03:00 UTC、手动 | 在设置 `BINK_ORIG_DLL_URL` 时构建 `cmp8`/`audio_diff`，并在 push/PR 上运行三个 oracle CTest 测试。在计划和手动运行中，还对 `third-party/*.bik`、`tests/fixtures/bik_alpha_real.bik`、`tests/fixtures/red_alert_movie.bik`、生成的 2 轨道 fixture，以及 `BINK_CORPUS_URL` 提供的可选 zip 中的 `.bik` 运行 `cmp8` 和 `audio_diff`。日志作为 `parity-results` 上传。没有 secret 时跳过并保持绿色。 |
 | `.github/workflows/perf.yml` | 每周一 03:00 UTC、手动 | 在 `third-party/s04yr-0.bik` 上对 `bench_decode` 做基准（252 帧，surface 10），低于 50 fps 失败。 |
 | `.github/workflows/fuzz-campaign.yml` | 每周日 04:00 UTC、手动 | 构建带 ASan 的 Release，并运行 2000 次容器迭代、200000 次位流迭代、200000 次 Huffman 迭代、50 次音频系数迭代和 100 次音频解码迭代。日志写入 `fuzz-logs/campaign.log` 并作为 `fuzz-campaign` 上传。 |
 | `.github/workflows/release.yml` | 手动 `workflow_dispatch` | 必填输入 `tag`，可选 `version` 为 `a.b.c.d` 形式（默认从 tag 数字派生，例如 `v1.2.3` → `1.2.3.0`）。构建 Win32 Release DLL，检查版本资源，计算 DLL 和 PDB 的 SHA-256，上传 `binkw32-<tag>` artifact，并发布包含 `binkw32.dll`、`binkw32.pdb` 和 `checksums.txt` 的 GitHub Release。 |
@@ -217,7 +217,7 @@ docs/                    ABI、架构、模块地图、clean-room、benchmark、
                          FPU 精度、审计任务
 ```
 
-`third-party/ra2mdre00.bik` 和 `third-party/s04yr-0.bik` 是用户提供的样本。权利仍归其所有者。详见 `THIRD_PARTY_NOTICES.md`。第三方材料列表和 clean-room 方法见 `docs/clean-room.md`。
+`third-party/yuri_movie.bik` 和 `third-party/s04yr-0.bik` 是用户提供的样本。权利仍归其所有者。详见 `THIRD_PARTY_NOTICES.md`。第三方材料列表和 clean-room 方法见 `docs/clean-room.md`。
 
 ## 许可证
 

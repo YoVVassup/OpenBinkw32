@@ -40,7 +40,7 @@ volatile LONG g_ready = 0;
 volatile LONG g_go = 0;
 
 HBINK OpenGatedBik() {
-    const char* path = BINK_TEST_DATA_DIR "/ra2mdre00.bik";
+    const char* path = BINK_TEST_DATA_DIR "/yuri_movie.bik";
     if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) return NULL;
     return BinkOpen(path, 0);
 }
@@ -54,7 +54,7 @@ TEST(CsRace, ConcurrentSoundOnOffLosesFirstInitCas) {
     ASSERT_EQ(BinkSetSoundSystem((void*)BinkOpenWaveOut, 0), 1);
 
     HBINK b = OpenGatedBik();
-    if (!b) GTEST_SKIP() << "ra2mdre00.bik not present or not openable";
+    if (!b) GTEST_SKIP() << "yuri_movie.bik not present or not openable";
     ASSERT_EQ(((u32*)b)[560 / 4], 1u) << "gated track must have opened the device";
     ASSERT_EQ(((s32*)b)[492 / 4], 0) << "playingtrack must be the gated index";
 

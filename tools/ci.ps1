@@ -133,7 +133,7 @@ if ($Cmp8) {
         if (-not (Test-Path $OrigDll)) { Fail "orig DLL not found: $OrigDll (set BINK_ORIG_DLL or pass -OrigDll)" }
         $ourDll = Join-Path $build "bin\$Config\binkw32.dll"
         if (-not (Test-Path $ourDll)) { Fail "our DLL not built: $ourDll" }
-        $bik = Join-Path $root "third-party\ra2mdre00.bik"
+        $bik = Join-Path $root "third-party\yuri_movie.bik"
         if (-not (Test-Path $bik)) { Fail "test .bik missing: $bik" }
         $cmp8exe = Join-Path $build "$Config\cmp8.exe"
         if (-not (Test-Path $cmp8exe)) { Fail "cmp8 not built: $cmp8exe" }

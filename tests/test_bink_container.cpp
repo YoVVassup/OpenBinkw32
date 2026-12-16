@@ -3654,9 +3654,9 @@ TEST(BinkContainer, FrameIndexSanitizationRejected) {
 TEST(BinkContainer, ThreadedIoDecodesRealFileUnderLoad) {
     BinkSetSoundSystem((void*)dummy_sound_system, 0);
 
-    const char* path = BINK_TEST_THIRD_PARTY_DIR "/ra2mdre00.bik";
+    const char* path = BINK_TEST_THIRD_PARTY_DIR "/yuri_movie.bik";
     if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
-        GTEST_SKIP() << "ra2mdre00.bik not present";
+        GTEST_SKIP() << "yuri_movie.bik not present";
 
     HBINK b = BinkOpen(path, 0);
     ASSERT_NE(b, (HBINK)NULL);
@@ -3675,7 +3675,7 @@ TEST(BinkContainer, ThreadedIoDecodesRealFileUnderLoad) {
 }
 
 TEST(BinkContainer, MultiTrackRealFixture) {
-    const char* path = BINK_TEST_FIXTURE_DIR "/s07_p01e_final.bik";
+    const char* path = BINK_TEST_FIXTURE_DIR "/red_alert_movie.bik";
     if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
         GTEST_SKIP() << "multi-track fixture not present: " << path;
 

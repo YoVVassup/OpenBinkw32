@@ -113,11 +113,11 @@ waveOut, DirectSound, DirectDraw и звуковая система Bink — pro
 
 Ещё CTest регистрирует проверки `audio_correctness` (дайджесты PCM через API и
 внутренний путь), включая обе дорожки реальной фикстуры
-`s07_p01e_final.bik`, `audio_crosscheck_*` против golden PCM,
+`red_alert_movie.bik`, `audio_crosscheck_*` против golden PCM,
 `make_audio_fixtures_*`, сгенерированную `multitrack_fixture` и
 `audio_vs_ffmpeg_*`, когда есть FFmpeg. При наличии FFmpeg, Python 3,
 закоммиченных тестовых роликов и `BINK_ORIG_DLL` CTest регистрирует 39
-тестов; `audio_diff_ra2mdre00`, `audio_diff_s04yr` и `cmp8_goto_keyframe` —
+тестов; `audio_diff_yuri_movie`, `audio_diff_s04yr` и `cmp8_goto_keyframe` —
 3 теста, которым нужна оригинальная DLL. Аудио-тесты
 проверяют и публичный путь дорожки, и внутренний декодер, включая бит-точный
 golden PCM и FNV-1a дайджесты для больших реальных файлов.
@@ -164,7 +164,7 @@ ctest --test-dir build-asan -C Release --output-on-failure `
 Файлы `tests/golden/*.pcm` — эталонный вывод оригинальной DLL байт-в-байт (для
 синтетических фикстур — из коэффициентов). `AudioGolden.*` сверяет
 синтетические фикстуры; `AudioGoldenRealContent.*` пинят FNV-1a дайджест,
-число сэмплов, rate, каналы и тип преобразования для `ra2mdre00.bik` и
+число сэмплов, rate, каналы и тип преобразования для `yuri_movie.bik` и
 `s04yr-0.bik`.
 
 ### Дифференциальные проверки с оригинальной DLL
@@ -182,7 +182,7 @@ cmake --build build --config Release --target cmp8 audio_diff
 .\build\Release\audio_diff.exe .\build\bin\Release\binkw32.dll `
     third-party\s04yr-0.bik $env:BINK_ORIG_DLL
 .\build\Release\cmp8.exe .\build\bin\Release\binkw32.dll `
-    third-party\ra2mdre00.bik $env:BINK_ORIG_DLL
+    third-party\yuri_movie.bik $env:BINK_ORIG_DLL
 ```
 
 Известные исключения `cmp8` (`bik_gray_flag.bik`, `bik_rdft_dc.bik`,
@@ -193,7 +193,7 @@ cmake --build build --config Release --target cmp8 audio_diff
 `third-party/s04yr-0.bik`: реальная стерео-дорожка 48000 Гц и отдельная моно
 44100 Гц RDFT-дорожка. `tests/multitrack_fixture.cmake` запускает генератор в
 CTest и проверяет, что обе дорожки декодируются с разными метаданными и PCM.
-`tests/fixtures/s07_p01e_final.bik` — реальная 2-дорожечная запись `BIKi`
+`tests/fixtures/red_alert_movie.bik` — реальная 2-дорожечная запись `BIKi`
 (41 кадр, две стерео RDFT-дорожки 44100 Гц). `audio_internal_multitrack` и
 `audio_api_multitrack` закрепляют обе дорожки, а `MultiTrackRealFixture`
 проверяет метаданные контейнера.
@@ -203,7 +203,7 @@ CTest и проверяет, что обе дорожки декодируютс
 | Workflow | Запуск | Что делает |
 |---|---|---|
 | `.github/workflows/ci.yml` | Push в `master`, pull request | Release-сборка с закреплённым FFmpeg 7.1 и полный CTest (`build-test`); Release ASan и тесты (`asan`); libFuzzer-прогон контейнера clang-cl (`libfuzzer`); Debug fuzz smoke на закоммиченных фикстурах (`fuzz-smoke`). |
-| `.github/workflows/oracle.yml` | Push, PR, еженедельно в понедельник 03:00 UTC, вручную | При заданном `BINK_ORIG_DLL_URL` собирает `cmp8`/`audio_diff` и запускает три oracle-теста CTest на push/PR. По расписанию и вручную также гоняет `cmp8` и `audio_diff` по `third-party/*.bik`, `tests/fixtures/bik_alpha_real.bik`, `tests/fixtures/s07_p01e_final.bik`, сгенерированной 2-track фикстуре и `.bik` из опционального zip-архива `BINK_CORPUS_URL`. Лог загружается артефактом `parity-results`. Без секрета job пропускается. |
+| `.github/workflows/oracle.yml` | Push, PR, еженедельно в понедельник 03:00 UTC, вручную | При заданном `BINK_ORIG_DLL_URL` собирает `cmp8`/`audio_diff` и запускает три oracle-теста CTest на push/PR. По расписанию и вручную также гоняет `cmp8` и `audio_diff` по `third-party/*.bik`, `tests/fixtures/bik_alpha_real.bik`, `tests/fixtures/red_alert_movie.bik`, сгенерированной 2-track фикстуре и `.bik` из опционального zip-архива `BINK_CORPUS_URL`. Лог загружается артефактом `parity-results`. Без секрета job пропускается. |
 | `.github/workflows/perf.yml` | Еженедельно в понедельник 03:00 UTC, вручную | Бенчмарк `bench_decode` на `third-party/s04yr-0.bik` (252 кадра, surface 10) с порогом 50 fps. |
 | `.github/workflows/fuzz-campaign.yml` | Еженедельно в воскресенье 04:00 UTC, вручную | Release-сборка с ASan и длинная кампания: 2000 итераций контейнера, по 200000 итераций битстрима и Huffman, 50 итераций аудио-коэффициентов и 100 итераций аудио-декода. Лог пишется в `fuzz-logs/campaign.log` и загружается артефактом `fuzz-campaign`. |
 | `.github/workflows/release.yml` | Вручную (`workflow_dispatch`) | Вход `tag` (обязательный) и `version` в формате `a.b.c.d` (по умолчанию из цифр тега, например `v1.2.3` → `1.2.3.0`). Собирает Win32 Release DLL, проверяет ресурс версии, считает SHA-256 для DLL и PDB, загружает артефакт `binkw32-<tag>` и публикует GitHub Release с `binkw32.dll`, `binkw32.pdb` и `checksums.txt`. |
@@ -296,7 +296,7 @@ docs/                    ABI, архитектура, карта модулей,
                          бенчмарки, точность FPU, задачи аудита
 ```
 
-`third-party/ra2mdre00.bik` и `third-party/s04yr-0.bik`
+`third-party/yuri_movie.bik` и `third-party/s04yr-0.bik`
 — предоставленные пользователем сэмплы. Права остаются у владельца.
 См. `THIRD_PARTY_NOTICES.md`. Список сторонних материалов и метод чистой комнаты —
 в `docs/clean-room.md`.

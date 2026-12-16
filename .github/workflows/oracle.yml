@@ -114,7 +114,7 @@ jobs:
         if: env.HAVE_ORIG == '1' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         shell: bash
         run: |
-          ctest --test-dir build -C Release --output-on-failure             -R "^(audio_diff_ra2mdre00|audio_diff_s04yr|cmp8_goto_keyframe)$"
+          ctest --test-dir build -C Release --output-on-failure             -R "^(audio_diff_yuri_movie|audio_diff_s04yr|cmp8_goto_keyframe)$"
 
       - name: Run corpus parity check
         if: env.HAVE_ORIG == '1' && github.event_name != 'push' && github.event_name != 'pull_request'

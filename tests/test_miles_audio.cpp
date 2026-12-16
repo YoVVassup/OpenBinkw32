@@ -195,7 +195,7 @@ int CorruptCanaries() {
 class MilesAudio : public ::testing::Test {
 protected:
     void SetUp() override {
-        path = BINK_TEST_DATA_DIR "/ra2mdre00.bik";
+        path = BINK_TEST_DATA_DIR "/yuri_movie.bik";
         if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
             GTEST_SKIP() << path << " not present";
 

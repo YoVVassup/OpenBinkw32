@@ -818,15 +818,15 @@ TEST(AudioOutput, RealFileDecodePushesPcmIntoWaveOut) {
     REQUIRE_WAVEOUT();
     ASSERT_EQ(RegisterWaveOut(), 1);
 
-    const char* path = BINK_TEST_DATA_DIR "/ra2mdre00.bik";
+    const char* path = BINK_TEST_DATA_DIR "/yuri_movie.bik";
     if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
-        GTEST_SKIP() << "ra2mdre00.bik not present at " << path;
+        GTEST_SKIP() << "yuri_movie.bik not present at " << path;
 
     HBINK b = OpenBik(path);
     ASSERT_NE(b, (HBINK)NULL);
     if (!PlayingTracks(b)) {
         CloseBik(b);
-        GTEST_SKIP() << "ra2mdre00.bik has no gated audio track";
+        GTEST_SKIP() << "yuri_movie.bik has no gated audio track";
     }
 
     BINKSUMMARY summary;
@@ -941,15 +941,15 @@ TEST(AudioOutput, PendingPadLatchRunsWhenRingOutrunsTheDevice) {
     REQUIRE_WAVEOUT();
     ASSERT_EQ(RegisterWaveOut(), 1);
 
-    const char* path = BINK_TEST_DATA_DIR "/ra2mdre00.bik";
+    const char* path = BINK_TEST_DATA_DIR "/yuri_movie.bik";
     if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
-        GTEST_SKIP() << "ra2mdre00.bik not present at " << path;
+        GTEST_SKIP() << "yuri_movie.bik not present at " << path;
 
     HBINK b = OpenBik(path);
     ASSERT_NE(b, (HBINK)NULL);
     if (!PlayingTracks(b)) {
         CloseBik(b);
-        GTEST_SKIP() << "ra2mdre00.bik has no gated audio track";
+        GTEST_SKIP() << "yuri_movie.bik has no gated audio track";
     }
 
     BINKSUMMARY summary;
@@ -1016,9 +1016,9 @@ TEST(AudioOutput, PendingPadLatchRunsWhenRingOutrunsTheDevice) {
 // forward continue (LastDecoded behind the target), the backwards keyframe
 // rewind, and the position-only BINKGOTOQUICK route.
 TEST(AudioOutput, RealFileGotoWalksForwardAndBackward) {
-    const char* path = BINK_TEST_DATA_DIR "/ra2mdre00.bik";
+    const char* path = BINK_TEST_DATA_DIR "/yuri_movie.bik";
     if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
-        GTEST_SKIP() << "ra2mdre00.bik not present at " << path;
+        GTEST_SKIP() << "yuri_movie.bik not present at " << path;
 
     HBINK b = OpenBik(path);
     ASSERT_NE(b, (HBINK)NULL);
@@ -1062,15 +1062,15 @@ TEST(AudioOutput, SecondOpenResetsLiveWaveOutForNewVideo) {
     REQUIRE_WAVEOUT();
     ASSERT_EQ(RegisterWaveOut(), 1);
 
-    const char* path = BINK_TEST_DATA_DIR "/ra2mdre00.bik";
+    const char* path = BINK_TEST_DATA_DIR "/yuri_movie.bik";
     if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
-        GTEST_SKIP() << "ra2mdre00.bik not present at " << path;
+        GTEST_SKIP() << "yuri_movie.bik not present at " << path;
 
     HBINK first = OpenBik(path);
     ASSERT_NE(first, (HBINK)NULL);
     if (!PlayingTracks(first)) {
         CloseBik(first);
-        GTEST_SKIP() << "ra2mdre00.bik has no gated audio track";
+        GTEST_SKIP() << "yuri_movie.bik has no gated audio track";
     }
     EXPECT_EQ(Dev(first)->open, 1u) << "device must be live before second open";
 
@@ -1090,9 +1090,9 @@ TEST(AudioOutput, SecondOpenResetsLiveWaveOutForNewVideo) {
 // (1531 stops output). BinkGetTrackData reads back the stored PCM: clamped
 // small, then zero.
 TEST(AudioOutput, RealFileDurationClampTruncatesThenStopsOutput) {
-    const char* src = BINK_TEST_DATA_DIR "/ra2mdre00.bik";
+    const char* src = BINK_TEST_DATA_DIR "/yuri_movie.bik";
     if (GetFileAttributesA(src) == INVALID_FILE_ATTRIBUTES)
-        GTEST_SKIP() << "ra2mdre00.bik not present at " << src;
+        GTEST_SKIP() << "yuri_movie.bik not present at " << src;
 
     FILE* f = fopen(src, "rb");
     ASSERT_NE(f, (FILE*)NULL);
@@ -1110,7 +1110,7 @@ TEST(AudioOutput, RealFileDurationClampTruncatesThenStopsOutput) {
     u32 height = *(const u32*)(p + 24);
     u32 flags = *(const u32*)(p + 36);
     u32 nt = *(const u32*)(p + 40);
-    ASSERT_EQ(nt, 1u) << "ra2mdre00.bik is expected to be single-track";
+    ASSERT_EQ(nt, 1u) << "yuri_movie.bik is expected to be single-track";
     ASSERT_GE(numFrames, 2u);
 
     u32 idx = 44 + nt * 12;
@@ -1255,7 +1255,7 @@ TEST(AudioOutput, WaveOutBufferAllocFailureFailsDeviceOpenWithoutCrash) {
 // hooked to fail, and the frame's excess must be dropped instead of crashing
 // (the 172 branch). The loop deliberately does NOT call BinkCopyToBuffer, so
 // the pending ring keeps every decoded sample and must grow after a few
-// frames (ra2mdre00: 22050/15 = 1470 samples/frame -> grow at frame ~6).
+// frames (yuri_movie: 22050/15 = 1470 samples/frame -> grow at frame ~6).
 // Track flags sit at header offset 50 of the single-track record and pick
 // the channel count the grow size is computed from.
 // ============================================================================
@@ -1272,9 +1272,9 @@ TEST(AudioOutput, PendingWriteGrowOutOfMemoryDropsExcess) {
     REQUIRE_WAVEOUT();
     ASSERT_EQ(RegisterWaveOut(), 1);
 
-    const char* path = BINK_TEST_DATA_DIR "/ra2mdre00.bik";
+    const char* path = BINK_TEST_DATA_DIR "/yuri_movie.bik";
     if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
-        GTEST_SKIP() << "ra2mdre00.bik not present at " << path;
+        GTEST_SKIP() << "yuri_movie.bik not present at " << path;
 
     FILE* f = fopen(path, "rb");
     ASSERT_NE(f, (FILE*)NULL);
@@ -1294,7 +1294,7 @@ TEST(AudioOutput, PendingWriteGrowOutOfMemoryDropsExcess) {
     if (!PlayingTracks(b)) {
         g_fail_grow = 0;
         CloseBik(b);
-        GTEST_SKIP() << "ra2mdre00.bik has no gated audio track";
+        GTEST_SKIP() << "yuri_movie.bik has no gated audio track";
     }
 
     pfn_doframe doFrame = Resolve<pfn_doframe>("_BinkDoFrame@4");
@@ -1316,7 +1316,7 @@ TEST(AudioOutput, PendingWriteGrowOutOfMemoryDropsExcess) {
 // (= NumFrames - 3/4s tail, written at open :2487), which only happens in
 // the last 3/4s of playback — where the ring holds ~1/15s of PCM per frame
 // and 363 (pending <= dev->blockBytes, one sixteenth of a second :657-659)
-// rejects it into the pad latch at :367 instead. ra2mdre00.bik is 15fps
+// rejects it into the pad latch at :367 instead. yuri_movie.bik is 15fps
 // stereo 22050: one frame is 5880 bytes against a 5536-byte bar, so even a
 // single decoded frame sits permanently above it and 363 never passes —
 // the flush can't help either, it works in 1920-sample chunks (:254) and
@@ -1331,15 +1331,15 @@ TEST(AudioOutput, ServiceBodyRunsPendingZeroReturnPastTail) {
     REQUIRE_WAVEOUT();
     ASSERT_EQ(RegisterWaveOut(), 1);
 
-    const char* path = BINK_TEST_DATA_DIR "/ra2mdre00.bik";
+    const char* path = BINK_TEST_DATA_DIR "/yuri_movie.bik";
     if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
-        GTEST_SKIP() << "ra2mdre00.bik not present at " << path;
+        GTEST_SKIP() << "yuri_movie.bik not present at " << path;
 
     HBINK b = OpenBik(path);
     ASSERT_NE(b, (HBINK)NULL);
     if (!PlayingTracks(b)) {
         CloseBik(b);
-        GTEST_SKIP() << "ra2mdre00.bik has no gated audio track";
+        GTEST_SKIP() << "yuri_movie.bik has no gated audio track";
     }
 
     BINKSUMMARY summary;

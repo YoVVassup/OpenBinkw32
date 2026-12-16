@@ -1,5 +1,6 @@
 build*/
 ffmpeg-install/
+Agent.md
 # third-party/ committed so CI can run golden CRC tests
 # tests/golden/*.pcm committed as reference data
 __pycache__/

@@ -830,7 +830,7 @@ s32 __stdcall BinkGoto(HBINK bink, s32 frame, s32 flags) { LOG_ORD(30);
 s32 __stdcall BinkGetKeyFrame(HBINK bink, s32 frame, s32 flags) {
     if (!bink || !bink->FrameOffsets || bink->NumFrames == 0) return 0;
     // Original: 1-based in, 1-based out (keyframe index+1). Measured against the
-    // original DLL (getkey_probe, ra2mdre00.bik — only keyframe = frame 0):
+    // original DLL (getkey_probe, yuri_movie.bik — only keyframe = frame 0):
     //   PREV(0) = keyframe <= frame-1, none -> -1
     //   NEXT(1) = keyframe >= frame-1, none -> 0
     //   CLOSEST(2) = nearest by |kf - (frame-1)|

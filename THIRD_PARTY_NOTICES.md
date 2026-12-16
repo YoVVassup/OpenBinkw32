@@ -19,7 +19,7 @@ These files are produced by tools in this repository and are project-owned:
 
 These files are supplied by the project owner. Rights remain with their owner.
 
-- `third-party/ra2mdre00.bik` — user-provided BIK sample.
+- `third-party/yuri_movie.bik` — user-provided BIK sample.
 - `third-party/s04yr-0.bik` — user-provided BIK sample.
 - `tests/fixtures/bik_gray_flag.bik` — user-provided BIK sample.
-- `tests/fixtures/s07_p01e_final.bik` — user-provided BIK sample.
+- `tests/fixtures/red_alert_movie.bik` — user-provided BIK sample.

@@ -109,12 +109,12 @@ Two harness tools are also registered with CTest when the fixtures exist:
   the DLL.
 
 CTest also registers `audio_correctness` checks (API and internal PCM digests),
-including both tracks of the real `s07_p01e_final.bik` fixture,
+including both tracks of the real `red_alert_movie.bik` fixture,
 `audio_crosscheck_*` against committed golden PCM, `make_audio_fixtures_*`
 generator checks, the generated `multitrack_fixture` check, and FFmpeg
 `audio_vs_ffmpeg_*` checks when FFmpeg is available. With FFmpeg, Python 3,
 the committed test movies and `BINK_ORIG_DLL`, CTest registers 39 tests;
-`audio_diff_ra2mdre00`, `audio_diff_s04yr` and `cmp8_goto_keyframe` are the
+`audio_diff_yuri_movie`, `audio_diff_s04yr` and `cmp8_goto_keyframe` are the
 3 tests that need the original DLL. The audio checks verify both the
 public track path and the internal decoder path, including bit-exact golden
 PCM and FNV-1a digests for the large real files.
@@ -164,7 +164,7 @@ Committed `tests/golden/*.pcm` files are byte-for-byte reference output from
 the original DLL (or derived from coefficients for synthetic fixtures).
 `AudioGolden.*` verifies the synthetic fixtures; `AudioGoldenRealContent.*`
 pins FNV-1a digests, sample counts, rates, channel counts and transform kinds
-for `ra2mdre00.bik` and `s04yr-0.bik`.
+for `yuri_movie.bik` and `s04yr-0.bik`.
 
 ### Differential checks against the original DLL
 
@@ -182,7 +182,7 @@ cmake --build build --config Release --target cmp8 audio_diff
 .\build\Release\audio_diff.exe .\build\bin\Release\binkw32.dll `
     third-party\s04yr-0.bik $env:BINK_ORIG_DLL
 .\build\Release\cmp8.exe .\build\bin\Release\binkw32.dll `
-    third-party\ra2mdre00.bik $env:BINK_ORIG_DLL
+    third-party\yuri_movie.bik $env:BINK_ORIG_DLL
 ```
 
 Known `cmp8` exceptions (`bik_gray_flag.bik`, `bik_rdft_dc.bik`,
@@ -193,7 +193,7 @@ files. `tools/compare/make_multitrack_fixture.py` builds a 2-track fixture from
 `third-party/s04yr-0.bik`: the real stereo 48000 Hz track plus a distinct mono
 44100 Hz RDFT track. `tests/multitrack_fixture.cmake` runs it in CTest and
 checks that both tracks decode with different metadata and PCM.
-`tests/fixtures/s07_p01e_final.bik` is a real 2-track `BIKi` recording
+`tests/fixtures/red_alert_movie.bik` is a real 2-track `BIKi` recording
 (2843 frames, 48000 Hz stereo and 24000 Hz mono tracks). `audio_internal_multitrack` and
 `audio_api_multitrack` pin both tracks, and `MultiTrackRealFixture` checks the
 container metadata.
@@ -203,7 +203,7 @@ container metadata.
 | Workflow | Trigger | What it does |
 |---|---|---|
 | `.github/workflows/ci.yml` | Push to `master`, pull request | Build Release with pinned FFmpeg 7.1 and run full CTest (`build-test`); Release ASan build and tests (`asan`); clang-cl libFuzzer container run (`libfuzzer`); Debug fuzz smoke on committed fixtures (`fuzz-smoke`). |
-| `.github/workflows/oracle.yml` | Push, PR, weekly Monday 03:00 UTC, manual | With `BINK_ORIG_DLL_URL`: builds `cmp8`/`audio_diff` and runs the three oracle CTest tests on push/PR. On schedule and manual runs it also runs `cmp8` and `audio_diff` over `third-party/*.bik`, `tests/fixtures/bik_alpha_real.bik`, `tests/fixtures/s07_p01e_final.bik`, the generated 2-track fixture, and `.bik` files from an optional zip at `BINK_CORPUS_URL`. Logs are uploaded as `parity-results`. Without the secret it skips green. |
+| `.github/workflows/oracle.yml` | Push, PR, weekly Monday 03:00 UTC, manual | With `BINK_ORIG_DLL_URL`: builds `cmp8`/`audio_diff` and runs the three oracle CTest tests on push/PR. On schedule and manual runs it also runs `cmp8` and `audio_diff` over `third-party/*.bik`, `tests/fixtures/bik_alpha_real.bik`, `tests/fixtures/red_alert_movie.bik`, the generated 2-track fixture, and `.bik` files from an optional zip at `BINK_CORPUS_URL`. Logs are uploaded as `parity-results`. Without the secret it skips green. |
 | `.github/workflows/perf.yml` | Weekly Monday 03:00 UTC, manual | Benchmarks `bench_decode` on `third-party/s04yr-0.bik` (252 frames, surface 10) and fails below 50 fps. |
 | `.github/workflows/fuzz-campaign.yml` | Weekly Sunday 04:00 UTC, manual | Builds Release with ASan and runs 2000 container iterations, 200000 bitstream iterations, 200000 Huffman iterations, 50 audio-coefficient iterations and 100 audio-decode iterations. The log is uploaded as `fuzz-campaign` (`fuzz-logs/campaign.log`). |
 | `.github/workflows/release.yml` | Manual `workflow_dispatch` | Takes a required `tag` and optional `version` in `a.b.c.d` form (default derived from tag digits, e.g. `v1.2.3` → `1.2.3.0`). Builds the Win32 Release DLL, checks the version resource, writes SHA-256 for DLL and PDB, uploads the `binkw32-<tag>` artifact and publishes a GitHub Release with `binkw32.dll`, `binkw32.pdb` and `checksums.txt`. |
@@ -297,7 +297,7 @@ docs/                    ABI, architecture, module map, clean-room, benchmarks,
                          FPU precision, audit tasks
 ```
 
-`third-party/ra2mdre00.bik` and `third-party/s04yr-0.bik`
+`third-party/yuri_movie.bik` and `third-party/s04yr-0.bik`
 are user-provided samples. Rights remain with their owner.
 See `THIRD_PARTY_NOTICES.md`.
 `docs/clean-room.md` lists third-party reference material and the clean-room

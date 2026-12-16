@@ -10,8 +10,8 @@ the snapshot and the open items when work lands.
 - 83 exports in `src/exports.def`. Native Bink 1.x video and audio decoding. The
   shipped DLL has no third-party runtime dependencies.
 - Differential parity: `cmp8` passes 1657/1657 combinations on passing
-  fixtures; `audio_diff` is bit-exact on `ra2mdre00.bik`, `s04yr-0.bik` and both
-  tracks of the real multi-track fixture `tests/fixtures/s07_p01e_final.bik`.
+  fixtures; `audio_diff` is bit-exact on `yuri_movie.bik`, `s04yr-0.bik` and both
+  tracks of the real multi-track fixture `tests/fixtures/red_alert_movie.bik`.
 - Tests: 474 GTest cases (417 `TEST`, 57 `TEST_F`) in six GTest binaries.
   A local build with FFmpeg, Python 3, the committed test movies and
   `BINK_ORIG_DLL` registers 39 CTest entries; 36 of them do not need the
@@ -33,7 +33,7 @@ the snapshot and the open items when work lands.
   weekly oracle workflow run `cmp8` and `audio_diff` against the original DLL.
 - The oracle corpus includes `third-party/*.bik`,
   `tests/fixtures/bik_alpha_real.bik`,
-  `tests/fixtures/s07_p01e_final.bik`, a generated 2-track fixture from
+  `tests/fixtures/red_alert_movie.bik`, a generated 2-track fixture from
   `tools/compare/make_multitrack_fixture.py`, and optional `.bik` files from a
   private zip (`BINK_CORPUS_URL`).
 - Audio checks cover both the public track path and the internal decoder path.

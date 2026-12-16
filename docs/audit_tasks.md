@@ -11,7 +11,7 @@ Source: comprehensive audit (architecture, security, testing, docs).
   SlowestFrameTime, SlowestFrameNum, Slowest2FrameTime, Slowest2FrameNum, SoundOn, AudioDecompTime, BlitTime,
   FileFrameRate, FileFrameRateDiv, LoopFlag, RingCount, RingShiftBytes, StatRingPtrs[7], Scale,
   AudioPendingCount/Pad/PadSize/Deadline. All code access sites updated. cmp8 checks 1657 combos per fixture:
-  0 failed on `s04yr-0.bik` and `ra2mdre00.bik`; 130 failed on `bik_gray_flag.bik` (see **Known cmp8
+  0 failed on `s04yr-0.bik` and `yuri_movie.bik`; 130 failed on `bik_gray_flag.bik` (see **Known cmp8
   limitations**). The GTest suite has 474 cases (417 `TEST`, 57 `TEST_F`) across six binaries; CTest has 39
   tests, 3 of which need `BINK_ORIG_DLL`.
 - [x] Split `src/binkw32.c` (7317 lines): extract audio device code, DirectDraw code, background thread and CS

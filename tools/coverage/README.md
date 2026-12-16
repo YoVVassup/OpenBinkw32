@@ -62,7 +62,7 @@ the same player under a temporary `binkw32.ini` (`simd=off`) beside the DLL: `bi
 caps every SIMD tier, so the scalar C bodies behind the SSE2/AVX2 dispatches run as well, and the
 file is removed afterwards (an existing one is restored verbatim). Only the DLL legs can be
 capped - the unit tests compile `src/*.c` into the exe and never run `DllMain`, the one place the
-ini is read. The player legs run `test_bink_player.exe third-party/ra2mdre00.bik 5` (`--bik`,
+ini is read. The player legs run `test_bink_player.exe third-party/yuri_movie.bik 5` (`--bik`,
 `--frames`). `real` is the DirectDraw/DirectSound harness (`tests/test_real_device.cpp`): it opens a real
 primary surface and the five off-screen modes, and skips the two overlay cases on machines where
 DDRAW reports `DDCAPS_OVERLAY = 0` / `CreateSurface` returns `DDERR_NOOVERLAYHW`.

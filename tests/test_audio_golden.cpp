@@ -4,7 +4,7 @@
 //  1. Small synthetic fixtures: the interleaved s16le output is compared
 //     byte-for-byte with a committed golden PCM file (tests/golden/*.pcm).
 //  2. Real content (third-party/*.bik): the decoded PCM is too big to commit
-//     (~21 MB for ra2mdre00), so its FNV-1a digest, sample count and stream
+//     (~21 MB for yuri_movie), so its FNV-1a digest, sample count and stream
 //     parameters are pinned instead. A digest covers every sample, so it is
 //     still a bit-exact check — no tolerance window.
 // Runs without the proprietary DLL, so it works in CI.
@@ -128,7 +128,7 @@ TEST(AudioGolden, RdftDc) {
 // Captured with `audio_correctness --internal third-party/<file>` (the full
 // packet walk, including the overlap-add tail) and verified against the
 // original 1.0q DLL with `audio_diff`, which walks the public API path:
-//   ra2mdre00.bik: 1 track, 3579 frames, 10522260 samples - bit-exact OK
+//   yuri_movie.bik: 1 track, 3579 frames, 10522260 samples - bit-exact OK
 //   s04yr-0.bik:   1 track,  252 frames,  740880 samples - bit-exact OK
 // The digest below covers the extra tail samples the API path caps off, so it
 // is a strict superset of what audio_diff compared.
@@ -173,7 +173,7 @@ static void CheckRealGolden(const RealGolden& g) {
 
 TEST(AudioGoldenRealContent, Ra2mdre00Track0) {
     static const RealGolden g = {
-        "ra2mdre00.bik", 0, 48000, 2, 0, 2895360ULL, 0x6B015DC5u
+        "yuri_movie.bik", 0, 48000, 2, 0, 2895360ULL, 0x6B015DC5u
     };
     CheckRealGolden(g);
 }

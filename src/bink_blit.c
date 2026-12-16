@@ -35,7 +35,7 @@ static BINK_NOINLINE void yuv_to_rgb(int y, int u, int v, int* r, int* g, int* b
     /* BT.601 studio-range; verified byte-exact against the original DLL.
        yy is clamped ONLY at the low end (yy < 0 -> 0): the original does NOT
        clamp the super-white region (Y > 235 keeps yy = y-16 up to 239; final
-       r/g/b clamp at 0..255 absorbs it). Proven on ra2mdre00.bik where the
+       r/g/b clamp at 0..255 absorbs it). Proven on yuri_movie.bik where the
        old [0,219] clamp diverged at 3698 pixels (Y=237..242), while all
        126 sampled Y<16 pixels require the low clamp. */
     int yy = y - 16;
@@ -2279,7 +2279,7 @@ static void bink_blit_masked_cells(BINKSTRUCT* bink, void* buffer, int pitch,
            the remainder start as v49*(a9&~15)/a9 — mode 6 halves a9 first
            (:25456), so the tail begins at 576 (=600*288/300), not 592:
            pair map rows 36/37 fall into the mapless remainder too.
-           Proven on ra2mdre00 f228 cm=6 (rows 576..590 written by orig,
+           Proven on yuri_movie f228 cm=6 (rows 576..590 written by orig,
            14 clean cells x 16 px x 2 B x 8 rows). */
         {
             int botY = (mode == 6) ? (nH & ~31) : (nH & ~15);

@@ -392,17 +392,17 @@ add_test(NAME audio_rdft_fixture COMMAND make_audio_fixtures --check
 # Real-content audio pins (only when the (gitignored) third-party files are
 # present). --internal walks the container's audio packets; --api exercises
 # the application-visible track path.
-if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik")
-    add_test(NAME audio_internal_ra2mdre00 COMMAND audio_correctness --internal
-        "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik" 6B015DC5)
-    add_test(NAME audio_api_ra2mdre00 COMMAND audio_correctness --api
-        "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik" 0F60C498)
+if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/yuri_movie.bik")
+    add_test(NAME audio_internal_yuri_movie COMMAND audio_correctness --internal
+        "${CMAKE_SOURCE_DIR}/third-party/yuri_movie.bik" 6B015DC5)
+    add_test(NAME audio_api_yuri_movie COMMAND audio_correctness --api
+        "${CMAKE_SOURCE_DIR}/third-party/yuri_movie.bik" 0F60C498)
 endif()
 # Real 2-track BIKi recording (41 frames, two 44100 Hz stereo RDFT tracks).
 # Digests were confirmed bit-exact against the original 1.0q DLL by audio_diff.
-if(EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/s07_p01e_final.bik")
+if(EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/red_alert_movie.bik")
     add_test(NAME audio_internal_multitrack COMMAND audio_correctness --internal
-        "${CMAKE_SOURCE_DIR}/tests/fixtures/s07_p01e_final.bik" 35D6A97D D7B6B8A2)
+        "${CMAKE_SOURCE_DIR}/tests/fixtures/red_alert_movie.bik" 35D6A97D D7B6B8A2)
     add_test(NAME audio_api_multitrack COMMAND audio_correctness --api
-        "${CMAKE_SOURCE_DIR}/tests/fixtures/s07_p01e_final.bik" 1E8FF047 A0D396A2)
+        "${CMAKE_SOURCE_DIR}/tests/fixtures/red_alert_movie.bik" 1E8FF047 A0D396A2)
 endif()

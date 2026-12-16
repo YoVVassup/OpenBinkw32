@@ -375,13 +375,13 @@ add_custom_command(TARGET yuv_diff POST_BUILD
 
 # CTest registrations for the harness tools. Both need a real .bik to open;
 # third-party/ holds the checked-in fixtures (gitignored binary deps).
-if(BUILD_TESTS AND EXISTS "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik")
+if(BUILD_TESTS AND EXISTS "${CMAKE_SOURCE_DIR}/third-party/yuri_movie.bik")
     # Smoke: load the DLL, resolve exports by name + ordinal, open a file.
     add_test(NAME test_dll_api
-        COMMAND test_dll_api "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik")
+        COMMAND test_dll_api "${CMAKE_SOURCE_DIR}/third-party/yuri_movie.bik")
     # Decode a short frame window through the DLL (30 frames, no bench/tail).
     add_test(NAME test_bink_player
-        COMMAND test_bink_player "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik" 5 30)
+        COMMAND test_bink_player "${CMAKE_SOURCE_DIR}/third-party/yuri_movie.bik" 5 30)
 endif()
 
 # Bit-exact PCM audio differential testing: our DLL vs the original 1.0q DLL.
@@ -405,13 +405,13 @@ if(BINK_REQUIRE_ORIG_DLL AND NOT EXISTS "${BINK_ORIG_DLL}")
 endif()
 
 if(BUILD_TESTS AND EXISTS "${BINK_ORIG_DLL}")
-    if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik")
-        add_test(NAME audio_diff_ra2mdre00
+    if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/yuri_movie.bik")
+        add_test(NAME audio_diff_yuri_movie
             COMMAND audio_diff
                 "$<TARGET_FILE:openbinkw32>"
-                "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik"
+                "${CMAKE_SOURCE_DIR}/third-party/yuri_movie.bik"
                 "${BINK_ORIG_DLL}")
-        set_tests_properties(audio_diff_ra2mdre00 PROPERTIES
+        set_tests_properties(audio_diff_yuri_movie PROPERTIES
             TIMEOUT 300)
     endif()
     if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik")
@@ -424,11 +424,11 @@ if(BUILD_TESTS AND EXISTS "${BINK_ORIG_DLL}")
             TIMEOUT 300)
     endif()
     # Differential: BinkGoto (to keyframe) vs original DLL, byte-exact frames.
-    if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik")
+    if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/yuri_movie.bik")
         add_test(NAME cmp8_goto_keyframe
             COMMAND cmp8
                 "$<TARGET_FILE:openbinkw32>"
-                "${CMAKE_SOURCE_DIR}/third-party/ra2mdre00.bik"
+                "${CMAKE_SOURCE_DIR}/third-party/yuri_movie.bik"
                 "${BINK_ORIG_DLL}")
         set_tests_properties(cmp8_goto_keyframe PROPERTIES
             TIMEOUT 300)

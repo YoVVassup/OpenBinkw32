@@ -188,7 +188,7 @@ int CountProcTopWindows() {
 // Shared fixture helper
 // ============================================================================
 
-const char* RealBikPath() { return BINK_TEST_DATA_DIR "/ra2mdre00.bik"; }
+const char* RealBikPath() { return BINK_TEST_DATA_DIR "/yuri_movie.bik"; }
 
 bool HaveRealBik() {
     return GetFileAttributesA(RealBikPath()) != INVALID_FILE_ATTRIBUTES;
@@ -232,7 +232,7 @@ inline u32* DsField(HBINK b, u32 off) {
 TEST(RealDirectSound, WindowlessSessionStillReachesTheDevice) {
     if (!HaveDirectSound()) GTEST_SKIP() << "no DSOUND.DLL / no device";
     if (!HaveBinkDirectSound()) GTEST_SKIP() << "BinkOpenDirectSound unavailable";
-    if (!HaveRealBik()) GTEST_SKIP() << "ra2mdre00.bik not present";
+    if (!HaveRealBik()) GTEST_SKIP() << "yuri_movie.bik not present";
 
     if (CountProcTopWindows() != 0) {
         GTEST_SKIP() << "process already owns a top-level window - "
@@ -303,12 +303,12 @@ TEST(RealDirectSound, WindowlessSessionStillReachesTheDevice) {
 
 // The RA2 call shape: install the factory, then open the handle with sound.
 // BinkOpen's gate (binkw32.c:2388-2389) needs TrackSizes[sel] & 0x8000, and
-// ra2mdre00.bik's single track is 0x5622E000 (22050 Hz / 16 bit / stereo), so
+// yuri_movie.bik's single track is 0x5622E000 (22050 Hz / 16 bit / stereo), so
 // this is the one call that runs bink_ds_devopen against the live device.
 TEST(RealDirectSound, SetSoundSystemThenOpenRunsDevopen) {
     if (!HaveDirectSound()) GTEST_SKIP() << "no DSOUND.DLL / no device";
     if (!HaveBinkDirectSound()) GTEST_SKIP() << "BinkOpenDirectSound unavailable";
-    if (!HaveRealBik()) GTEST_SKIP() << "ra2mdre00.bik not present";
+    if (!HaveRealBik()) GTEST_SKIP() << "yuri_movie.bik not present";
 
     pfn_setsoundsystem set = Resolve<pfn_setsoundsystem>("_BinkSetSoundSystem@8");
     pfn_BinkOpen open = Resolve<pfn_BinkOpen>("_BinkOpen@8");
@@ -348,7 +348,7 @@ TEST(RealDirectSound, SetSoundSystemThenOpenRunsDevopen) {
 // uncovered DirectSound lines.
 TEST(RealDirectSound, DecodeFramesExercisesServiceAndApplySettings) {
     if (!HaveDirectSound()) GTEST_SKIP() << "no DSOUND.DLL / no device";
-    if (!HaveRealBik()) GTEST_SKIP() << "ra2mdre00.bik not present";
+    if (!HaveRealBik()) GTEST_SKIP() << "yuri_movie.bik not present";
 
     pfn_setsoundsystem set = Resolve<pfn_setsoundsystem>("_BinkSetSoundSystem@8");
     set((void*)Resolve<pfn_devopen>("_BinkOpenDirectSound@4"), 0);
@@ -405,7 +405,7 @@ TEST(RealDirectSound, DecodeFramesExercisesServiceAndApplySettings) {
 // explicitly.
 TEST(RealDirectSound, ServiceVolumePanPauseDriveDeviceSlots) {
     if (!HaveDirectSound()) GTEST_SKIP() << "no DSOUND.DLL / no device";
-    if (!HaveRealBik()) GTEST_SKIP() << "ra2mdre00.bik not present";
+    if (!HaveRealBik()) GTEST_SKIP() << "yuri_movie.bik not present";
 
     pfn_setsoundsystem set = Resolve<pfn_setsoundsystem>("_BinkSetSoundSystem@8");
     set((void*)Resolve<pfn_devopen>("_BinkOpenDirectSound@4"), 0);
@@ -467,7 +467,7 @@ TEST(RealDirectSound, ServiceVolumePanPauseDriveDeviceSlots) {
 // and every consumed chunk gets memset'd with ds_silence_byte.
 TEST(RealDirectSound, UnderrunServiceRefillsConsumedChunksWithSilence) {
     if (!HaveDirectSound()) GTEST_SKIP() << "no DSOUND.DLL / no device";
-    if (!HaveRealBik()) GTEST_SKIP() << "ra2mdre00.bik not present";
+    if (!HaveRealBik()) GTEST_SKIP() << "yuri_movie.bik not present";
 
     pfn_setsoundsystem set = Resolve<pfn_setsoundsystem>("_BinkSetSoundSystem@8");
     set((void*)Resolve<pfn_devopen>("_BinkOpenDirectSound@4"), 0);
@@ -512,7 +512,7 @@ TEST(RealDirectSound, UnderrunServiceRefillsConsumedChunksWithSilence) {
 // including the g_ds/g_dsPrimary release path.
 TEST(RealDirectSound, CloseReleasesDevice) {
     if (!HaveDirectSound()) GTEST_SKIP() << "no DSOUND.DLL / no device";
-    if (!HaveRealBik()) GTEST_SKIP() << "ra2mdre00.bik not present";
+    if (!HaveRealBik()) GTEST_SKIP() << "yuri_movie.bik not present";
 
     pfn_setsoundsystem set = Resolve<pfn_setsoundsystem>("_BinkSetSoundSystem@8");
     set((void*)Resolve<pfn_devopen>("_BinkOpenDirectSound@4"), 0);
@@ -543,7 +543,7 @@ TEST(RealDirectSound, CloseReleasesDevice) {
 // playChunk two chunks and tick the service once.
 TEST(RealDirectSound, ServiceSilenceRefillRunsWhenCursorLapsStaleChunks) {
     if (!HaveDirectSound()) GTEST_SKIP() << "no DSOUND.DLL / no device";
-    if (!HaveRealBik()) GTEST_SKIP() << "ra2mdre00.bik not present";
+    if (!HaveRealBik()) GTEST_SKIP() << "yuri_movie.bik not present";
 
     pfn_setsoundsystem set = Resolve<pfn_setsoundsystem>("_BinkSetSoundSystem@8");
     set((void*)Resolve<pfn_devopen>("_BinkOpenDirectSound@4"), 0);
@@ -611,7 +611,7 @@ TEST(RealDirectSound, ServiceSilenceRefillRunsWhenCursorLapsStaleChunks) {
 // that leaves samples stranded.
 TEST(RealDirectSound, CloseWithPendingAudioDrainsThenFreesTheRing) {
     if (!HaveDirectSound()) GTEST_SKIP() << "no DSOUND.DLL / no device";
-    if (!HaveRealBik()) GTEST_SKIP() << "ra2mdre00.bik not present";
+    if (!HaveRealBik()) GTEST_SKIP() << "yuri_movie.bik not present";
 
     pfn_setsoundsystem set = Resolve<pfn_setsoundsystem>("_BinkSetSoundSystem@8");
     set((void*)Resolve<pfn_devopen>("_BinkOpenDirectSound@4"), 0);
@@ -652,7 +652,7 @@ TEST(RealDirectSound, CloseWithPendingAudioDrainsThenFreesTheRing) {
 TEST(RealDirectSound, HiddenWindowLetsSecondaryBufferActuallyPlay) {
     if (!HaveDirectSound()) GTEST_SKIP() << "no DSOUND.DLL / no device";
     if (!HaveBinkDirectSound()) GTEST_SKIP() << "BinkOpenDirectSound unavailable";
-    if (!HaveRealBik()) GTEST_SKIP() << "ra2mdre00.bik not present";
+    if (!HaveRealBik()) GTEST_SKIP() << "yuri_movie.bik not present";
 
     HWND hwnd = MakeHiddenWindow();
     ASSERT_NE(hwnd, (HWND)NULL);
@@ -766,7 +766,7 @@ static size_t FirstPcmDiff(const u8* got, const u8* want, size_t n) {
 // dirty process.
 TEST(RealDirectSound, PrestartChunksHoldTheDecodedPcmInOrder) {
     if (!HaveDirectSound()) GTEST_SKIP() << "no DSOUND.DLL / no device";
-    if (!HaveRealBik()) GTEST_SKIP() << "ra2mdre00.bik not present";
+    if (!HaveRealBik()) GTEST_SKIP() << "yuri_movie.bik not present";
 
     pfn_setsoundsystem set = Resolve<pfn_setsoundsystem>("_BinkSetSoundSystem@8");
     pfn_BinkOpen open = Resolve<pfn_BinkOpen>("_BinkOpen@8");
@@ -871,7 +871,7 @@ TEST(RealDirectSound, PrestartChunksHoldTheDecodedPcmInOrder) {
     close(b);
 }
 
-// Stage ra2mdre00.bik in memory with the 16-bit track flag (0x4000) cleared in
+// Stage yuri_movie.bik in memory with the 16-bit track flag (0x4000) cleared in
 // the rate|flags dword at offset 48 (track block = max size at 44, rate|flags at
 // 48, id at 52; bink_container.c:286-300) and hand it to BINKFROMMEMORY, so no
 // temp file is needed. Only the bit depth DEVOPEN is told changes: the stereo
@@ -909,7 +909,7 @@ static u8* LoadEightBitImage(void) {
 // scaled PCM and that the pre-decode ring holds 8-bit silence (0x80, not 0x00).
 TEST(RealDirectSound, EightBitDeviceGetsScaledPcm) {
     if (!HaveDirectSound()) GTEST_SKIP() << "no DSOUND.DLL / no device";
-    if (!HaveRealBik()) GTEST_SKIP() << "ra2mdre00.bik not present";
+    if (!HaveRealBik()) GTEST_SKIP() << "yuri_movie.bik not present";
 
     pfn_setsoundsystem set = Resolve<pfn_setsoundsystem>("_BinkSetSoundSystem@8");
     pfn_BinkOpen open = Resolve<pfn_BinkOpen>("_BinkOpen@8");
@@ -1011,7 +1011,7 @@ TEST(RealDirectSound, EightBitDeviceGetsScaledPcm) {
 // both edges against a started device.
 TEST(RealDirectSound, PauseAfterStartUnpausesThroughDsPlay) {
     if (!HaveDirectSound()) GTEST_SKIP() << "no DSOUND.DLL / no device";
-    if (!HaveRealBik()) GTEST_SKIP() << "ra2mdre00.bik not present";
+    if (!HaveRealBik()) GTEST_SKIP() << "yuri_movie.bik not present";
 
     pfn_setsoundsystem set = Resolve<pfn_setsoundsystem>("_BinkSetSoundSystem@8");
     set((void*)Resolve<pfn_devopen>("_BinkOpenDirectSound@4"), 0);
@@ -1550,7 +1550,7 @@ TEST(RealDirectDraw, AllBufferExportsSafeOnNull) {
 // arming the streaming ring, which then trips the "preloaded, no bg thread"
 // gate at binkw32.c:2542-2545.
 TEST(RealBink, PreloadAllOpenStagesWholePayloadIntoStagingBuffer) {
-    if (!HaveRealBik()) GTEST_SKIP() << "ra2mdre00.bik not present";
+    if (!HaveRealBik()) GTEST_SKIP() << "yuri_movie.bik not present";
 
     pfn_BinkOpen open = Resolve<pfn_BinkOpen>("_BinkOpen@8");
     pfn_BinkClose close = Resolve<pfn_BinkClose>("_BinkClose@4");

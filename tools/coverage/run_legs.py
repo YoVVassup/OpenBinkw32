@@ -137,7 +137,7 @@ def main():
     build = Path(args.build).resolve() if args.build else root / "build"
     out = Path(args.out).resolve() if args.out else build / "coverage"
     src = Path(args.src).resolve() if args.src else root / "src"
-    bik = Path(args.bik).resolve() if args.bik else root / "third-party" / "ra2mdre00.bik"
+    bik = Path(args.bik).resolve() if args.bik else root / "third-party" / "yuri_movie.bik"
     occ = Path(args.occ)
 
     if not occ.is_file():

@@ -513,7 +513,7 @@ int main(int argc, char** argv) {
             do {
                 if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
                 if (fd.nFileSizeHigh != 0 || fd.nFileSizeLow > 4u * 1024u * 1024u)
-                    continue; /* skip huge (65MB ra2mdre00) */
+                    continue; /* skip huge (65MB yuri_movie) */
                 if (ncorpus >= 64) break;
                 sprintf(corpus[ncorpus++].path, "%s\\%s", argv[2], fd.cFileName);
             } while (FindNextFileA(fh, &fd));
