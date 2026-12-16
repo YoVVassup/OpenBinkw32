@@ -12,7 +12,6 @@ env:
 jobs:
   bench:
     name: bench-decode
-    if: hashFiles('third-party/yuri_movie.bik') != ''
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v5
