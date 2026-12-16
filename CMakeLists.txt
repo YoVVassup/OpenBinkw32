@@ -506,6 +506,22 @@ if(BUILD_TESTS)
         set_tests_properties(audio_crosscheck_layout_guard PROPERTIES
             PASS_REGULAR_EXPRESSION "channel layout differs")
     endif()
+
+    # Generated 2-track fixture (real stereo 22050 Hz track + mono 44100 Hz
+    # RDFT track): both tracks must decode with distinct metadata and PCM.
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik")
+        add_test(NAME multitrack_fixture
+            COMMAND ${CMAKE_COMMAND}
+                "-DPYTHON=${Python3_EXECUTABLE}"
+                "-DSCRIPT=${CMAKE_SOURCE_DIR}/tools/compare/make_multitrack_fixture.py"
+                "-DSOURCE=${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik"
+                "-DOUTPUT=${CMAKE_BINARY_DIR}/multitrack_fixture.bik"
+                "-DTOOL=$<TARGET_FILE:audio_correctness>"
+                -P "${CMAKE_SOURCE_DIR}/tests/multitrack_fixture.cmake")
+        set_tests_properties(multitrack_fixture PROPERTIES TIMEOUT 120)
+    endif()
+
 endif()
 
 # Second audio oracle: FFmpeg decodes the same bitstream independently, so a

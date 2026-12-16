@@ -116,19 +116,14 @@ jobs:
           ctest --test-dir build -C Release --output-on-failure --no-tests=error \
             -R "^(audio_diff_ra2mdre00|audio_diff_s04yr|cmp8_goto_keyframe)$"
 
-      - name: Build multi-track fixture
-        if: env.HAVE_ORIG == '1' && github.event_name != 'push' && github.event_name != 'pull_request'
-        shell: bash
-        run: |
-          python tools/compare/make_multitrack_fixture.py \
-            third-party/s04yr-0.bik parity-multitrack.bik
-
       - name: Run corpus parity check
         if: env.HAVE_ORIG == '1' && github.event_name != 'push' && github.event_name != 'pull_request'
         shell: bash
         run: |
           set -uo pipefail
           mkdir -p parity-results parity-corpus
+          python tools/compare/make_multitrack_fixture.py \
+            third-party/s04yr-0.bik parity-multitrack.bik
           for f in third-party/*.bik tests/fixtures/bik_alpha_real.bik parity-multitrack.bik; do
             if [ ! -f "$f" ]; then echo "::error::missing corpus file: $f"; exit 1; fi
             cp "$f" parity-corpus/

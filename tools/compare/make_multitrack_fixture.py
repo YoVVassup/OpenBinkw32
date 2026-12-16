@@ -1,62 +1,109 @@
 #!/usr/bin/env python3
-"""Build a multi-track .bik fixture from a real single-track file.
+"""Build a 2-track .bik fixture from a real single-track file.
 
-Usage: make_multitrack_fixture.py IN.bik OUT.bik [NUM_TRACKS]
+Usage: make_multitrack_fixture.py IN.bik OUT.bik
 
-The output keeps the real video and audio packets of IN.bik. Each frame gets
-NUM_TRACKS copies of the real audio chunk, then the original video payload.
-The track table is column-major with one unique track id per track. This gives
-the oracle corpus a real-content file with NumTracks > 1 (the repo has no
-original multi-track recording).
+Track 0 keeps the real video and audio packets of IN.bik. Track 1 is not a
+copy: it is a mono 44100 Hz RDFT 16-bit track with a fixed DC coefficient and
+the 0x8000 gate bit set. Track 0 is stereo 22050 Hz. The two tracks differ in
+sample rate, channel count, flags, max decoded size, packet bytes and output
+length, so cmp8/audio_diff can catch track mix-ups and per-track metadata bugs.
 """
 
 import struct
 import sys
 
 
-def build_multitrack(data: bytes, tracks: int) -> bytes:
+TRACK1_RATE = 44100
+TRACK1_FLAGS = 0xC000  # 16-bit RDFT mono + 0x8000 gate bit
+TRACK1_MAX_DECODED = 1920 * 2
+
+
+def read_single_track(data: bytes):
     if data[:4] != b"BIKi":
         raise ValueError("input is not a BIKi file")
-    if tracks < 1 or tracks > 8:
-        raise ValueError("NUM_TRACKS must be 1..8")
-
     header = list(struct.unpack_from("<10I", data, 4))
-    frames, largest, _frames2, _w, _h, _rate, _div, _flags, nt = (
-        header[1], header[2], header[3], header[4], header[5],
-        header[6], header[7], header[8], header[9],
-    )
+    frames = header[1]
+    nt = header[9]
     if nt != 1:
         raise ValueError("input must have exactly 1 track (got %d)" % nt)
     if frames == 0:
         raise ValueError("input has no frames")
-
     max_decoded = struct.unpack_from("<I", data, 44)[0]
     rate_flags = struct.unpack_from("<I", data, 48)[0]
-    _track_id = struct.unpack_from("<I", data, 52)[0]
-
-    old_index_at = 44 + 12 * nt
-    old_offsets = struct.unpack_from("<%dI" % (frames + 1), data, old_index_at)
-    old_data_at = old_index_at + (frames + 1) * 4
-
-    frame_payloads = []
+    track_id = struct.unpack_from("<I", data, 52)[0]
+    index_at = 44 + 12 * nt
+    offsets = struct.unpack_from("<%dI" % (frames + 1), data, index_at)
+    data_at = index_at + (frames + 1) * 4
+    payloads = []
     key_bits = []
     for i in range(frames):
-        start = old_offsets[i] & ~1
-        end = old_offsets[i + 1] & ~1
-        if start < old_data_at or end < start or end > len(data):
+        start = offsets[i] & ~1
+        end = offsets[i + 1] & ~1
+        if start < data_at or end < start or end > len(data):
             raise ValueError("bad frame offset at frame %d" % i)
-        key_bits.append(old_offsets[i] & 1)
+        key_bits.append(offsets[i] & 1)
         payload = data[start:end]
         if len(payload) < 4:
             raise ValueError("short frame %d" % i)
         audio_size = struct.unpack_from("<I", payload, 0)[0]
         if audio_size + 4 > len(payload):
             raise ValueError("bad audio size at frame %d" % i)
-        audio_chunk = payload[:4 + audio_size]
-        video = payload[4 + audio_size:]
-        frame_payloads.append(audio_chunk * tracks + video)
+        payloads.append(payload)
+    return header, max_decoded, rate_flags, track_id, payloads, key_bits
 
-    new_nt = tracks
+
+def synth_track1_chunk():
+    """One mono RDFT 16-bit chunk at 44100 Hz: [size][zero header][stream].
+
+    Same packet layout as tools/compare/make_audio_fixtures.c: frameLen 2048,
+    overlap 128, blockSize 1920, 25 bands, one DC coefficient (393216).
+    """
+    bands = 25
+    runs = (2048 - 2 + 7) // 8
+    stream_bits = 58 + bands * 8 + runs * 5
+    stream_bytes = (stream_bits + 31) // 32 * 4  # 192 bytes
+
+    stream = bytearray(stream_bytes)
+    pos = 0
+
+    def put(value, count):
+        nonlocal pos
+        for i in range(count):
+            if (value >> i) & 1:
+                stream[pos // 8] |= 1 << (pos % 8)
+            pos += 1
+
+    put(23, 5)          # DC exponent
+    put(393216, 23)     # DC mantissa
+    put(0, 1)           # positive
+    put(0, 29)          # zero Nyquist coefficient
+    for _ in range(bands):
+        put(0, 8)       # band exponents -> 1.0
+    for _ in range(runs):
+        put(0, 1)       # short run
+        put(0, 4)       # width 0 -> all zero
+    while pos % 32:
+        put(0, 1)
+
+    chunk = struct.pack("<I", 4 + stream_bytes) + b"\0\0\0\0" + bytes(stream)
+    return chunk, TRACK1_RATE | (TRACK1_FLAGS << 16), TRACK1_MAX_DECODED
+
+
+def build_multitrack(data: bytes) -> bytes:
+    header, max0, rf0, id0, payloads, key_bits = read_single_track(data)
+    frames = header[1]
+    chunk1, rf1, max1 = synth_track1_chunk()
+    id1 = 1 if id0 != 1 else 0
+
+    frame_payloads = []
+    for payload in payloads:
+        audio_size = struct.unpack_from("<I", payload, 0)[0]
+        track0_chunk = payload[:4 + audio_size]
+        video = payload[4 + audio_size:]
+        frame_payloads.append(track0_chunk + chunk1 + video)
+
+    new_nt = 2
     index_at = 44 + 12 * new_nt
     data_at = index_at + (frames + 1) * 4
     new_largest = max(len(p) for p in frame_payloads)
@@ -69,9 +116,9 @@ def build_multitrack(data: bytes, tracks: int) -> bytes:
     header[9] = new_nt
     out += struct.pack("<10I", *header)
     # Column-major track table: max decoded size, rate|flags, track id.
-    out += struct.pack("<%dI" % new_nt, *([max_decoded] * new_nt))
-    out += struct.pack("<%dI" % new_nt, *([rate_flags] * new_nt))
-    out += struct.pack("<%dI" % new_nt, *range(new_nt))
+    out += struct.pack("<2I", max0, max1)
+    out += struct.pack("<2I", rf0, rf1)
+    out += struct.pack("<2I", id0, id1)
 
     offsets = []
     pos = data_at
@@ -86,21 +133,21 @@ def build_multitrack(data: bytes, tracks: int) -> bytes:
 
 
 def main(argv):
-    if len(argv) not in (3, 4):
+    if len(argv) != 3:
         print(__doc__.strip(), file=sys.stderr)
         return 2
-    tracks = int(argv[3]) if len(argv) == 4 else 2
     with open(argv[1], "rb") as f:
         data = f.read()
     try:
-        result = build_multitrack(data, tracks)
+        result = build_multitrack(data)
     except ValueError as exc:
         print("make_multitrack_fixture: %s" % exc, file=sys.stderr)
         return 1
     with open(argv[2], "wb") as f:
         f.write(result)
-    print("wrote %s (%d bytes, %d frames, %d tracks)" % (
-        argv[2], len(result), struct.unpack_from("<I", result, 8)[0], tracks))
+    frames = struct.unpack_from("<I", result, 8)[0]
+    print("wrote %s (%d bytes, %d frames, 2 tracks)" % (
+        argv[2], len(result), frames))
     return 0
 
 

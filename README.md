@@ -175,8 +175,8 @@ Workflow `.github/workflows/ci.yml` запускает три джобы:
 > Раз в неделю (и вручную через `workflow_dispatch`) workflow также гоняет
 > `cmp8` и `audio_diff` по всему корпусу: закоммиченные `third-party/*.bik`
 > и `bik_alpha_real.bik`, сгенерированный multi-track файл
-> (`tools/compare/make_multitrack_fixture.py` дублирует реальную аудиодорожку
-> `s04yr-0.bik` во вторую) плюс `.bik` из zip-архива по секрету
+> (`tools/compare/make_multitrack_fixture.py`: реальная стерео-дорожка 22050 Гц
+> из `s04yr-0.bik` и отдельная моно 44100 Гц RDFT-дорожка) плюс `.bik` из zip-архива по секрету
 > `BINK_CORPUS_URL` (необязательные `BINK_CORPUS_SHA256` и
 > `BINK_CORPUS_TOKEN`, по умолчанию `GITHUB_TOKEN`). Лог сохраняется
 > артефактом `parity-results`.
