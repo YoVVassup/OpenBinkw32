@@ -45,15 +45,17 @@ int main(int argc, char** argv) {
         printf("ERROR: LoadLibrary(%s) failed: %lu\n", dllPath, GetLastError());
         return 1;
     }
-#define GET(name, ord) pfn_##name name = (pfn_##name)GetProcAddress(h, (LPCSTR)(ord)); \
-    if (!name) { printf("ERROR: %s ordinal %d not found\n", #name, ord); return 1; }
-    GET(BinkOpen, 34)
-    GET(BinkClose, 16)
-    GET(BinkDoFrame, 20)
-    GET(BinkNextFrame, 33)
-    GET(BinkCopyToBuffer, 18)
-    GET(BinkGetSummary, 25)
-#undef GET
+    pfn_BinkOpen BinkOpen = (pfn_BinkOpen)GetProcAddress(h, "_BinkOpen@8");
+    pfn_BinkClose BinkClose = (pfn_BinkClose)GetProcAddress(h, "_BinkClose@4");
+    pfn_BinkDoFrame BinkDoFrame = (pfn_BinkDoFrame)GetProcAddress(h, "_BinkDoFrame@4");
+    pfn_BinkNextFrame BinkNextFrame = (pfn_BinkNextFrame)GetProcAddress(h, "_BinkNextFrame@4");
+    pfn_BinkCopyToBuffer BinkCopyToBuffer = (pfn_BinkCopyToBuffer)GetProcAddress(h, "_BinkCopyToBuffer@28");
+    pfn_BinkGetSummary BinkGetSummary = (pfn_BinkGetSummary)GetProcAddress(h, "_BinkGetSummary@8");
+    if (!BinkOpen || !BinkClose || !BinkDoFrame || !BinkNextFrame ||
+        !BinkCopyToBuffer || !BinkGetSummary) {
+        printf("ERROR: required Bink export not found\n");
+        return 1;
+    }
 
     FILE* fp = fopen(bikPath, "rb");
     if (!fp) {

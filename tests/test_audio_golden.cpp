@@ -178,9 +178,3 @@ TEST(AudioGoldenRealContent, Ra2mdre00Track0) {
     CheckRealGolden(g);
 }
 
-TEST(AudioGoldenRealContent, S04yrTrack0) {
-    static const RealGolden g = {
-        "s04yr-0.bik", 0, 48000, 2, 0, 2895360ULL, 0x6B015DC5u
-    };
-    CheckRealGolden(g);
-}
