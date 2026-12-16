@@ -174,7 +174,6 @@ considerations apply:
 
 ## References
 
-- `AGENTS.md` — MSVC inline asm gotchas (specific to rdft)
 - `CMakeLists.txt` lines 147-155 — `/arch:IA32` setting
 - `tests/CMakeLists.txt` lines 95-100 — same setting for test binaries
 - `src/bink_audio.c` lines 267-277 — BAND_STEP and quantTable computation

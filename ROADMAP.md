@@ -132,13 +132,13 @@ Top 3 risks:
 
 8. Documentation and DX - acceptable
 - README.md (RU+EN), CONTRIBUTING.md, docs/MODULE_MAP.md, docs/abi.md (148 lines, 83 exports), docs/benchmarks.md, docs/fpu-precision.md, docs/audit_tasks.md.
-- Mismatches: README.md and CONTRIBUTING.md now agree on VS 2022/17; audit_tasks.md updated to 417 TEST(); the stale Agent.md reference in tools/coverage/README.md is gone.
+- Mismatches: README.md and CONTRIBUTING.md now agree on VS 2022/17; audit_tasks.md updated to 417 TEST().
 - LICENSE (MIT) and docs/clean-room.md added.
 
 9. Process and repository hygiene - acceptable
 - 221 commits, one author; mixed messages: Add(27), Fix(24), ROADMAP, Blit, coverage: etc. - not Conventional Commits, but meaningful.
 - No PR/issue templates, no branching/review rules (one author), no .gitattributes, .clang-format, .editorconfig, pre-commit hooks.
-- .gitignore is correct (build*/, ffmpeg-install/, Agent.md, *.log, __pycache__/), working tree clean.
+- .gitignore is correct (build*/, ffmpeg-install/, *.log, __pycache__/), working tree clean.
 - Large binaries in git: third-party/ra2mdre00.bik 65.6 MB, third-party/s04yr-0.bik 4.0 MB; .git 118 MB.
 
 ### C. Prioritized improvement plan
@@ -172,7 +172,7 @@ Top 3 risks:
 
 ### F. What NOT to do
 
-- Do not copy code from GPL/LGPL projects listed in AGENTS.md (read only as reference).
+- Do not copy code from GPL/LGPL reference projects (read only as reference).
 - Do not rewrite MASM/x87 code (src/*.asm, bink_rdft.c) for "portability" or "modernity" - bit-exactness depends on computation order (docs/fpu-precision.md).
 - Do not change the audio path and blit/decode algorithms without running oracle tests (cmp8, audio_diff, cmp_alpha).
 - Do not bring web/microservices/containers/databases/telemetry into a native Windows DLL - it does not fit the project.

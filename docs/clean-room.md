@@ -25,9 +25,8 @@ and is not covered by the project license.
 - Source comments cite addresses, constants and arithmetic of the original
   DLL where our code must match its exact behavior (for example x87 rounding in
   the RDFT kernels).
-- Reference projects listed in `AGENTS.md` (xoreos, ScummVM, libbink,
-  binkdec, bink-decoder, unbikit, Libs-binkw32.dll) were read for
-  understanding only. No code from them was copied into this repository. Most
+- Reference projects (xoreos, ScummVM, libbink, binkdec, bink-decoder,
+  unbikit, Libs-binkw32.dll) were read for understanding only. No code from them was copied into this repository. Most
   carry GPL or LGPL licenses and are reference-only.
 
 ## Third-party material in this repository

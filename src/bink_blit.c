@@ -37,7 +37,7 @@ static BINK_NOINLINE void yuv_to_rgb(int y, int u, int v, int* r, int* g, int* b
        clamp the super-white region (Y > 235 keeps yy = y-16 up to 239; final
        r/g/b clamp at 0..255 absorbs it). Proven on ra2mdre00.bik where the
        old [0,219] clamp diverged at 3698 pixels (Y=237..242), while all
-       126 sampled Y<16 pixels require the low clamp (Agent.md f10/ra2 section). */
+       126 sampled Y<16 pixels require the low clamp. */
     int yy = y - 16;
     if (yy < 0) yy = 0;
     int yr = (38154 * yy) >> 15;
