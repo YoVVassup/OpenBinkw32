@@ -171,6 +171,31 @@ Workflow `.github/workflows/ci.yml` запускает три джобы:
 > `cmp8_goto_keyframe` с `-DBINK_REQUIRE_ORIG_DLL=ON`. Без
 > `BINK_ORIG_DLL_URL` job пропускается. Локально: `-DBINK_ORIG_DLL=<path>
 > -DBINK_REQUIRE_ORIG_DLL=ON`.
+>
+> Раз в неделю (и вручную через `workflow_dispatch`) workflow также гоняет
+> `cmp8` и `audio_diff` по всему корпусу: закоммиченные `third-party/*.bik`
+> и `bik_alpha_real.bik`, сгенерированный multi-track файл
+> (`tools/compare/make_multitrack_fixture.py` дублирует реальную аудиодорожку
+> `s04yr-0.bik` во вторую) плюс `.bik` из zip-архива по секрету
+> `BINK_CORPUS_URL` (необязательные `BINK_CORPUS_SHA256` и
+> `BINK_CORPUS_TOKEN`, по умолчанию `GITHUB_TOKEN`). Лог сохраняется
+> артефактом `parity-results`.
+
+### Релиз DLL
+
+Релиз запускается вручную в GitHub Actions: **Actions → Release → Run workflow**.
+Вход `tag` (обязательный) задаёт тег будущего релиза, например `v1.0.0`.
+Вход `version` (необязательный) задаёт версию DLL в формате `a.b.c.d`.
+Без него версия берётся из цифр тега: `v1.2.3` даёт `1.2.3.0`.
+Каждая часть версии должна быть не больше 65535.
+
+Workflow собирает `openbinkw32` (Win32, Release, статический CRT), проверяет
+версию в ресурсе DLL и падает при расхождении. В артефакт `binkw32-<tag>`
+и в GitHub Release входят:
+
+- `binkw32.dll` — собранная DLL;
+- `binkw32.pdb` — отладочные символы к этой DLL;
+- `checksums.txt` — SHA-256 для DLL и PDB.
 
 ### Сравнение с оригиналом (cmp8)
 
@@ -289,6 +314,7 @@ tests/              GTest-сьюты + fake_mss32.c (Miles-фикстура)
 tools/
   harness/          test_bink_player, test_dll_api
   compare/          audio_correctness (--api/--internal/--dump), make_audio_fixtures,
+                    make_multitrack_fixture.py,
                     audio_diff, audio_crosscheck, cmp8, cmp_alpha, yuv_diff,
                     frame_dump, frame_oracle.py, run_corpus.sh, golden_hash,
                     ffmpeg_crosscheck.cmake, dct_vs_ffmpeg.ps1

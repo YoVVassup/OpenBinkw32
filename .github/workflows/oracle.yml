@@ -12,16 +12,27 @@ name: Oracle differential tests
 #                           to the workflow GITHUB_TOKEN (same-repo assets)
 #   BINK_ORIG_DLL_SHA256  - optional expected SHA256 of the DLL
 # Without BINK_ORIG_DLL_URL the job skips and stays green.
+#
+# The corpus run (cmp8 + audio_diff over every .bik, weekly and on manual run)
+# uses the committed files (third-party/*.bik, bik_alpha_real.bik) plus an
+# optional zip archive of .bik files from a private URL:
+#   BINK_CORPUS_URL       - optional URL of a zip with the extra corpus
+#   BINK_CORPUS_TOKEN     - optional bearer token; defaults to GITHUB_TOKEN
+#   BINK_CORPUS_SHA256    - optional expected SHA256 of the zip
+# Results are saved as the parity-results workflow artifact.
 on:
   push:
     branches: [master]
   pull_request:
+  schedule:
+    - cron: '0 3 * * 1'
   workflow_dispatch:
 
 jobs:
   oracle-diff:
     name: oracle-diff-msvc-x86
     runs-on: windows-2022
+    timeout-minutes: 240
     permissions:
       contents: read
     steps:
@@ -56,6 +67,36 @@ jobs:
           "HAVE_ORIG=1" | Out-File -FilePath $env:GITHUB_ENV -Encoding ascii -Append
           "BINK_ORIG_DLL=$dll" | Out-File -FilePath $env:GITHUB_ENV -Encoding ascii -Append
 
+      - name: Download corpus archive
+        if: env.HAVE_ORIG == '1' && github.event_name != 'push' && github.event_name != 'pull_request'
+        shell: pwsh
+        env:
+          URL: ${{ secrets.BINK_CORPUS_URL }}
+          TOKEN: ${{ secrets.BINK_CORPUS_TOKEN || secrets.GITHUB_TOKEN }}
+          EXPECTED_SHA256: ${{ secrets.BINK_CORPUS_SHA256 }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:URL)) {
+            Write-Host "::notice title=Extra corpus skipped::secret BINK_CORPUS_URL is not set"
+            exit 0
+          }
+          $zip = Join-Path $env:RUNNER_TEMP 'corpus.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'extra_corpus'
+          $headers = @{}
+          if (-not [string]::IsNullOrWhiteSpace($env:TOKEN)) {
+            $headers['Authorization'] = "Bearer $($env:TOKEN)"
+            $headers['Accept'] = 'application/octet-stream'
+          }
+          Invoke-WebRequest -Uri $env:URL -Headers $headers -OutFile $zip
+          $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if (-not [string]::IsNullOrWhiteSpace($env:EXPECTED_SHA256) -and $sha -ne $env:EXPECTED_SHA256.ToLowerInvariant()) {
+            throw "corpus archive sha256 $sha does not match BINK_CORPUS_SHA256"
+          }
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          $count = @(Get-ChildItem -Path $dir -Recurse -File -Filter '*.bik').Count
+          if ($count -eq 0) { throw "corpus archive has no .bik files" }
+          Write-Host "extra corpus: $count files"
+          "PARITY_EXTRA=$dir" | Out-File -FilePath $env:GITHUB_ENV -Encoding ascii -Append
+
       - name: Configure
         if: env.HAVE_ORIG == '1'
         shell: bash
@@ -69,8 +110,75 @@ jobs:
         run: cmake --build build --config Release --target openbinkw32 cmp8 audio_diff --parallel
 
       - name: Run oracle differential tests
-        if: env.HAVE_ORIG == '1'
+        if: env.HAVE_ORIG == '1' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         shell: bash
         run: |
           ctest --test-dir build -C Release --output-on-failure --no-tests=error \
             -R "^(audio_diff_ra2mdre00|audio_diff_s04yr|cmp8_goto_keyframe)$"
+
+      - name: Build multi-track fixture
+        if: env.HAVE_ORIG == '1' && github.event_name != 'push' && github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          python tools/compare/make_multitrack_fixture.py \
+            third-party/s04yr-0.bik parity-multitrack.bik
+
+      - name: Run corpus parity check
+        if: env.HAVE_ORIG == '1' && github.event_name != 'push' && github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p parity-results parity-corpus
+          for f in third-party/*.bik tests/fixtures/bik_alpha_real.bik parity-multitrack.bik; do
+            if [ ! -f "$f" ]; then echo "::error::missing corpus file: $f"; exit 1; fi
+            cp "$f" parity-corpus/
+          done
+          if [ -n "${PARITY_EXTRA:-}" ] && [ -d "$PARITY_EXTRA" ]; then
+            i=0
+            while IFS= read -r -d '' f; do
+              name="$(basename "$f")"
+              dst="parity-corpus/$name"
+              while [ -e "$dst" ]; do
+                i=$((i+1))
+                dst="parity-corpus/${i}_$name"
+              done
+              cp "$f" "$dst"
+            done < <(find "$PARITY_EXTRA" -type f -iname '*.bik' -print0 | sort -z)
+          fi
+          total=$(find parity-corpus -maxdepth 1 -type f -iname '*.bik' -printf '.' | wc -c)
+          if [ "$total" -eq 0 ]; then
+            echo "::error::no .bik files in parity corpus"
+            exit 1
+          fi
+          echo "corpus files: $total"
+          exec > >(tee parity-results/parity.log) 2>&1
+          fail=0
+          our=build/bin/Release/binkw32.dll
+          while IFS= read -r -d '' f; do
+            name="$(basename "$f")"
+            echo "===== $name ====="
+            for tool in cmp8 audio_diff; do
+              rc=0
+              timeout 600 "build/Release/$tool.exe" "$our" "$f" "$BINK_ORIG_DLL" || rc=$?
+              if [ "$rc" -eq 0 ]; then
+                echo "$tool: PASS ($name)"
+              else
+                if [ "$rc" -eq 124 ]; then
+                  echo "::error::$tool timed out on $name"
+                else
+                  echo "::error::$tool failed on $name (rc=$rc)"
+                fi
+                fail=$((fail+1))
+              fi
+            done
+          done < <(find parity-corpus -maxdepth 1 -type f -iname '*.bik' -print0 | sort -z)
+          echo "===== PARITY SUMMARY: $total files, $fail failures ====="
+          exit $((fail > 0 ? 1 : 0))
+
+      - name: Upload parity results
+        if: always() && env.HAVE_ORIG == '1' && github.event_name != 'push' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v5
+        with:
+          name: parity-results
+          path: parity-results/parity.log
+          if-no-files-found: ignore

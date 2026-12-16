@@ -19,7 +19,7 @@ More iterations, more inputs, leak detection on long files.
 
 ## 4. Multi-track audio and pending-write tests on real files
 Validate audio path on files with several tracks and varied sample rates.
-- Status: done — audio_diff (CTest: audio_diff_ra2mdre00, audio_diff_s04yr) validates audio decode bit-exact against the original DLL on real .bik files and handles any track count (nt). Pending-write path on a real file is covered by AudioOutput.RealFileDecodePushesPcmIntoWaveOut (test_audio_output.cpp, ra2mdre00.bik). No multi-track .bik fixtures exist in the repo; audio_diff handles nt generically.
+- Status: done — audio_diff (CTest: audio_diff_ra2mdre00, audio_diff_s04yr) validates audio decode bit-exact against the original DLL on real .bik files and handles any track count (nt). Pending-write path on a real file is covered by AudioOutput.RealFileDecodePushesPcmIntoWaveOut (test_audio_output.cpp, ra2mdre00.bik). No original multi-track recording exists in the repo; the weekly oracle job builds a real-content 2-track fixture from s04yr-0.bik with tools/compare/make_multitrack_fixture.py and runs cmp8/audio_diff on it.
 
 ## 5. Dirty-rect / BinkGetRects correctness vs original
 Comparative test; games depend on it for render optimisation.
@@ -163,6 +163,7 @@ Top 3 risks:
 ### E. Long-term initiatives (1-3 months)
 
 - Continuous parity check: private runner with the original DLL, regular runs of cmp8/audio_diff/cmp_alpha over an expanded .bik corpus (hundreds of files, different revisions/resolutions/audio), store results and alert on regressions.
+  Status: weekly schedule + manual run added to .github/workflows/oracle.yml. The corpus run covers committed real files plus an optional corpus zip from secret BINK_CORPUS_URL, runs cmp8 and audio_diff per file, fails on any mismatch/timeout and uploads parity-results/parity.log. The corpus includes a 2-track fixture built from real s04yr-0.bik content by tools/compare/make_multitrack_fixture.py. A large private corpus archive is still needed to reach hundreds of files.
 - Core decomposition: staged refactor of BinkOpen, bink_do_frame_impl, bink_container_open into named phases while preserving behavior (under oracle tests); reduce global state, move to per-handle state where ABI allows.
 - Thread-safety and errors: remove the shared g_errorString or make it thread-safe, review all process-wide switches (devices, DirectDraw, sound driver) and document limits.
 - Release process and repo: move large binaries to LFS/artifacts, set up release builds of the DLL with checksums and version, add PR/issue templates and review rules.
