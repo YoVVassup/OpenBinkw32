@@ -306,7 +306,7 @@ src/                Реализация
   bink_memory.c     Аллокатор и логирование
   bink_stubs.c      Заглушки и низкоуровневый API
   exports.def       Экспорты DLL
-  version_info.rc   Ресурс версии
+  version_info.rc.in  Шаблон ресурса версии (генерируется CMake)
 tests/              GTest-сьюты + fake_mss32.c (Miles-фикстура)
   fixtures/         .bik-фикстуры (включая malformed и alpha)
   golden/           Эталонные PCM (оригинальная DLL bit-exact; синтетические — из коэффициентов)

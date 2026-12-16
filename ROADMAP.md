@@ -70,8 +70,8 @@ Top 3 risks:
 
 ### Completed (2026-12-15)
 
-- Scheduled fuzz campaign: .github/workflows/fuzz-campaign.yml runs weekly and on manual dispatch with an ASan Release build, 2000 container iterations, 200000 bit/Huffman iterations, 50 audio-coeffs and 100 audio-decode iterations; the log is uploaded as the `fuzz-campaign` artifact.
 - Release pipeline: .github/workflows/release.yml validates the tag, derives/accepts `a.b.c.d` version (`-DBINK_VERSION`), checks the DLL version resource, writes SHA-256 checksums for DLL and PDB, uploads a workflow artifact and publishes the DLL, PDB and checksums to the GitHub release.
+- Scheduled fuzz campaign: .github/workflows/fuzz-campaign.yml runs weekly and on manual dispatch with an ASan Release build, 2000 container iterations, 200000 bit/Huffman iterations, 50 audio-coeffs and 100 audio-decode iterations; the log is uploaded as the `fuzz-campaign` artifact.
 
 - LICENSE (0BSD) + docs/clean-room.md (method, reference-only projects, third-party material).
 - Oracle differential tests in private CI: .github/workflows/oracle.yml (BINK_ORIG_DLL_URL secret), CMake option BINK_REQUIRE_ORIG_DLL=ON.
@@ -132,7 +132,7 @@ Top 3 risks:
 
 8. Documentation and DX - acceptable
 - README.md (RU+EN), CONTRIBUTING.md, docs/MODULE_MAP.md, docs/abi.md (148 lines, 83 exports), docs/benchmarks.md, docs/fpu-precision.md, docs/audit_tasks.md.
-- Mismatches: README.md and CONTRIBUTING.md now agree on VS 2022/17; audit_tasks.md updated to 453 TEST(); tools/coverage/README.md:3 refers to Agent.md, which is gitignored and not in the repo.
+- Mismatches: README.md and CONTRIBUTING.md now agree on VS 2022/17; audit_tasks.md updated to 454 TEST(); the stale Agent.md reference in tools/coverage/README.md is gone.
 - LICENSE (0BSD) and docs/clean-room.md added.
 
 9. Process and repository hygiene - acceptable

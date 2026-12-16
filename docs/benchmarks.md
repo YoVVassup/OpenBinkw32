@@ -13,7 +13,7 @@ cmake --build build --config Release --target bench_decode
 
 ```powershell
 build\Release\bench_decode.exe build\bin\Release\binkw32.dll tests\fixtures\bik_gray_flag.bik 300 10
-build\Release\bench_decode.exe "E:\Git\Proxy_Bink32w\Real\binkw32_1.0q.dll" tests\fixtures\bik_gray_flag.bik 300 10
+build\Release\bench_decode.exe "$env:BINK_ORIG_DLL" tests\fixtures\bik_gray_flag.bik 300 10
 ```
 
 Arguments:
