@@ -21,6 +21,8 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v5
+        with:
+          lfs: true
 
       # Second audio oracle: without ffmpeg the audio_vs_ffmpeg_* tests are
       # never registered, so install the pinned build and print its version.
@@ -77,6 +79,8 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v5
+        with:
+          lfs: true
 
       - name: Configure
         shell: bash
@@ -138,6 +142,8 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v5
+        with:
+          lfs: true
       - name: Configure + build (clang)
         shell: bash
         run: |
@@ -179,6 +185,8 @@ jobs:
       FUZZ_ASAN: ${{ vars.FUZZ_ASAN || '0' }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          lfs: true
 
       - name: Configure + build
         shell: bash
@@ -302,6 +310,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          lfs: true
         with:
           fetch-depth: 0
 
