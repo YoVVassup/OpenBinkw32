@@ -384,6 +384,19 @@ if(BUILD_TESTS AND EXISTS "${CMAKE_SOURCE_DIR}/third-party/yuri_movie.bik")
         COMMAND test_bink_player "${CMAKE_SOURCE_DIR}/third-party/yuri_movie.bik" 5 30)
 endif()
 
+if(BUILD_TESTS AND EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/ra2.bik")
+    add_test(NAME test_dll_api_ra2
+        COMMAND test_dll_api "${CMAKE_SOURCE_DIR}/tests/fixtures/ra2.bik")
+    add_test(NAME test_bink_player_ra2
+        COMMAND test_bink_player "${CMAKE_SOURCE_DIR}/tests/fixtures/ra2.bik" 5 30)
+    add_test(NAME audio_internal_ra2
+        COMMAND audio_correctness --internal
+            "${CMAKE_SOURCE_DIR}/tests/fixtures/ra2.bik" 7374E864)
+    add_test(NAME audio_api_ra2
+        COMMAND audio_correctness --api
+            "${CMAKE_SOURCE_DIR}/tests/fixtures/ra2.bik" FDB84D70)
+endif()
+
 # Bit-exact PCM audio differential testing: our DLL vs the original 1.0q DLL.
 set(BINK_ORIG_DLL "" CACHE FILEPATH "Path to the original binkw32_1.0q.dll")
 if(NOT BINK_ORIG_DLL)
