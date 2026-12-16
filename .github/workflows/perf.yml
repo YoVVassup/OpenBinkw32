@@ -12,6 +12,7 @@ env:
 jobs:
   bench:
     name: bench-decode
+    if: hashFiles('third-party/s04yr-0.bik') != ''
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v5

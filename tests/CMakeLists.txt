@@ -370,10 +370,12 @@ add_custom_command(TARGET openbinkw32_miles POST_BUILD
 # be reproduced bit-for-bit on every build: a change in either path shows up
 # as a mismatch instead of a silently different soundtrack.
 # ============================================================================
-add_test(NAME audio_api COMMAND audio_correctness --api
-    "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_gray_flag.bik" 18802663)
-add_test(NAME audio_internal COMMAND audio_correctness --internal
-    "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_gray_flag.bik" 9881DA15)
+if(EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_gray_flag.bik")
+    add_test(NAME audio_api COMMAND audio_correctness --api
+        "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_gray_flag.bik" 18802663)
+    add_test(NAME audio_internal COMMAND audio_correctness --internal
+        "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_gray_flag.bik" 9881DA15)
+endif()
 
 
 # Synthetic legs. tools/compare/make_audio_fixtures.c builds and documents
@@ -411,7 +413,9 @@ endif()
 
 # Real 2-track BIKi recording (41 frames, two 44100 Hz stereo RDFT tracks).
 # Digests were confirmed bit-exact against the original 1.0q DLL by audio_diff.
-add_test(NAME audio_internal_multitrack COMMAND audio_correctness --internal
-    "${CMAKE_SOURCE_DIR}/tests/fixtures/s07_p01e_final.bik" 3BA279F3 C983FDE8)
-add_test(NAME audio_api_multitrack COMMAND audio_correctness --api
-    "${CMAKE_SOURCE_DIR}/tests/fixtures/s07_p01e_final.bik" CA9FA3A0 D6E5F832)
+if(EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/s07_p01e_final.bik")
+    add_test(NAME audio_internal_multitrack COMMAND audio_correctness --internal
+        "${CMAKE_SOURCE_DIR}/tests/fixtures/s07_p01e_final.bik" 3BA279F3 C983FDE8)
+    add_test(NAME audio_api_multitrack COMMAND audio_correctness --api
+        "${CMAKE_SOURCE_DIR}/tests/fixtures/s07_p01e_final.bik" CA9FA3A0 D6E5F832)
+endif()

@@ -15,15 +15,13 @@ These files are produced by tools in this repository and are project-owned:
 - `tests/fixtures/bik_alpha_real.bik` — generated from a project-owned image
   with RAD Video Tools. Check the source image rights before redistributing.
 
-## Game or media samples with unclear rights
+## Game or media samples removed from this repository
 
-Do not redistribute these unless you have the right to do so. Tests skip when
-the files are absent.
+These samples had unclear redistribution rights and were removed. Tests skip
+when they are absent. Supply your own legally obtained copies locally if you
+need the affected optional tests.
 
 - `third-party/ra2mdre00.bik` — large game video sample; rights unclear.
 - `third-party/s04yr-0.bik` — game video sample; rights unclear.
 - `tests/fixtures/bik_gray_flag.bik` — game video sample; rights unclear.
 - `tests/fixtures/s07_p01e_final.bik` — real recording sample; rights unclear.
-
-Before publishing, either remove these files or replace them with media whose
-rights you control. The test suite already skips when they are missing.

@@ -115,6 +115,8 @@ static void CompareGolden(const std::string& fixture, const std::string& goldenF
 }
 
 TEST(AudioGolden, GrayFlag) {
+    std::ifstream probe(Fixture("bik_gray_flag.bik"), std::ios::binary);
+    if (!probe) GTEST_SKIP() << "fixture missing: " << Fixture("bik_gray_flag.bik");
     CompareGolden(Fixture("bik_gray_flag.bik"), Golden("bik_gray_flag_track0.pcm"));
 }
 
