@@ -15,7 +15,7 @@ name: Oracle differential tests
 #
 # The corpus run (cmp8 + audio_diff over every .bik, weekly and on manual run)
 # uses the committed files (third-party/*.bik, tests/fixtures/bik_alpha_real.bik,
-# tests/fixtures/s07_p01e_final.bik) plus an optional zip archive of .bik files
+# committed .bik files) plus an optional zip archive of .bik files
 # from a private URL:
 #   BINK_CORPUS_URL       - optional URL of a zip with the extra corpus
 #   BINK_CORPUS_TOKEN     - optional bearer token; defaults to GITHUB_TOKEN
@@ -109,6 +109,12 @@ jobs:
         if: env.HAVE_ORIG == '1'
         shell: bash
         run: cmake --build build --config Release --target openbinkw32 cmp8 audio_diff --parallel
+
+      - name: Run oracle differential tests
+        if: env.HAVE_ORIG == '1' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+        shell: bash
+        run: |
+          ctest --test-dir build -C Release --output-on-failure             -R "^(audio_diff_ra2mdre00|audio_diff_s04yr|cmp8_goto_keyframe)$"
 
       - name: Run corpus parity check
         if: env.HAVE_ORIG == '1' && github.event_name != 'push' && github.event_name != 'pull_request'

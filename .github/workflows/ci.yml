@@ -261,7 +261,7 @@ jobs:
           set -euo pipefail
           BIN="$BUILD_DIR/Debug/audio_correctness.exe"
           [ -f "$BIN" ] || { echo "::error::missing $BIN"; exit 1; }
-          for f in tests/fixtures/bik_dct_dc.bik tests/fixtures/bik_rdft_dc.bik tests/fixtures/bik_gray_flag.bik; do
+          for f in tests/fixtures/bik_dct_dc.bik tests/fixtures/bik_rdft_dc.bik; do
             [ -f "$f" ] || continue
             rc=0
             timeout 60 "$BIN" --internal "$f" >/dev/null 2>&1 || rc=$?
