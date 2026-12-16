@@ -19,7 +19,7 @@ More iterations, more inputs, leak detection on long files.
 
 ## 4. Multi-track audio and pending-write tests on real files
 Validate audio path on files with several tracks and varied sample rates.
-- Status: done — audio_diff (CTest: audio_diff_ra2mdre00, audio_diff_s04yr) validates audio decode bit-exact against the original DLL on real .bik files and handles any track count (nt). Pending-write path on a real file is covered by AudioOutput.RealFileDecodePushesPcmIntoWaveOut (test_audio_output.cpp, ra2mdre00.bik). No original multi-track recording exists in the repo; the weekly oracle job builds a 2-track fixture (real stereo 22050 Hz s04yr-0.bik track plus a distinct mono 44100 Hz RDFT track) with tools/compare/make_multitrack_fixture.py and runs cmp8/audio_diff on it.
+- Status: done — audio_diff (CTest: audio_diff_ra2mdre00, audio_diff_s04yr) validates audio decode bit-exact against the original DLL on real .bik files and handles any track count (nt). Pending-write path on a real file is covered by AudioOutput.RealFileDecodePushesPcmIntoWaveOut (test_audio_output.cpp, ra2mdre00.bik). A real 2-track recording is committed as tests/fixtures/s07_p01e_final.bik (41 frames, two 44100 Hz stereo RDFT tracks) and is covered by audio_internal_multitrack, audio_api_multitrack and MultiTrackRealFileIfAvailable; the weekly oracle job also builds a 2-track fixture (real stereo 22050 Hz s04yr-0.bik track plus a distinct mono 44100 Hz RDFT track) with tools/compare/make_multitrack_fixture.py and runs cmp8/audio_diff on it.
 
 ## 5. Dirty-rect / BinkGetRects correctness vs original
 Comparative test; games depend on it for render optimisation.
@@ -150,7 +150,7 @@ Top 3 risks:
 | P2 | Validate ranges in bink_config.c:39-47 | atoi without checks; bad ini changes behavior | S | Predictable config |
 | P2 | [x] .gitattributes, .clang-format, .editorconfig added; commit convention documented | Uniform style and stable diffs | S | Clean history |
 | P2 | [x] Perf gate in CI on bench_decode with a threshold | Benchmarks exist (docs/benchmarks.md:83-91) but no regression control | M | Catch speed regressions |
-| P3 | [x] Multi-track: synthetic container tests + skip test if BINK_MULTI_TRACK_BIK set; no real multi-track .bik in repo | ROADMAP item 4 notes no multi-track .bik | M-L | Wider parity confidence |
+| P3 | [x] Multi-track: synthetic container tests, real fixture tests/fixtures/s07_p01e_final.bik, and BINK_MULTI_TRACK_BIK override in MultiTrackRealFileIfAvailable | ROADMAP item 4 | M-L | Wider parity confidence |
 | P3 | [x] Thread-safety of BinkGetError documented (process-wide limit); global state reviewed | One error buffer per process | L | Correctness with several handles/threads |
 | P3 | [x] DLL release pipeline (version, checksums, artifact) | No packaging/signing | M | Ready for shipping |
 

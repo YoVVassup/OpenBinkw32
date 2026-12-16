@@ -3676,13 +3676,14 @@ TEST(BinkContainer, ThreadedIoDecodesRealFileUnderLoad) {
 
 TEST(BinkContainer, MultiTrackRealFileIfAvailable) {
     const char* path = getenv("BINK_MULTI_TRACK_BIK");
-    if (!path || !*path) GTEST_SKIP() << "set BINK_MULTI_TRACK_BIK";
+    if (!path || !*path) path = BINK_TEST_FIXTURE_DIR "/s07_p01e_final.bik";
     if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
-        GTEST_SKIP() << "file not present";
+        GTEST_SKIP() << "multi-track fixture not present: " << path;
 
     HBINK b = BinkOpen(path, 0);
     ASSERT_NE(b, (HBINK)NULL);
-    ASSERT_GT(b->NumTracks, 1u);
+    ASSERT_EQ(b->NumTracks, 2u);
+    ASSERT_EQ(b->NumFrames, 41u);
     BinkDoFrame(b);
     BinkClose(b);
 }

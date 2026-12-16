@@ -112,10 +112,11 @@ waveOut, DirectSound, DirectDraw и звуковая система Bink — pro
 - `test_bink_player` декодирует короткое окно кадров реального `.bik` через DLL.
 
 Ещё CTest регистрирует проверки `audio_correctness` (дайджесты PCM через API и
-внутренний путь), `audio_crosscheck_*` против golden PCM,
+внутренний путь), включая обе дорожки реальной фикстуры
+`s07_p01e_final.bik`, `audio_crosscheck_*` против golden PCM,
 `make_audio_fixtures_*`, сгенерированную `multitrack_fixture` и
 `audio_vs_ffmpeg_*`, когда есть FFmpeg. Локально с FFmpeg и без оригинальной
-DLL это 37 тестов; при заданном `BINK_ORIG_DLL` добавляются
+DLL это 39 тестов; при заданном `BINK_ORIG_DLL` добавляются
 `audio_diff_ra2mdre00`, `audio_diff_s04yr` и `cmp8_goto_keyframe`. Аудио-тесты
 проверяют и публичный путь дорожки, и внутренний декодер, включая бит-точный
 golden PCM и FNV-1a дайджесты для больших реальных файлов.
@@ -191,7 +192,11 @@ cmake --build build --config Release --target cmp8 audio_diff
 `third-party/s04yr-0.bik`: реальная стерео-дорожка 22050 Гц и отдельная моно
 44100 Гц RDFT-дорожка. `tests/multitrack_fixture.cmake` запускает генератор в
 CTest и проверяет, что обе дорожки декодируются с разными метаданными и PCM.
-Настоящей оригинальной multi-track записи в репозитории нет.
+`tests/fixtures/s07_p01e_final.bik` — реальная 2-дорожечная запись `BIKi`
+(41 кадр, две стерео RDFT-дорожки 44100 Гц). CTest проверяет её тестами
+`audio_internal_multitrack` и `audio_api_multitrack` с закреплёнными
+дайджестами PCM, а `MultiTrackRealFileIfAvailable` открывает и декодирует её
+через API контейнера.
 
 ## Workflow
 

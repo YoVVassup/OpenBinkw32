@@ -109,10 +109,11 @@ Two harness tools are also registered with CTest when the fixtures exist:
   the DLL.
 
 CTest also registers `audio_correctness` checks (API and internal PCM digests),
+including both tracks of the real `s07_p01e_final.bik` fixture,
 `audio_crosscheck_*` against committed golden PCM, `make_audio_fixtures_*`
 generator checks, the generated `multitrack_fixture` check, and FFmpeg
 `audio_vs_ffmpeg_*` checks when FFmpeg is available. Locally with FFmpeg and
-without the original DLL that is 37 tests; `audio_diff_ra2mdre00`,
+without the original DLL that is 39 tests; `audio_diff_ra2mdre00`,
 `audio_diff_s04yr` and `cmp8_goto_keyframe` add 3 more when
 `BINK_ORIG_DLL` points to the original DLL. The audio checks verify both the
 public track path and the internal decoder path, including bit-exact golden
@@ -191,8 +192,12 @@ our decoder. `tools/compare/run_corpus.sh` runs `cmp8` across a directory of
 files. `tools/compare/make_multitrack_fixture.py` builds a 2-track fixture from
 `third-party/s04yr-0.bik`: the real stereo 22050 Hz track plus a distinct mono
 44100 Hz RDFT track. `tests/multitrack_fixture.cmake` runs it in CTest and
-checks that both tracks decode with different metadata and PCM. A real
-original multi-track recording is not in the repository.
+checks that both tracks decode with different metadata and PCM.
+`tests/fixtures/s07_p01e_final.bik` is a real 2-track `BIKi` recording
+(41 frames, two 44100 Hz stereo RDFT tracks). CTest checks it with
+`audio_internal_multitrack` and `audio_api_multitrack` using pinned PCM
+digests, and `MultiTrackRealFileIfAvailable` opens and decodes it through the
+container API.
 
 ## Workflows
 
