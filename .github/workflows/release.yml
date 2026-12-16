@@ -4,14 +4,18 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.0q)"
+        description: "Release tag (e.g. v1.0.0)"
         required: true
+      version:
+        description: "DLL version a.b.c.d (optional; derived from tag, fallback 1.0.0.0)"
+        required: false
+        default: ""
 
 env:
   BUILD_DIR: build
 
 jobs:
-  build:
+  release:
     name: build-and-release
     runs-on: windows-2022
     permissions:
@@ -19,28 +23,81 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Validate tag and resolve version
+        id: ver
+        shell: pwsh
+        env:
+          TAG: ${{ github.event.inputs.tag }}
+          VERSION_IN: ${{ github.event.inputs.version }}
+        run: |
+          if ($env:TAG -notmatch '^[A-Za-z0-9._-]+$') {
+            throw "tag '$env:TAG' contains invalid characters"
+          }
+          $v = $env:VERSION_IN.Trim()
+          if (-not $v) {
+            $parts = [regex]::Matches($env:TAG, '[0-9]+') | ForEach-Object { $_.Value }
+            $v = (($parts + @('0','0','0','0')) | Select-Object -First 4) -join '.'
+          }
+          if ($v -notmatch '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$') {
+            $v = '1.0.0.0'
+          }
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding ascii -Append
+          Write-Host "tag=$env:TAG version=$v"
+
       - name: Configure
         shell: bash
+        env:
+          BINK_VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          cmake -S . -B "$BUILD_DIR" -G "Visual Studio 17 2022" -A Win32
+          cmake -S . -B "$BUILD_DIR" -G "Visual Studio 17 2022" -A Win32 \
+            -DBINK_VERSION="$BINK_VERSION" -DBUILD_TESTS=OFF
 
       - name: Build
         shell: bash
         run: cmake --build "$BUILD_DIR" --config Release --target openbinkw32
 
-      - name: Checksum
+      - name: Verify version and write checksums
         shell: pwsh
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
           $dll = "build/bin/Release/binkw32.dll"
-          $hash = (Get-FileHash $dll -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  binkw32.dll" | Out-File -FilePath build/checksums.txt -Encoding ascii
+          if (-not (Test-Path $dll)) { throw "missing $dll" }
+          $info = (Get-Item $dll).VersionInfo
+          Write-Host "FileVersion=$($info.FileVersion) ProductVersion=$($info.ProductVersion)"
+          if ($info.FileVersion.Trim() -ne $env:VERSION -or $info.ProductVersion.Trim() -ne $env:VERSION) {
+            throw "version resource mismatch: expected $env:VERSION"
+          }
+          $pdb = "build/bin/Release/binkw32.pdb"
+          if (-not (Test-Path $pdb)) { throw "missing $pdb" }
+          $lines = @('binkw32.dll', 'binkw32.pdb') | ForEach-Object {
+            $h = (Get-FileHash "build/bin/Release/$_" -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $_"
+          }
+          $lines | Out-File -FilePath build/checksums.txt -Encoding ascii
           Get-Content build/checksums.txt
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: binkw32-${{ github.event.inputs.tag }}
+          path: |
+            build/bin/Release/binkw32.dll
+            build/bin/Release/binkw32.pdb
+            build/checksums.txt
+          if-no-files-found: error
 
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.tag }}
+          name: openbinkw32 ${{ github.event.inputs.tag }}
+          body: |
+            binkw32.dll version ${{ steps.ver.outputs.version }} (Win32, Release, static CRT).
+            binkw32.pdb holds the debug symbols for crash dumps and coverage.
+            SHA-256 checksums are in `checksums.txt`.
           files: |
             build/bin/Release/binkw32.dll
+            build/bin/Release/binkw32.pdb
             build/checksums.txt
           generate_release_notes: true

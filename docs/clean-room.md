@@ -7,7 +7,7 @@ ship with Bink 1.0q keep working with this DLL.
 ## License
 
 Project source code is released under the 0BSD license (see `LICENSE`). The
-DLL version resource in `src/version_info.rc` also marks it as Public Domain.
+DLL version resource template in `src/version_info.rc.in` also marks it as Public Domain.
 Third-party material listed below keeps its own terms and is not covered by
 the project license.
 

@@ -111,10 +111,19 @@ if(USE_FFMPEG AND FFMPEG_DIR)
     message(STATUS "FFmpeg support enabled: ${FFMPEG_DIR}")
 endif()
 
+# DLL version resource (a.b.c.d). Override with -DBINK_VERSION=... (release CI
+# derives it from the release tag).
+set(BINK_VERSION "1.0.0.0" CACHE STRING "binkw32.dll file/product version (a.b.c.d)")
+if(NOT BINK_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$")
+    message(FATAL_ERROR "BINK_VERSION must be a.b.c.d (got '${BINK_VERSION}')")
+endif()
+string(REPLACE "." "," BINK_FILEVERSION "${BINK_VERSION}")
+configure_file(src/version_info.rc.in "${CMAKE_BINARY_DIR}/version_info.rc" @ONLY)
+
 add_library(openbinkw32 SHARED
     ${SOURCES}
     src/exports.def
-    src/version_info.rc
+    ${CMAKE_BINARY_DIR}/version_info.rc
 )
 
 target_include_directories(openbinkw32 PRIVATE include)
@@ -193,7 +202,6 @@ endif()
 set_target_properties(openbinkw32 PROPERTIES
     OUTPUT_NAME "binkw32"
     MODULE_PREFIX ""
-    VERSION "1.0.0.0"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
     # Static CRT (/MT) for the shipped DLL only: matches orig binkw32 1.0q

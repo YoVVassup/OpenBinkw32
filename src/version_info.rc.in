@@ -1,8 +1,8 @@
 #include <winver.h>
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,0,0,0
- PRODUCTVERSION 1,0,0,0
+ FILEVERSION @BINK_FILEVERSION@
+ PRODUCTVERSION @BINK_FILEVERSION@
  FILEFLAGSMASK 0x3fL
 #ifdef _DEBUG
  FILEFLAGS 0x1L
@@ -19,12 +19,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Open Source"
             VALUE "FileDescription", "OpenBinkw32 - Bink Video Decoder"
-            VALUE "FileVersion", "1.0.0.0"
+            VALUE "FileVersion", "@BINK_VERSION@"
             VALUE "InternalName", "binkw32"
             VALUE "LegalCopyright", "Public Domain"
             VALUE "OriginalFilename", "binkw32.dll"
             VALUE "ProductName", "OpenBinkw32"
-            VALUE "ProductVersion", "1.0.0.0"
+            VALUE "ProductVersion", "@BINK_VERSION@"
         END
     END
     BLOCK "VarFileInfo"

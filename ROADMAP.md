@@ -70,6 +70,8 @@ Top 3 risks:
 
 ### Completed (2026-12-15)
 
+- Release pipeline: .github/workflows/release.yml validates the tag, derives/accepts `a.b.c.d` version (`-DBINK_VERSION`), checks the DLL version resource, writes SHA-256 checksums for DLL and PDB, uploads a workflow artifact and publishes the DLL, PDB and checksums to the GitHub release.
+
 - LICENSE (0BSD) + docs/clean-room.md (method, reference-only projects, third-party material).
 - Oracle differential tests in private CI: .github/workflows/oracle.yml (BINK_ORIG_DLL_URL secret), CMake option BINK_REQUIRE_ORIG_DLL=ON.
 - Split long functions: BinkOpen 111 lines, bink_do_frame_impl 59, bink_container_open 35, BinkBufferOpen 111. Full CTest pass (36/36).
@@ -149,7 +151,7 @@ Top 3 risks:
 | P2 | [x] Perf gate in CI on bench_decode with a threshold | Benchmarks exist (docs/benchmarks.md:83-91) but no regression control | M | Catch speed regressions |
 | P3 | [x] Multi-track: synthetic container tests + skip test if BINK_MULTI_TRACK_BIK set; no real multi-track .bik in repo | ROADMAP item 4 notes no multi-track .bik | M-L | Wider parity confidence |
 | P3 | [x] Thread-safety of BinkGetError documented (process-wide limit); global state reviewed | One error buffer per process | L | Correctness with several handles/threads |
-| P3 | DLL release pipeline (version, checksums, artifact) | No packaging/signing | M | Ready for shipping |
+| P3 | [x] DLL release pipeline (version, checksums, artifact) | No packaging/signing | M | Ready for shipping |
 
 ### D. Quick wins (<= 1 day)
 
