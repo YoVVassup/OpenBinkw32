@@ -12,7 +12,7 @@ env:
 jobs:
   bench:
     name: bench-decode
-    if: hashFiles('third-party/s04yr-0.bik') != ''
+    if: hashFiles('third-party/yuri_movie.bik') != ''
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v5
@@ -32,7 +32,7 @@ jobs:
           set -euo pipefail
           "$BUILD_DIR/Release/bench_decode.exe" \
             "$BUILD_DIR/bin/Release/binkw32.dll" \
-            "third-party/s04yr-0.bik" 252 10 | tee bench.txt
+            "third-party/yuri_movie.bik" 252 10 | tee bench.txt
           if ! grep -q '^RESULT ' bench.txt; then
             echo "ERROR: no RESULT line in bench output"
             exit 1

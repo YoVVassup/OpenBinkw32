@@ -45,9 +45,9 @@ Compare frames, dirty rects and stat slots against the original DLL:
 ```powershell
 cmake --build build --config Release --target cmp8 audio_diff
 .\build\Release\cmp8.exe .\build\bin\Release\binkw32.dll `
-    third-party\s04yr-0.bik $env:BINK_ORIG_DLL
+    third-party\yuri_movie.bik $env:BINK_ORIG_DLL
 .\build\Release\audio_diff.exe .\build\bin\Release\binkw32.dll `
-    third-party\s04yr-0.bik $env:BINK_ORIG_DLL
+    third-party\yuri_movie.bik $env:BINK_ORIG_DLL
 ```
 
 On passing fixtures `cmp8` prints `checked 1657 combos, 0 failed`, and
@@ -77,12 +77,12 @@ workflows change.
 
 ## Third-party fixtures
 
-`third-party/yuri_movie.bik` and `third-party/s04yr-0.bik`
-are committed directly to git, without Git LFS, because tests
-and CI depend on them. The real multi-track fixture
+`third-party/yuri_movie.bik`
+is committed directly to git, without Git LFS, because tests
+and CI depend on it. The real multi-track fixture
 `tests/fixtures/red_alert_movie.bik` is also committed.
 
-The two large movies total about 129 MiB, and `.git` is about 130 MiB locally.
+The large movie totals about 62 MiB, and `.git` is about 65 MiB locally.
 Do not delete these files without updating the tests and scripts. Discuss new
 large `.bik` files before adding them.
 

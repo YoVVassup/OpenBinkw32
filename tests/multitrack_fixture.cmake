@@ -1,7 +1,7 @@
 # =============================================================================
 # multitrack_fixture.cmake - CTest check for the generated 2-track fixture.
 #
-# Runs make_multitrack_fixture.py on third-party/s04yr-0.bik, then decodes the
+# Runs make_multitrack_fixture.py on third-party/yuri_movie.bik, then decodes the
 # generated file with audio_correctness --internal. Checks that both tracks open
 # and decode with the expected per-track metadata (rate, channels, DCT flag),
 # non-zero sample counts and different PCM CRCs.

@@ -128,8 +128,7 @@ TEST(AudioGolden, RdftDc) {
 // Captured with `audio_correctness --internal third-party/<file>` (the full
 // packet walk, including the overlap-add tail) and verified against the
 // original 1.0q DLL with `audio_diff`, which walks the public API path:
-//   yuri_movie.bik: 1 track, 3579 frames, 10522260 samples - bit-exact OK
-//   s04yr-0.bik:   1 track,  252 frames,  740880 samples - bit-exact OK
+//   yuri_movie.bik: 1 track, 1809 frames, 2895360 samples - bit-exact OK
 // The digest below covers the extra tail samples the API path caps off, so it
 // is a strict superset of what audio_diff compared.
 //
@@ -171,7 +170,7 @@ static void CheckRealGolden(const RealGolden& g) {
         << ", expected " << g.crc << " (decoder drifted from the reference)";
 }
 
-TEST(AudioGoldenRealContent, Ra2mdre00Track0) {
+TEST(AudioGoldenRealContent, YuriMovieTrack0) {
     static const RealGolden g = {
         "yuri_movie.bik", 0, 48000, 2, 0, 2895360ULL, 0x6B015DC5u
     };

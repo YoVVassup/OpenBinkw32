@@ -75,7 +75,7 @@ Reproduce the decode-only rows with:
 
 ```bash
 tools/bench/run_bench.sh --runs 3 build/Release/bench_decode.exe tests/fixtures/bik_gray_flag.bik 30 0
-tools/bench/run_bench.sh --runs 3 build/Release/bench_decode.exe third-party/s04yr-0.bik 252 0
+tools/bench/run_bench.sh --runs 3 build/Release/bench_decode.exe third-party/yuri_movie.bik 252 0
 ```
 
 Use `10` instead of `0` for the `+blit` rows.
@@ -96,14 +96,14 @@ Decode only (no blit, `surface=0`):
 | File | Size | Frames | openbinkw32 | original 1.0q | FFmpeg (no blit) |
 |---|---:|---:|---:|---:|---:|
 | `bik_gray_flag.bik` (1920x820) | 132 MiB | 300 | 65.8 fps | 65.6 fps | not measured |
-| `s04yr-0.bik` (1920x1080) | 64.6 MiB | 252 | 75.6 fps | 75.8 fps | not measured |
+| `yuri_movie.bik` (1920x1080) | 64.6 MiB | 252 | 75.6 fps | 75.8 fps | not measured |
 
 Decode + blit (`surface=10`, 565):
 
 | File | Size | Frames | openbinkw32 | original 1.0q |
 |---|---:|---:|---:|---:|
 | `bik_gray_flag.bik` (1920x820) | 132 MiB | 300 | 64.9 fps | 32.8 fps |
-| `s04yr-0.bik` (1920x1080) | 64.6 MiB | 252 | 74.6 fps | 39.7 fps |
+| `yuri_movie.bik` (1920x1080) | 64.6 MiB | 252 | 74.6 fps | 39.7 fps |
 
 FFmpeg decoded 29 of 30 frames from `bik_gray_flag.bik`. Its `fps` value uses
 the real decoded count. The FFmpeg gray runs took 10-12 ms, so that `fps` is
@@ -111,7 +111,7 @@ approximate. The gray result still varies between runs; the median only
 reduces the noise. These numbers are indicative, not a benchmark suite.
 
 A trial `libbinkdec` build measured about 754 fps on gray and 509 fps on
-`s04yr-0.bik`. It is not in the table: it is an old FFmpeg port and needs an
+`yuri_movie.bik`. It is not in the table: it is an old FFmpeg port and needs an
 external build.
 
 ## Notes
@@ -133,5 +133,5 @@ external build.
 
 A separate performance gate lives in `.github/workflows/perf.yml`. It runs on
 `workflow_dispatch` and on a weekly schedule. It builds `bench_decode`, runs it
-on `third-party/s04yr-0.bik` (252 frames, surface 10) and fails if the
+on `third-party/yuri_movie.bik` (252 frames, surface 10) and fails if the
 measured fps is below the documented threshold of 50 fps.

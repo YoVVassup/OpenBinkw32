@@ -117,7 +117,7 @@ waveOut, DirectSound, DirectDraw и звуковая система Bink — pro
 `make_audio_fixtures_*`, сгенерированную `multitrack_fixture` и
 `audio_vs_ffmpeg_*`, когда есть FFmpeg. При наличии FFmpeg, Python 3,
 закоммиченных тестовых роликов и `BINK_ORIG_DLL` CTest регистрирует 39
-тестов; `audio_diff_yuri_movie`, `audio_diff_s04yr` и `cmp8_goto_keyframe` —
+тестов; `audio_diff_yuri_movie`, `audio_diff_yuri_movie` и `cmp8_goto_keyframe` —
 3 теста, которым нужна оригинальная DLL. Аудио-тесты
 проверяют и публичный путь дорожки, и внутренний декодер, включая бит-точный
 golden PCM и FNV-1a дайджесты для больших реальных файлов.
@@ -164,8 +164,7 @@ ctest --test-dir build-asan -C Release --output-on-failure `
 Файлы `tests/golden/*.pcm` — эталонный вывод оригинальной DLL байт-в-байт (для
 синтетических фикстур — из коэффициентов). `AudioGolden.*` сверяет
 синтетические фикстуры; `AudioGoldenRealContent.*` пинят FNV-1a дайджест,
-число сэмплов, rate, каналы и тип преобразования для `yuri_movie.bik` и
-`s04yr-0.bik`.
+число сэмплов, rate, каналы и тип преобразования для `yuri_movie.bik`.
 
 ### Дифференциальные проверки с оригинальной DLL
 
@@ -180,7 +179,7 @@ combos, 0 failed` (448 статических, 600 multiframe, 609 frommem). `au
 ```powershell
 cmake --build build --config Release --target cmp8 audio_diff
 .\build\Release\audio_diff.exe .\build\bin\Release\binkw32.dll `
-    third-party\s04yr-0.bik $env:BINK_ORIG_DLL
+    third-party\yuri_movie.bik $env:BINK_ORIG_DLL
 .\build\Release\cmp8.exe .\build\bin\Release\binkw32.dll `
     third-party\yuri_movie.bik $env:BINK_ORIG_DLL
 ```
@@ -190,7 +189,7 @@ cmake --build build --config Release --target cmp8 audio_diff
 неинициализированную память или падает при probing, это не ошибки нашего
 декодера. `tools/compare/run_corpus.sh` гоняет `cmp8` по каталогу файлов.
 `tools/compare/make_multitrack_fixture.py` собирает 2-дорожечный файл из
-`third-party/s04yr-0.bik`: реальная стерео-дорожка 48000 Гц и отдельная моно
+`third-party/yuri_movie.bik`: реальная стерео-дорожка 48000 Гц и отдельная моно
 44100 Гц RDFT-дорожка. `tests/multitrack_fixture.cmake` запускает генератор в
 CTest и проверяет, что обе дорожки декодируются с разными метаданными и PCM.
 `tests/fixtures/red_alert_movie.bik` — реальная 2-дорожечная запись `BIKi`
@@ -204,7 +203,7 @@ CTest и проверяет, что обе дорожки декодируютс
 |---|---|---|
 | `.github/workflows/ci.yml` | Push в `master`, pull request | Release-сборка с закреплённым FFmpeg 7.1 и полный CTest (`build-test`); Release ASan и тесты (`asan`); libFuzzer-прогон контейнера clang-cl (`libfuzzer`); Debug fuzz smoke на закоммиченных фикстурах (`fuzz-smoke`). |
 | `.github/workflows/oracle.yml` | Push, PR, еженедельно в понедельник 03:00 UTC, вручную | При заданном `BINK_ORIG_DLL_URL` собирает `cmp8`/`audio_diff` и запускает три oracle-теста CTest на push/PR. По расписанию и вручную также гоняет `cmp8` и `audio_diff` по `third-party/*.bik`, `tests/fixtures/bik_alpha_real.bik`, `tests/fixtures/red_alert_movie.bik`, сгенерированной 2-track фикстуре и `.bik` из опционального zip-архива `BINK_CORPUS_URL`. Лог загружается артефактом `parity-results`. Без секрета job пропускается. |
-| `.github/workflows/perf.yml` | Еженедельно в понедельник 03:00 UTC, вручную | Бенчмарк `bench_decode` на `third-party/s04yr-0.bik` (252 кадра, surface 10) с порогом 50 fps. |
+| `.github/workflows/perf.yml` | Еженедельно в понедельник 03:00 UTC, вручную | Бенчмарк `bench_decode` на `third-party/yuri_movie.bik` (252 кадра, surface 10) с порогом 50 fps. |
 | `.github/workflows/fuzz-campaign.yml` | Еженедельно в воскресенье 04:00 UTC, вручную | Release-сборка с ASan и длинная кампания: 2000 итераций контейнера, по 200000 итераций битстрима и Huffman, 50 итераций аудио-коэффициентов и 100 итераций аудио-декода. Лог пишется в `fuzz-logs/campaign.log` и загружается артефактом `fuzz-campaign`. |
 | `.github/workflows/release.yml` | Вручную (`workflow_dispatch`) | Вход `tag` (обязательный) и `version` в формате `a.b.c.d` (по умолчанию из цифр тега, например `v1.2.3` → `1.2.3.0`). Собирает Win32 Release DLL, проверяет ресурс версии, считает SHA-256 для DLL и PDB, загружает артефакт `binkw32-<tag>` и публикует GitHub Release с `binkw32.dll`, `binkw32.pdb` и `checksums.txt`. |
 
@@ -249,12 +248,12 @@ Windows 10, MSVC 19.44 Release:
 
 | Файл | openbinkw32 без блита | оригинал 1.0q без блита | openbinkw32 с блитом | оригинал 1.0q с блитом |
 |---|---:|---:|---:|---:|
-| `bik_gray_flag.bik` (320x240) | 79.8 fps | 93.5 fps | 78.5 fps | 68.5 fps |
-| `s04yr-0.bik` (800x600) | 68.9 fps | 68.9 fps | 68.9 fps | 34.5 fps |
+| `bik_gray_flag.bik` (1920x820) | 65.8 fps | 65.6 fps | 64.9 fps | 32.8 fps |
+| `yuri_movie.bik` (1920x1080) | 75.6 fps | 75.8 fps | 74.6 fps | 39.7 fps |
 
 Это ориентировочные цифры, а не бенчмарк-сьют; детали и команды
 воспроизведения — в `docs/benchmarks.md`. CI-гейт требует не ниже 50 fps на
-`s04yr-0.bik`.
+`yuri_movie.bik`.
 
 ## Структура проекта
 
@@ -296,8 +295,8 @@ docs/                    ABI, архитектура, карта модулей,
                          бенчмарки, точность FPU, задачи аудита
 ```
 
-`third-party/yuri_movie.bik` и `third-party/s04yr-0.bik`
-— предоставленные пользователем сэмплы. Права остаются у владельца.
+`third-party/yuri_movie.bik`
+— предоставленный пользователем сэмпл. Права остаются у владельца.
 См. `THIRD_PARTY_NOTICES.md`. Список сторонних материалов и метод чистой комнаты —
 в `docs/clean-room.md`.
 

@@ -414,15 +414,6 @@ if(BUILD_TESTS AND EXISTS "${BINK_ORIG_DLL}")
         set_tests_properties(audio_diff_yuri_movie PROPERTIES
             TIMEOUT 300)
     endif()
-    if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik")
-        add_test(NAME audio_diff_s04yr
-            COMMAND audio_diff
-                "$<TARGET_FILE:openbinkw32>"
-                "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik"
-                "${BINK_ORIG_DLL}")
-        set_tests_properties(audio_diff_s04yr PROPERTIES
-            TIMEOUT 300)
-    endif()
     # Differential: BinkGoto (to keyframe) vs original DLL, byte-exact frames.
     if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/yuri_movie.bik")
         add_test(NAME cmp8_goto_keyframe
@@ -472,14 +463,14 @@ if(BUILD_TESTS)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(NOT Python3_Interpreter_FOUND)
         message(STATUS "multitrack_fixture test skipped: Python 3 interpreter not found")
-    elseif(NOT EXISTS "${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik")
-        message(STATUS "multitrack_fixture test skipped: third-party/s04yr-0.bik is missing")
+    elseif(NOT EXISTS "${CMAKE_SOURCE_DIR}/third-party/yuri_movie.bik")
+        message(STATUS "multitrack_fixture test skipped: third-party/yuri_movie.bik is missing")
     else()
         add_test(NAME multitrack_fixture
             COMMAND ${CMAKE_COMMAND}
                 "-DPYTHON=${Python3_EXECUTABLE}"
                 "-DSCRIPT=${CMAKE_SOURCE_DIR}/tools/compare/make_multitrack_fixture.py"
-                "-DSOURCE=${CMAKE_SOURCE_DIR}/third-party/s04yr-0.bik"
+                "-DSOURCE=${CMAKE_SOURCE_DIR}/third-party/yuri_movie.bik"
                 "-DOUTPUT=${CMAKE_BINARY_DIR}/multitrack_fixture.bik"
                 "-DTOOL=$<TARGET_FILE:audio_correctness>"
                 -P "${CMAKE_SOURCE_DIR}/tests/multitrack_fixture.cmake")

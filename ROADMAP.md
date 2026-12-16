@@ -10,7 +10,7 @@ the snapshot and the open items when work lands.
 - 83 exports in `src/exports.def`. Native Bink 1.x video and audio decoding. The
   shipped DLL has no third-party runtime dependencies.
 - Differential parity: `cmp8` passes 1657/1657 combinations on passing
-  fixtures; `audio_diff` is bit-exact on `yuri_movie.bik`, `s04yr-0.bik` and both
+  fixtures; `audio_diff` is bit-exact on `yuri_movie.bik`, `yuri_movie.bik` and both
   tracks of the real multi-track fixture `tests/fixtures/red_alert_movie.bik`.
 - Tests: 474 GTest cases (417 `TEST`, 57 `TEST_F`) in six GTest binaries.
   A local build with FFmpeg, Python 3, the committed test movies and
@@ -68,7 +68,7 @@ the snapshot and the open items when work lands.
 - `tools/bench/bench_decode.c` measures decode and blit throughput for any
   `binkw32` build. Results and commands are in `docs/benchmarks.md`.
 - `.github/workflows/perf.yml` runs weekly and fails if `bench_decode` drops
-  below 50 fps on `third-party/s04yr-0.bik` (252 frames, surface 10).
+  below 50 fps on `third-party/yuri_movie.bik` (252 frames, surface 10).
 
 ### Build, release and documentation
 

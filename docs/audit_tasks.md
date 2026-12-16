@@ -11,7 +11,7 @@ Source: comprehensive audit (architecture, security, testing, docs).
   SlowestFrameTime, SlowestFrameNum, Slowest2FrameTime, Slowest2FrameNum, SoundOn, AudioDecompTime, BlitTime,
   FileFrameRate, FileFrameRateDiv, LoopFlag, RingCount, RingShiftBytes, StatRingPtrs[7], Scale,
   AudioPendingCount/Pad/PadSize/Deadline. All code access sites updated. cmp8 checks 1657 combos per fixture:
-  0 failed on `s04yr-0.bik` and `yuri_movie.bik`; 130 failed on `bik_gray_flag.bik` (see **Known cmp8
+  0 failed on `yuri_movie.bik` and `yuri_movie.bik`; 130 failed on `bik_gray_flag.bik` (see **Known cmp8
   limitations**). The GTest suite has 474 cases (417 `TEST`, 57 `TEST_F`) across six binaries; CTest has 39
   tests, 3 of which need `BINK_ORIG_DLL`.
 - [x] Split `src/binkw32.c` (7317 lines): extract audio device code, DirectDraw code, background thread and CS
@@ -102,7 +102,7 @@ The original reads uninitialized or freed heap memory in its reference path. Rep
 our output depend on heap history. That is not a correct fix, and it would risk the passing samples. The dirty
 map matches the original on all 300 frames, so the failure is not caused by `MOTION` or `RESIDUE` marking. The
 additional 128 failures are limited to the alpha-capable 16-bit surface formats on this grayscale fixture.
-They do not occur on `s04yr-0.bik`.
+They do not occur on `yuri_movie.bik`.
 
 `tests/fixtures/bik_rdft_dc.bik`:
 

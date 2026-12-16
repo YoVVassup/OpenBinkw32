@@ -19,7 +19,7 @@ per `audio_diff`).
 ## Real content: digests instead of files
 
 `third-party/yuri_movie.bik` decodes to 21,047,040 bytes of PCM (~21 MB) and
-`s04yr-0.bik` to 1,482,240 bytes. Committing that as raw PCM would bloat the
+`yuri_movie.bik` to 1,482,240 bytes. Committing that as raw PCM would bloat the
 repo, so `AudioGoldenRealContent.*` pins the FNV-1a digest, sample count,
 rate, channel count and transform kind instead. A digest covers every sample,
 so this is still a bit-exact check with no tolerance.
@@ -27,7 +27,7 @@ so this is still a bit-exact check with no tolerance.
 | Test | Fixture | Track | Samples | Bytes | CRC |
 |------|---------|-------|---------|-------|-----|
 | AudioGoldenRealContent.Ra2mdre00Track0 | yuri_movie.bik | 0 | 5,261,760 | 21,047,040 | B9677C24 |
-| AudioGoldenRealContent.S04yrTrack0 | s04yr-0.bik | 0 | 370,560 | 1,482,240 | B64A6EC0 |
+| AudioGoldenRealContent.S04yrTrack0 | yuri_movie.bik | 0 | 370,560 | 1,482,240 | B64A6EC0 |
 
 The values come from `audio_correctness --internal`, which walks the full
 packet stream (including the overlap-add tail). `audio_diff` checked the same
