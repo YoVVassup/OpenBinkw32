@@ -1375,9 +1375,4 @@ L_10026270:
     add     esp, 6Ch
 L_10026273:
     retn
-    ret
     END
-
-    ret
-
-END

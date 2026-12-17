@@ -68,7 +68,8 @@ On passing fixtures `cmp8` prints `checked 1657 combos, 0 failed`, and
 - `README.md` and `README.ru.md`: user and build documentation. Keep both
   languages in sync.
 - `docs/MODULE_MAP.md` and `docs/architecture.md`: module layout and flow.
-- `docs/clean-room.md`: provenance and third-party terms.
+- `docs/clean-room.md` and `docs/provenance-review.md`: provenance,
+  third-party terms and the clean-room review.
 - `docs/benchmarks.md`: benchmark results and commands.
 - `docs/audit_tasks.md`: known `cmp8` and ASan limitations.
 

@@ -303,6 +303,74 @@ jobs:
             build/Debug/*.dll
           if-no-files-found: ignore
 
+  # Provenance check: assemble all five MASM transcription files and compare
+  # their instruction bytes against the original binkw32_1.0q.dll. Fails on
+  # any mismatch beyond the documented, accepted encoding differences.
+  masm-provenance:
+    name: masm-provenance (windows)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          lfs: true
+
+      - name: Download original DLL
+        shell: pwsh
+        env:
+          URL: ${{ secrets.BINK_ORIG_DLL_URL }}
+          TOKEN: ${{ secrets.BINK_ORIG_DLL_TOKEN || secrets.GITHUB_TOKEN }}
+          EXPECTED_SHA256: ${{ secrets.BINK_ORIG_DLL_SHA256 }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:URL)) {
+            Write-Host "::notice title=Provenance check skipped::secret BINK_ORIG_DLL_URL is not set"
+            "HAVE_ORIG=0" | Out-File -FilePath $env:GITHUB_ENV -Encoding ascii -Append
+            exit 0
+          }
+          $dir = Join-Path $env:RUNNER_TEMP 'orig'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $dll = Join-Path $dir 'binkw32_1.0q.dll'
+          $headers = @{}
+          if (-not [string]::IsNullOrWhiteSpace($env:TOKEN)) {
+            $headers['Authorization'] = "Bearer $($env:TOKEN)"
+            $headers['Accept'] = 'application/octet-stream'
+          }
+          Invoke-WebRequest -Uri $env:URL -Headers $headers -OutFile $dll
+          $sha = (Get-FileHash $dll -Algorithm SHA256).Hash.ToLowerInvariant()
+          if (-not [string]::IsNullOrWhiteSpace($env:EXPECTED_SHA256) -and $sha -ne $env:EXPECTED_SHA256.ToLowerInvariant()) {
+            throw "original DLL sha256 $sha does not match BINK_ORIG_DLL_SHA256"
+          }
+          Write-Host "original DLL downloaded: $dll (sha256 $sha)"
+          "HAVE_ORIG=1" | Out-File -FilePath $env:GITHUB_ENV -Encoding ascii -Append
+          "BINK_ORIG_DLL=$dll" | Out-File -FilePath $env:GITHUB_ENV -Encoding ascii -Append
+
+      - name: Configure + build (assembles MASM)
+        if: env.HAVE_ORIG == '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -G "Visual Studio 17 2022" -A Win32
+          cmake --build build --config Release --target openbinkw32 --parallel
+
+      - name: Compare MASM instruction bytes
+        if: env.HAVE_ORIG == '1'
+        shell: bash
+        env:
+          BINK_ORIG_DLL: ${{ env.BINK_ORIG_DLL }}
+        run: |
+          set -euo pipefail
+          OBJDIR="build/openbinkw32.dir/Release"
+          # cft_old.asm: text must match; 121 shorter [esp] byte encodings allowed.
+          python tools/cmp_insns.py "$OBJDIR/cft_old.obj" 10024510 10028710             10024770-10024A40 10025970-10026280 --bytes --allow-byte-mismatches 121
+          # bitrv2.asm: trailing-nop text differences allowed; bytes must match.
+          python tools/cmp_insns.py "$OBJDIR/bitrv2.obj" 10024770 10024A40             --bytes --allow-text-mismatches 8
+          # cftb1st.asm
+          python tools/cmp_insns.py "$OBJDIR/cftb1st.obj" 10025970 10026280             --bytes --allow-text-mismatches 12 --allow-byte-mismatches 1
+          # rftfsub.asm
+          python tools/cmp_insns.py "$OBJDIR/rftfsub.obj" 10028710 100287D0             --bytes --allow-text-mismatches 6
+          # rftbsub.asm
+          python tools/cmp_insns.py "$OBJDIR/rftbsub.obj" 100287D0 10028890             --bytes --allow-text-mismatches 12
+          echo "ok: all five MASM files within allowed mismatches"
+
   # Scan every commit in the repository for leaked secrets before the build
   # jobs run. TruffleHog is open source and fails the job when it finds a
   # secret (verified or unverified).

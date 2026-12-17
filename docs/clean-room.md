@@ -4,6 +4,10 @@ openbinkw32 is an independent reimplementation of the `binkw32.dll` 1.0q
 interface and its observable behavior. Its purpose is compatibility: games that
 ship with Bink 1.0q keep working with this DLL.
 
+`docs/provenance-review.md` is the formal review of provenance, including the
+inventory of binary-derived MASM and inline-assembly code and the open items
+in the audit trail.
+
 ## License
 
 Project source code is released under the MIT license (see `LICENSE`). The
@@ -39,7 +43,9 @@ license:
   MASM kernels `src/bitrv2.asm`, `src/cftb1st.asm`, `src/cft_old.asm`,
   `src/rftbsub.asm`, `src/rftfsub.asm` follow the split-radix rdft
   algorithm of Takuya Ooura's FFT package (Copyright (C) 1996-2001 Takuya
-  Ooura) and reproduce the arithmetic of the original 1.0q DLL.
+  Ooura) and reproduce the arithmetic of the original 1.0q DLL. The MASM
+  kernels are transcribed from disassembly of the original DLL; see
+  `docs/provenance-review.md`.
 - **Embedded Bink logo movie:** `BinkLogoAddress()` returns a zero-filled
   compatibility placeholder. The original proprietary logo image is not stored
   in this repository.
