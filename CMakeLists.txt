@@ -226,6 +226,20 @@ target_link_libraries(cmp8 PRIVATE kernel32)
 add_executable(bench_decode tools/bench/bench_decode.c)
 target_link_libraries(bench_decode PRIVATE kernel32)
 
+# Hot-path microbenchmarks: deblock_plane (Y/U/V 1080p), bink_audio_decode
+# on real packets, and the DLL public audio path. Links the sources directly,
+# like the audio tools.
+# Usage: bench_hotpaths <file.bik> <binkw32.dll>.
+add_executable(bench_hotpaths tools/bench/bench_hotpaths.c ${SOURCES})
+target_include_directories(bench_hotpaths PRIVATE include)
+target_compile_definitions(bench_hotpaths PRIVATE
+    _CRT_SECURE_NO_WARNINGS
+    BINK_STATIC_BUILD
+)
+target_compile_options(bench_hotpaths PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:/W3 /WX- >)
+target_link_libraries(bench_hotpaths PRIVATE kernel32 user32 winmm)
+target_link_options(bench_hotpaths PRIVATE /SAFESEH:NO)
+
 # Re-derives the hashes asserted by tests/test_golden_frames.cpp from any
 # binkw32 build (ours, or the orig 1.0q DLL) so a decode change can be checked
 # against the reference: golden_hash <dll> <file.bik> [surface], one decode per

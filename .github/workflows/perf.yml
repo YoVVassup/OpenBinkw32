@@ -25,7 +25,7 @@ jobs:
 
       - name: Build
         shell: bash
-        run: cmake --build "$BUILD_DIR" --config Release --target openbinkw32 bench_decode
+        run: cmake --build "$BUILD_DIR" --config Release --target openbinkw32 bench_decode bench_hotpaths
 
       - name: Run benchmark
         shell: bash
@@ -53,3 +53,10 @@ jobs:
               sys.exit(1)
           print(f"PASS: {fps:.2f} fps >= {thr:.2f} fps threshold")
           PY
+
+      - name: Run hot-path benchmark
+        shell: bash
+        run: |
+          "$BUILD_DIR/Release/bench_hotpaths.exe" \
+            "third-party/yuri_movie.bik" \
+            "$BUILD_DIR/bin/Release/binkw32.dll"

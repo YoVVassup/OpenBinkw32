@@ -129,9 +129,76 @@ external build.
 - Do not use malformed fixtures for performance numbers. They can crash the
   original DLL.
 
+## Hot-path benchmark
+
+`bench_hotpaths` measures three hot paths:
+
+- `deblock_plane` on synthetic 1920x1080 Y and 960x540 U/V planes with the
+  default configuration (`deblock_passes=2`, `deblock_thresh=12`).
+- `bink_audio_decode` directly against the library sources on the real audio
+  packets of every track in a `.bik` file. Packets are loaded once; timing
+  covers decode calls only.
+- Audio through the DLL public API: `BinkOpenTrack`, `BinkDoFrame`,
+  `BinkGetTrackData` and `BinkNextFrame` over 252 frames. This result includes
+  video decode, file I/O and API overhead, so it reflects the DLL's own LTO
+  and code generation.
+
+Build and run:
+
+```powershell
+cmake --build build --config Release --target bench_hotpaths
+build\Release\bench_hotpaths.exe third-party\yuri_movie.bik build\bin\Release\binkw32.dll
+build\Release\bench_hotpaths.exe tests\fixtures\red_alert_movie.bik build\bin\Release\binkw32.dll
+build\Release\bench_hotpaths.exe third-party\yuri_movie.bik "$env:BINK_ORIG_DLL"
+```
+
+Usage: `bench_hotpaths <file.bik> <binkw32.dll>`. The tool runs 100 deblock
+frames, 20 static decode passes per audio track, and one DLL API pass over 252
+frames. The numeric fields of each `RESULT` line are stable for comparisons:
+`us_per_frame` for deblocking, and `ms_per_pass` / `realtime_x` for audio
+(`hotpath=audio_dll` points include video decode in `ms`).
+
+### Baseline
+
+Measured on 2026-12-17 on the same machine as the tables above: Intel Core
+i3-10100, Windows 10 Enterprise 22H2, MSVC 19.44, Win32 Release. Each value is
+the median of 3 runs; treat them as a reference for spotting a large
+regression after a refactor, not as a strict gate.
+
+| Hot path | Input | Decoded per pass | Time | Throughput |
+|---|---|---|---:|---:|
+| `deblock` (Y+U+V, passes=2, thresh=12) | synthetic 1080p | 1 frame | 2.5 ms | ~400 fps |
+| audio static, track 0, 48000 Hz stereo RDFT | `yuri_movie.bik` | 1490 packets, 2,895,360 samples/ch | 137.6 ms | ~21.0 Msample/s, ~438x realtime |
+| audio static, track 0, 48000 Hz stereo RDFT | `red_alert_movie.bik` | 2352 packets, 4,550,400 samples/ch | 202.1 ms | ~22.5 Msample/s, ~469x realtime |
+| audio static, track 1, 24000 Hz mono RDFT | `red_alert_movie.bik` | 2352 packets, 2,275,200 samples/ch | 22.7 ms | ~100 Msample/s, ~4181x realtime |
+| `audio_dll` (video+audio), track 0 | `yuri_movie.bik` | 252 frames, 437,760 samples/ch | 3332.2 ms | ~131.4 ksamples/s, 2.7x realtime |
+| `audio_dll` (video+audio), track 0 | `red_alert_movie.bik` | 252 frames, 437,760 samples/ch | 3706.7 ms | ~118.1 ksamples/s, 2.5x realtime |
+| `audio_dll` (video+audio), track 1 | `red_alert_movie.bik` | 252 frames, 218,880 samples/ch | 3706.7 ms | ~59.0 ksamples/s, 2.5x realtime |
+
+For `red_alert_movie.bik`, the two `audio_dll` rows share one timed frame
+loop. The `realtime_x` value for those rows is relative to the file's sample
+rate, not a standalone audio-only speed.
+
+### Original 1.0q comparison
+
+The `audio_dll` pass was also run against `binkw32_1.0q.dll` with the same
+files, 252 frames and `BINKNOSKIP`. Median of 3 runs on 2026-12-17, same machine:
+
+| File | Track | openbinkw32 | original 1.0q |
+|---|---:|---:|---:|
+| `yuri_movie.bik` | 0 | 3332.2 ms, ~131.4 ksamples/s | 3328.2 ms, ~131.5 ksamples/s |
+| `red_alert_movie.bik` | 0 | 3706.7 ms, ~118.1 ksamples/s | 3706.8 ms, ~118.1 ksamples/s |
+| `red_alert_movie.bik` | 1 | 3706.7 ms, ~59.0 ksamples/s | 3706.8 ms, ~59.0 ksamples/s |
+
+The difference is below 0.2% on both files. This pass includes video decode, file
+I/O and API calls, so it checks the full public frame path; the static `audio`
+rows above remain the audio-only reference.
+
 ## Performance gate (CI)
 
 A separate performance gate lives in `.github/workflows/perf.yml`. It runs on
 `workflow_dispatch` and on a weekly schedule. It builds `bench_decode`, runs it
 on `third-party/yuri_movie.bik` (252 frames, surface 10) and fails if the
-measured fps is below the documented threshold of 50 fps.
+measured fps is below the documented threshold of 50 fps. The same workflow
+also runs `bench_hotpaths` on `third-party/yuri_movie.bik` and logs the
+hot-path numbers; it has no pass/fail threshold.
