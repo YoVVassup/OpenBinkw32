@@ -70,11 +70,6 @@ if(ENABLE_UBSAN)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fsanitize=undefined -fno-sanitize-recover=undefined")
     add_link_options(-fsanitize=undefined)
 endif()
-        list(GET _UBSAN_LIBS 0 _UBSAN_LIB)
-        message(STATUS "UBSan runtime: ${_UBSAN_LIB}")
-        add_link_options("${_UBSAN_LIB}")
-    endif()
-endif()
 
 # rdft butterfly kernels: MASM transcriptions of orig binkw32 1.0q, needed
 # because the x87 evaluation order (which intermediates stay unrounded) cannot
