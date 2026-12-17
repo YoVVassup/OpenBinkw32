@@ -850,9 +850,13 @@ static BINK_NOINLINE int bink_open_init_io(BINKSTRUCT* bink, const char* filenam
 // Core API: Open/Close
 // ============================================================================
 
+void bink_close_impl(HBINK bink);
+
 HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
     LOG_ORD(34);
     BINKSTRUCT* bink;
+
+    handle_cs_enter();
 
     // BINKFROMMEMORY carries a buffer pointer, not a name — orig has no
     // filename check on that path either (hexrays :14326 goes straight to
@@ -860,12 +864,14 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
     if (!(flags & (0x800000u | 0x4000000u))) {
         if (!filename || filename[0] == '\0') {
             BinkSetError("No filename specified");
+            handle_cs_leave();
             return NULL;
         }
     }
 
     if (!bink_dll_init()) {
         BinkSetError("The BinkW32.DLL file is incorrectly installed.");
+        handle_cs_leave();
         return NULL;
     }
 
@@ -874,6 +880,7 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
         // origref's only OOM string (10037CA8), pushed at the shared
         // LABEL_76 — the 928-byte handle alloc at orig 100083AB lands there.
         BinkSetError("Out of memory.");
+        handle_cs_leave();
         return NULL;
     }
     memset(bink, 0, sizeof(BINKSTRUCT));
@@ -893,6 +900,7 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
     if (!bink_container_open(bink, filename, flags)) {
         if (g_memOwner == bink) g_memOwner = NULL;
         bink_free(bink);
+        handle_cs_leave();
         return NULL;
     }
     // orig :14453 — serviceArg (+24 of io) = the BINK handle itself: the IO
@@ -901,23 +909,26 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
     // thread waits for a background prefetch to release the lock.
     bink->io.serviceArg = (DWORD)(uintptr_t)bink;
     if (!bink_open_setup_rates(bink)) {
-        BinkClose(bink);
+        bink_close_impl(bink);
         BinkSetError("Out of memory.");
+        handle_cs_leave();
         return NULL;
     }
     bink_open_init_audio(bink);
     bink_open_init_video(bink);
     if (!bink_open_alloc_planes(bink)) {
-        BinkClose(bink);
+        bink_close_impl(bink);
         BinkSetError("Out of memory.");
+        handle_cs_leave();
         return NULL;
     }
     ((s32*)bink)[564/4] = 1;
     bink_open_select_track(bink);
     bink_open_init_pacing(bink);
     if (!bink_open_init_io(bink, filename, &flags)) {
-        BinkClose(bink);
+        bink_close_impl(bink);
         BinkSetError("Out of memory.");
+        handle_cs_leave();
         return NULL;
     }
     ((u32*)bink)[141] = 1;   // orig LABEL_84 (:14551) +564 set alongside twoframes
@@ -949,18 +960,22 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
     // (NOTHREADEDIO or preloaded) AND no sound track is assigned; failure
     // unwinds through BinkClose exactly like orig (:14665).
     if (((((u32*)bink)[8] | flags) & 0x8000000u) || ((u32*)bink)[66]) {
-        if (((s32*)bink)[492/4] == -1)
+        if (((s32*)bink)[492/4] == -1) {
+            handle_cs_leave();
             return bink;
+        }
     }
     ((u32*)bink)[149] = 1;   // orig +596: running, closes with 0->wait->2
     ((u32*)bink)[64] = (u32)(uintptr_t)
         bink_thread_spawn(bink_bg_loop, (u32)(uintptr_t)bink, 0);
     if (!((u32*)bink)[64]) {
         ((u32*)bink)[149] = 0;
-        BinkClose(bink);
+        bink_close_impl(bink);
         BinkSetError("Out of memory.");
+        handle_cs_leave();
         return NULL;
     }
+    handle_cs_leave();
     return bink;
 }
 
@@ -969,7 +984,7 @@ HBINK __stdcall BinkOpenWithOptions(const char* filename, u32 flags, void* unuse
     return BinkOpen(filename, flags);
 }
 
-void __stdcall BinkClose(HBINK bink) { LOG_ORD(16);
+void bink_close_impl(HBINK bink) { LOG_ORD(16);
     if (g_binkLog) { BINK_LOG( "BinkClose(%p) NumTracks=%u AudioDecoders=%p\n",
         bink, bink ? bink->NumTracks : 0, bink ? (void*)bink->AudioDecoders : NULL); BINK_FFLUSH(); }
     if (!bink) { return; }
@@ -1064,6 +1079,12 @@ void __stdcall BinkClose(HBINK bink) { LOG_ORD(16);
 
     memset(bink, 0, 0x3A0);
     bink_free(bink);
+}
+
+void __stdcall BinkClose(HBINK bink) {
+    handle_cs_enter();
+    bink_close_impl(bink);
+    handle_cs_leave();
 }
 
 // ============================================================================

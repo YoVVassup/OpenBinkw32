@@ -11,6 +11,9 @@ extern "C" {
 void audio_cs_enter(void);
 void audio_cs_leave(void);
 
+void handle_cs_enter(void);
+void handle_cs_leave(void);
+
 #ifdef __cplusplus
 }
 #endif
