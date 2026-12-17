@@ -196,22 +196,17 @@ jobs:
           cmake -S . -B build-ubsan -G "Visual Studio 17 2022" -A Win32 -T ClangCL             -DENABLE_ASAN=OFF -DENABLE_UBSAN=ON -DBUILD_TESTS=ON
           rc=$?
           if [ $rc -ne 0 ]; then echo "configure failed; skipping"; exit 0; fi
-          cmake --build build-ubsan --config Release --target openbinkw32 openbink_tests --parallel
+          cmake --build build-ubsan --config Release --parallel
           rc=$?
           if [ $rc -ne 0 ]; then echo "build failed; skipping"; exit 0; fi
           exit 0
 
-      - name: Run tests (UBSan)
+      - name: Unit + API tests (UBSan)
         shell: bash
         run: |
           set -euo pipefail
-          if [ ! -f build-ubsan/openbink_tests.exe ] && [ ! -f build-ubsan/Release/openbink_tests.exe ]; then
-            echo "tests not built; skipping"
-            exit 0
-          fi
-          TESTS=build-ubsan/openbink_tests.exe
-          [ -f "$TESTS" ] || TESTS=build-ubsan/Release/openbink_tests.exe
-          "$TESTS"
+          if [ ! -d build-ubsan ]; then echo "not configured; skipping"; exit 0; fi
+          ctest --test-dir build-ubsan -C Release --output-on-failure             -R "^(openbinkw32_tests|openbinkw32_apitests|test_dll_api|test_bink_player)$"
 
   # Video-only decode smoke. Builds just the fuzz tool (no gtest fetch).
   # Plain MSVC Debug by default; set repo variable FUZZ_ASAN=1 for ASan.
