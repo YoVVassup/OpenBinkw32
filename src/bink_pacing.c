@@ -315,18 +315,6 @@ static BINK_NOINLINE void bink_frame_audio_decode(HBINK bink, int si, u8** pData
         // Lazy per-track setup: orig's BinkOpen only
         // prepares the selected track, so create this
         // track's decoder/buffer on first use.
-        // 0x8000 track flag on a mono track = gated: the original DLL emits
-        // no PCM for this track on the first frame (parity-multitrack).
-        if (bink->TrackSizes && t < numAudioTracks) {
-            u32 tf = bink->TrackSizes[t] & 0xFFFFu;
-            if ((tf & 0x8000u) && !(tf & 0x2000u)) {
-                if (g_audioState[si].trackBytes)
-                    g_audioState[si].trackBytes[t] = 0;
-                videoData += audioSize;
-                videoSize -= audioSize;
-                continue;
-            }
-        }
         if (audioSize >= 8)
             audio_state_ensure_track(si, bink, t);
         if (g_audioState[si].decoders && g_audioState[si].decoders[t]) {

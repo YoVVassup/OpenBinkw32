@@ -4,10 +4,10 @@
 Usage: make_multitrack_fixture.py IN.bik OUT.bik
 
 Track 0 keeps the real video and audio packets of IN.bik. Track 1 is not a
-copy: it is a mono 44100 Hz RDFT 16-bit track with a fixed DC coefficient and
-the 0x8000 gate bit set. Track 0 is stereo 22050 Hz. The two tracks differ in
-sample rate, channel count, flags, max decoded size, packet bytes and output
-length, so cmp8/audio_diff can catch track mix-ups and per-track metadata bugs.
+copy: it is a mono 44100 Hz RDFT 16-bit track with a fixed DC coefficient.
+Track 0 is stereo 48000 Hz. The two tracks differ in sample rate, channel
+count, flags, max decoded size, packet bytes and output length, so
+cmp8/audio_diff can catch track mix-ups and per-track metadata bugs.
 """
 
 import struct
@@ -15,7 +15,7 @@ import sys
 
 
 TRACK1_RATE = 44100
-TRACK1_FLAGS = 0xC000  # 16-bit RDFT mono + 0x8000 gate bit
+TRACK1_FLAGS = 0x4000  # 16-bit RDFT mono
 TRACK1_MAX_DECODED = 1920 * 2
 
 

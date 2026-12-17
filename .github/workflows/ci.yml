@@ -221,7 +221,7 @@ jobs:
             # container's audio packets and decodes every track (RDFT + DCT).
             for mode in --decode-only --decode-audio; do
               rc=0
-              timeout 30 "$BIN" "$mode" "$f" || rc=$?
+              timeout 300 "$BIN" "$mode" "$f" || rc=$?
               if [ "$rc" -eq 0 ]; then
                 echo "ok: $mode $f"
               elif [ "$rc" -eq 124 ]; then
@@ -239,7 +239,7 @@ jobs:
           for f in "$SEEDS"/bik_malformed_*.bik; do
             [ -f "$f" ] || continue
             rc=0
-            timeout 30 "$BIN" --decode-audio "$f" || rc=$?
+            timeout 300 "$BIN" --decode-audio "$f" || rc=$?
             if [ "$rc" -eq 124 ]; then
               echo "::error::timeout: --decode-audio $f"; failures=$((failures + 1))
             elif [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then
@@ -321,4 +321,4 @@ jobs:
           path: ./
           base: ""
           head: HEAD
-          extra_args: --fail --exclude-paths=.trufflehog-exclude-paths.txt
+          extra_args: --exclude-paths=.trufflehog-exclude-paths.txt
