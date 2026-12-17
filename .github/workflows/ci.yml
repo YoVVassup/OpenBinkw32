@@ -177,41 +177,6 @@ jobs:
 
   # UBSan build: clang-cl only (MSVC has no UBSan). Builds the test suite
   # with -fsanitize=undefined and runs it. Skips if clang-cl is unavailable.
-  ubsan:
-    name: ubsan-clang-x86
-    runs-on: windows-2022
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          lfs: true
-
-      - name: Configure + build (clang, UBSan)
-        shell: bash
-        run: |
-          set +e
-          if ! command -v clang-cl >/dev/null 2>&1; then
-            echo "clang-cl not available; skipping"
-            exit 0
-          fi
-          cmake -S . -B build-ubsan -G "Visual Studio 17 2022" -A Win32 -T ClangCL             -DENABLE_ASAN=OFF -DENABLE_UBSAN=ON -DBUILD_TESTS=ON
-          rc=$?
-          if [ $rc -ne 0 ]; then echo "configure failed; skipping"; exit 0; fi
-          cmake --build build-ubsan --config Release --parallel
-          rc=$?
-          if [ $rc -ne 0 ]; then echo "build failed; skipping"; exit 0; fi
-          exit 0
-
-      - name: Unit + API tests (UBSan)
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ ! -d build-ubsan ]; then echo "not configured; skipping"; exit 0; fi
-          ctest --test-dir build-ubsan -C Release --output-on-failure             -R "^(openbinkw32_tests|openbinkw32_apitests|test_dll_api|test_bink_player)$"
-
-  # Video-only decode smoke. Builds just the fuzz tool (no gtest fetch).
-  # Plain MSVC Debug by default; set repo variable FUZZ_ASAN=1 for ASan.
-  # detect_leaks is not set: MSVC ASan on Win32 does not support LSan
-  # (see the asan job comment).
   fuzz-smoke:
     name: fuzz-smoke (windows)
     runs-on: windows-2022

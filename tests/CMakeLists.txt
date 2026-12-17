@@ -17,7 +17,7 @@ enable_testing()
 set_source_files_properties(
     ${CMAKE_SOURCE_DIR}/src/bink_rdft.c
     ${CMAKE_SOURCE_DIR}/src/bink_audio.c
-    PROPERTIES COMPILE_OPTIONS "$<$<C_COMPILER_ID:MSVC>:/arch:IA32>;$<$<C_COMPILER_ID:Clang>:-msse>"
+    PROPERTIES COMPILE_OPTIONS "$<$<C_COMPILER_ID:MSVC>:/arch:IA32>;$<$<C_COMPILER_ID:Clang>:-msse2>"
 )
 set_source_files_properties(
     ${CMAKE_SOURCE_DIR}/src/bink_blit.c
