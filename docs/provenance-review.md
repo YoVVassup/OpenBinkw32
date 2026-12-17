@@ -63,7 +63,7 @@ Not reviewed:
 | `src/cft_old.asm` | orig `cftfsub`/`cftbsub` graph, range `0x10024510`-`0x10028710` | Generated from `dumpbin /disasm` text, then edited for symbols | Instruction-sequence transcription |
 | `src/rftfsub.asm` | orig `rftfsub` at `0x10028710` | Hand transcription, with comments on the x87 stack model | Instruction-sequence transcription |
 | `src/rftbsub.asm` | orig `rftbsub` at `0x100287D0` | Hand transcription, with comments on the x87 stack model | Instruction-sequence transcription |
-| `src/bink_rdft.c` | orig `bink_rdft` butterfly at `0x1002429B`-`0x100242A8` and `0x100242B6`-`0x100242CA`; `makewt`/`makect` x87 ops | New C with small `__asm` blocks for x87 ops | Reimplementation; two `__asm` blocks transcribe the original butterfly sequences |
+| `src/bink_rdft.c` | orig `bink_rdft` at `0x100241E0`: butterfly `__asm` blocks at `0x1002429B`-`0x100242A8` and `0x100242B6`-`0x100242CA`; `makewt` at `0x10024320` (`__asm` blocks at `0x10024361`-`0x1002436B`, `0x10024378`-`0x10024386`, `0x10024389`-`0x1002439B`, `0x100243AE`-`0x100243DF`, `0x1002440B`-`0x10024419`, `0x1002441D`-`0x10024429`); `makect` at `0x10024480` (`__asm` blocks at `0x100244B7`-`0x100244CF` and `0x100244DB`-`0x10024505`) | New C with small `__asm` blocks for x87 ops | Reimplementation; 10 `__asm` blocks transcribe original instruction sequences |
 | `src/bink_lifecycle.c` | orig `1000877E`-`100087A9`, including the `mul`/`div` at `1000879C`-`100087A9` | New C with one `__asm` block | Reimplementation of one x86 overflow behavior |
 
 Key finding: the five `src/*.asm` files are direct transcriptions of
