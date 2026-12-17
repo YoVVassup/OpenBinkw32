@@ -61,6 +61,12 @@ endfunction()
 # UndefinedBehaviorSanitizer (clang only): catches signed overflow, null
 # dereference, misaligned access and other UB. MSVC has no UBSan, so this
 # option is only effective with a Clang toolset (-T ClangCL).
+#
+# Note: there is no UBSan CI job. The 32-bit Windows clang toolchain does not
+# ship a ubsan standalone runtime (clang_rt.ubsan_standalone-i386.lib), and
+# MSBuild's ClangCL toolset does not link it, so a 32-bit UBSan build fails
+# at link time. Keep ENABLE_UBSAN for users who have the runtime; it is not
+# exercised in CI.
 option(ENABLE_UBSAN "Enable UndefinedBehaviorSanitizer (clang -fsanitize=undefined)" OFF)
 if(ENABLE_UBSAN)
     if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang")

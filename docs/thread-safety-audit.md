@@ -112,3 +112,13 @@ process-wide critical sections. Add one global SRWLOCK (or reuse
 paths. This matches the original DLL, which assumes a single active handle
 for audio. Full per-handle device support would require reworking the
 audio device globals into `BINKSTRUCT`, which is out of scope.
+## Implementation
+
+`BinkOpen`, `BinkClose` (via `bink_close_impl`) and `BinkSetSoundSystem` are
+now serialized by a single global SRWLOCK (`g_handleCS`, declared in
+`src/bink_cs.c`). `handle_cs_enter`/`handle_cs_leave` are defined there.
+The lock is released on all paths, including exceptional exits, via
+`__try`/`__finally`. This matches the recommendation above: open/close are
+process-wide critical sections, matching the original DLL's single active
+handle model. The `audio_cs` (pending ring / waveOut) lock remains separate
+and is taken inside the handle lock where needed.

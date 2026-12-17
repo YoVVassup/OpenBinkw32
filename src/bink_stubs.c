@@ -45,20 +45,22 @@ s32 __stdcall BinkSetSoundSystem(void* func, s32 param) {
     s32 rc;
     LOG_ORD(49);
     handle_cs_enter();
-    if (!func) { handle_cs_leave(); return 0; }
-    if (g_soundSysFunc && g_soundSysFunc != func && g_soundOpenCount) {
+    __try {
+        if (!func) { return 0; }
+        if (g_soundSysFunc && g_soundSysFunc != func && g_soundOpenCount) {
+            return 0;
+        }
+        g_soundSysFunc = func;
+        {
+            BINK_DEVOPEN devopen =
+                (BINK_DEVOPEN)((BINK_SOUNDSYSFN)func)((void*)(intptr_t)param);
+            if (devopen) g_devOpen = devopen;   // orig 10007E85 keeps the old one
+        }
+        rc = g_devOpen ? 1 : 0;               // orig 10007E90 setne
+        return rc;
+    } __finally {
         handle_cs_leave();
-        return 0;
     }
-    g_soundSysFunc = func;
-    {
-        BINK_DEVOPEN devopen =
-            (BINK_DEVOPEN)((BINK_SOUNDSYSFN)func)((void*)(intptr_t)param);
-        if (devopen) g_devOpen = devopen;   // orig 10007E85 keeps the old one
-    }
-    rc = g_devOpen ? 1 : 0;               // orig 10007E90 setne
-    handle_cs_leave();
-    return rc;
 }
 
 // orig 1002A940 — auto mode loads DSOUND.DLL, finds DirectSoundCreate, runs
