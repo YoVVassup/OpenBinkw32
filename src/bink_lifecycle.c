@@ -730,6 +730,7 @@ static BINK_NOINLINE void bink_open_init_pacing(BINKSTRUCT* bink) {
     if (bink->FrameRate) {
 #if defined(_M_IX86)
         u32 fr = bink->FrameRate, frd = bink->FrameRateDiv, q = 0;
+        // orig 1000879C-100087A9: mul/div sequence
         __asm {
             mov eax, 2000
             mul frd              ; EDX:EAX = 2000 * FrameRateDiv

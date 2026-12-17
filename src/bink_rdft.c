@@ -56,6 +56,7 @@ void bink_rdft(int n, int isgn, float* a, int* ip, float* w)
         }
         {
             float* ap = a;
+            // orig 0x1002429B-0x100242A8
             __asm {
                 mov   eax, dword ptr [ap]
                 fld   dword ptr [eax]       ; a[0]
@@ -69,6 +70,7 @@ void bink_rdft(int n, int isgn, float* a, int* ip, float* w)
     } else {
         {
             float* ap = a;
+            // orig 0x100242B6-0x100242CA
             __asm {
                 mov   eax, dword ptr [ap]
                 fld   dword ptr [eax]
@@ -104,6 +106,7 @@ static void makewt(int nw, int* ip, float* w)
     nwh = nw >> 1;
     delta = (float)(atan2(1.0, 1.0) / (double)nwh);
 
+    // orig 0x10024361-0x1002436B
     __asm {
         fild  dword ptr [nwh]
         fmul  dword ptr [delta]
@@ -115,6 +118,7 @@ static void makewt(int nw, int* ip, float* w)
     w[1] = wn4r;
 
     if (nwh >= 4) {
+        // orig 0x10024378-0x10024386, 0x10024389-0x1002439B
         __asm {
             mov   eax, dword ptr [w]
             add   eax, 8
@@ -136,6 +140,7 @@ static void makewt(int nw, int* ip, float* w)
 
     for (j = 4; j < nwh; j += 4) {
         float t0, t1, t2, t3;
+        // orig 0x100243AE-0x100243DF
         __asm {
             fild  dword ptr [j]
             fmul  dword ptr [delta]
@@ -169,6 +174,7 @@ static void makewt(int nw, int* ip, float* w)
             float wk3r = w[nw0 + 6];
             float* dp2 = w + nw1 + 2;
             float* dp3 = w + nw1 + 3;
+            // orig 0x1002440B-0x10024419
             __asm {
                 mov   eax, dword ptr [dp2]
                 fld   dword ptr [half_f]
@@ -176,6 +182,7 @@ static void makewt(int nw, int* ip, float* w)
                 fdivp st(1), st(0)
                 fstp  dword ptr [eax]
             }
+            // orig 0x1002441D-0x10024429
             __asm {
                 mov   eax, dword ptr [dp3]
                 fld   dword ptr [half_f]
@@ -210,6 +217,7 @@ static BINK_NOINLINE void makect(int nc, int* ip, float* c, int cP)
     nch = nc >> 1;
     delta = (float)(atan2(1.0, 1.0) / (double)nch);
 
+    // orig 0x100244B7-0x100244C7
     __asm {
         fild  dword ptr [nch]
         fmul  dword ptr [delta]
@@ -218,6 +226,7 @@ static BINK_NOINLINE void makect(int nc, int* ip, float* c, int cP)
     }
     cp[0] = v6;
 
+    // orig 0x100244C5-0x100244CF
     __asm {
         fld   dword ptr [v6]
         fmul  dword ptr [half_f]
@@ -228,6 +237,7 @@ static BINK_NOINLINE void makect(int nc, int* ip, float* c, int cP)
     if (nch > 1) {
         for (j = 1; j < nch; j++) {
             float cos_val, sin_val;
+            // orig 0x100244DB-0x10024505
             __asm {
                 fild  dword ptr [j]
                 fmul  dword ptr [delta]
