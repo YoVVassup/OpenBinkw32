@@ -58,6 +58,19 @@ function(bink_copy_asan_runtime target)
     endif()
 endfunction()
 
+# UndefinedBehaviorSanitizer (clang only): catches signed overflow, null
+# dereference, misaligned access and other UB. MSVC has no UBSan, so this
+# option is only effective with a Clang toolset (-T ClangCL).
+option(ENABLE_UBSAN "Enable UndefinedBehaviorSanitizer (clang -fsanitize=undefined)" OFF)
+if(ENABLE_UBSAN)
+    if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
+        message(FATAL_ERROR "ENABLE_UBSAN requires a Clang toolset (-T ClangCL)")
+    endif()
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fsanitize=undefined -fno-sanitize-recover=undefined")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fsanitize=undefined -fno-sanitize-recover=undefined")
+    add_link_options(-fsanitize=undefined)
+endif()
+
 # rdft butterfly kernels: MASM transcriptions of orig binkw32 1.0q, needed
 # because the x87 evaluation order (which intermediates stay unrounded) cannot
 # be expressed in C. src/bink_rdft.c only declares them, so every target that
