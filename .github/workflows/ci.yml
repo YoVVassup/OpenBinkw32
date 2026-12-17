@@ -369,6 +369,19 @@ jobs:
           python tools/cmp_insns.py "$OBJDIR/rftbsub.obj" 100287D0 10028884 --bytes
           echo "ok: all five MASM files within allowed mismatches"
 
+      - name: Regenerate cft_old.asm and verify it matches
+        if: env.HAVE_ORIG == '1'
+        shell: bash
+        env:
+          BINK_ORIG_DLL: ${{ env.BINK_ORIG_DLL }}
+        run: |
+          set -euo pipefail
+          DUMPBIN=$(python -c "import sys; sys.path.insert(0,'tools'); import cmp_insns; print(cmp_insns.find_dumpbin(None))")
+          MSYS2_ARG_CONV_EXCL='*' "$DUMPBIN" /nologo /disasm "$BINK_ORIG_DLL" > /tmp/dis.txt
+          python tools/dumpbin_to_masm.py /tmp/dis.txt /tmp/cft_old.asm 10024510 10028710 10024770-10024A40 10025970-10026280
+          diff -u src/cft_old.asm /tmp/cft_old.asm
+          echo "ok: regenerated cft_old.asm matches committed file"
+
   # Scan every commit in the repository for leaked secrets before the build
   # jobs run. TruffleHog is open source and fails the job when it finds a
   # secret (verified or unverified).

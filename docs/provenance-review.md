@@ -106,9 +106,9 @@ files reproduce the particular compiled form present in the 1.0q DLL.
 
 ## Limitations and open items
 
-- Regeneration of `src/cft_old.asm` is a manual local step. It needs
-  `dumpbin /disasm` output from a user-supplied copy of the original DLL and
-  is not checked by CI.
+- Regeneration of `src/cft_old.asm` uses `dumpbin /disasm` output from a
+  user-supplied copy of the original DLL. CI now regenerates it and fails if
+  the result differs from the committed file.
 - `tools/cmp_insns.py` has an optional `--bytes` mode. That mode masks
   relocations and direct branch/call displacements, so it still reports
   encoding differences such as the shorter `[esp]` form.
