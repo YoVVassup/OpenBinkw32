@@ -361,14 +361,12 @@ jobs:
           OBJDIR="build/openbinkw32.dir/Release"
           # cft_old.asm: text must match; 121 shorter [esp] byte encodings allowed.
           python tools/cmp_insns.py "$OBJDIR/cft_old.obj" 10024510 10028710             10024770-10024A40 10025970-10026280 --bytes --allow-byte-mismatches 121
-          # bitrv2.asm: trailing-nop text differences allowed; bytes must match.
-          python tools/cmp_insns.py "$OBJDIR/bitrv2.obj" 10024770 10024A40             --bytes --allow-text-mismatches 8
-          # cftb1st.asm
-          python tools/cmp_insns.py "$OBJDIR/cftb1st.obj" 10025970 10026280             --bytes --allow-text-mismatches 12 --allow-byte-mismatches 1
-          # rftfsub.asm
-          python tools/cmp_insns.py "$OBJDIR/rftfsub.obj" 10028710 100287D0             --bytes --allow-text-mismatches 6
-          # rftbsub.asm
-          python tools/cmp_insns.py "$OBJDIR/rftbsub.obj" 100287D0 10028890             --bytes --allow-text-mismatches 12
+          # The four hand-transcribed files must be byte-identical (ranges stop
+          # at the function's ret, excluding trailing padding nops).
+          python tools/cmp_insns.py "$OBJDIR/bitrv2.obj" 10024770 10024A38 --bytes
+          python tools/cmp_insns.py "$OBJDIR/cftb1st.obj" 10025970 10026274 --bytes
+          python tools/cmp_insns.py "$OBJDIR/rftfsub.obj" 10028710 100287CA --bytes
+          python tools/cmp_insns.py "$OBJDIR/rftbsub.obj" 100287D0 10028884 --bytes
           echo "ok: all five MASM files within allowed mismatches"
 
   # Scan every commit in the repository for leaked secrets before the build

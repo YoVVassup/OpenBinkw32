@@ -72,9 +72,10 @@ independent rewrites of the algorithm. The C files are reimplementations.
 The original source code was never available and no source code was copied,
 but the MASM files do reproduce compiled code from the DLL.
 
-With `--bytes`, the five MASM files are byte-identical to the original
-after masking relocations and trailing padding. `cft_old.asm` is the
-exception: it has 121 shorter `[esp]` encodings.
+With `--bytes`, the four hand-transcribed MASM files are byte-identical to
+the original after masking relocations and direct branch/call displacements
+(ranges stop at the function's `ret`, excluding trailing padding).
+`cft_old.asm` is the exception: it has 121 shorter `[esp]` encodings.
 
 The Ooura FFT algorithm itself comes from Takuya Ooura's public FFT package
 (see `docs/clean-room.md`). The original DLL used that algorithm; our MASM
