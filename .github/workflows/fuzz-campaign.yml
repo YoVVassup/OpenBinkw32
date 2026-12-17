@@ -79,7 +79,7 @@ jobs:
 
       - name: Upload fuzz campaign log
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: fuzz-campaign
           path: fuzz-logs/campaign.log

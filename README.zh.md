@@ -11,6 +11,8 @@
 
 用 C11 和 MASM 为 Windows x86 编写的 `binkw32.dll` 1.0q（RAD Game Tools Bink Video）干净室再实现。它是可直接替换的 DLL：读取并解码 Bink 1.x `.bik` 文件，匹配原始 DLL 的 ABI（83 个导出），且不链接第三方运行时库。发布的 DLL 只使用 Windows 系统 DLL 和静态 MSVC CRT（`/MT`）。
 
+这是一个独立实现，与 RAD Game Tools 或 Epic Games 无关联，也未获得其认可。
+
 ## 特性
 
 - Bink 1.x 视频解码：DCT/IDCT、运动向量、Huffman/VLC 位流、dirty rectangles、缩放、灰度和 alpha 平面、去块滤波器。
@@ -149,7 +151,7 @@ cmake --build build --config Release --target cmp8 audio_diff
 - `BINK_CORPUS_URL` — 可选的 zip 归档 URL，提供额外 `.bik` 用于每周 oracle corpus。可选：`BINK_CORPUS_SHA256`、`BINK_CORPUS_TOKEN`。
 - 仓库变量 `FUZZ_ASAN` — 设为 `1` 时，CI 的 `fuzz-smoke` job 使用 ASan 构建。
 
-仓库是私有的，因此私有仓库的 GitHub Actions 使用量会消耗计划中的每月包含计算配额。当前限制和费率见 GitHub Actions 计费文档。
+仓库是公开的。公开仓库的 GitHub Actions 使用量在 GitHub 公布的限额内免费。当前限制和费率见 GitHub Actions 计费文档。
 
 ## 配置和日志
 

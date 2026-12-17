@@ -83,7 +83,7 @@ jobs:
           Get-Content build/checksums.txt
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: binkw32-${{ github.event.inputs.tag }}
           path: |
@@ -93,7 +93,7 @@ jobs:
           if-no-files-found: error
 
       - name: Create release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.event.inputs.tag }}
           name: openbinkw32 ${{ github.event.inputs.tag }}

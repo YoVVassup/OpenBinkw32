@@ -15,6 +15,9 @@ decodes Bink 1.x `.bik` files, matches the original DLL ABI (83 exports), and
 links no third-party runtime libraries. The shipped DLL uses only Windows
 system DLLs and the static MSVC CRT (`/MT`).
 
+This is an independent implementation. It is not affiliated with or endorsed by
+RAD Game Tools or Epic Games.
+
 ## Features
 
 - Bink 1.x video decoding: DCT/IDCT, motion vectors, Huffman/VLC bitstreams,
@@ -218,9 +221,9 @@ Secrets and variables for optional workflows:
 - `FUZZ_ASAN` repository variable — set to `1` to make the CI fuzz-smoke job
   build with ASan.
 
-The repository is private, so GitHub Actions usage for private repositories
-draws from the plan's monthly included compute allowance. See GitHub's
-Actions billing documentation for current limits and rates.
+The repository is public. GitHub Actions usage for public repositories is free
+within GitHub's published limits. See GitHub's Actions billing documentation
+for current limits and rates.
 
 ## Configuration and logging
 

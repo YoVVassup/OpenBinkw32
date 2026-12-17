@@ -178,7 +178,7 @@ jobs:
 
       - name: Upload parity results
         if: always() && env.HAVE_ORIG == '1' && github.event_name != 'push' && github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: parity-results
           path: parity-results/parity.log
