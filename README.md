@@ -97,7 +97,7 @@ DirectSound, DirectDraw and the Bink sound system latch process-wide state:
 
 | Binary | What it covers |
 |---|---|
-| `openbinkw32_tests` | 474 GTest cases (417 `TEST`, 57 `TEST_F`) compiled from the sources directly. Container, bitstream, Huffman, VLC, video decoder, blit, RDFT, audio, golden frames/PCM, config and scale-switch tests. |
+| `openbinkw32_tests` | 472 GTest cases (415 `TEST`, 57 `TEST_F`) compiled from the sources directly. Container, bitstream, Huffman, VLC, video decoder, blit, RDFT, audio, golden frames/PCM, config and scale-switch tests. |
 | `openbinkw32_apitests` | Public API through `LoadLibraryA` + `GetProcAddress`, exports, waveOut output, Miles loader with the fake `MSS32.DLL`. |
 | `openbinkw32_realtests` | Live DirectSound and DirectDraw devices; skips on machines without usable devices. |
 | `openbinkw32_nolat` | Miles loader against `MSS32.DLL` without `_AIL_digital_latency@4`: 64 ms fallback and scripted `memAlloc` failures. |
@@ -116,9 +116,9 @@ including both tracks of the real `red_alert_movie.bik` fixture,
 `audio_crosscheck_*` against committed golden PCM, `make_audio_fixtures_*`
 generator checks, the generated `multitrack_fixture` check, and FFmpeg
 `audio_vs_ffmpeg_*` checks when FFmpeg is available. With FFmpeg, Python 3,
-the committed test movies and `BINK_ORIG_DLL`, CTest registers 39 tests;
-`audio_diff_yuri_movie`, `audio_diff_yuri_movie` and `cmp8_goto_keyframe` are the
-3 tests that need the original DLL. The audio checks verify both the
+the committed test movies and `BINK_ORIG_DLL`, CTest registers 37 tests;
+`audio_diff_yuri_movie` and `cmp8_goto_keyframe` are the 2 tests that need
+the original DLL. The audio checks verify both the
 public track path and the internal decoder path, including bit-exact golden
 PCM and FNV-1a digests for the large real files.
 

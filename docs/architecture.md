@@ -61,7 +61,7 @@ lives in `BINKSTRUCT`; process-wide state is documented here and in
 
 ## Testing
 
-CTest runs 39 tests (3 of them need `BINK_ORIG_DLL`) and the GTest suite
-runs 474 test cases. Differential tests (`audio_diff`, `cmp8`) compare
+CTest runs 37 tests (2 of them need `BINK_ORIG_DLL`) and the GTest suite
+runs 472 test cases. Differential tests (`audio_diff`, `cmp8`) compare
 against the original DLL when `BINK_ORIG_DLL` points to it. Fuzzing of the
 container parser lives in `tools/fuzz/`.

@@ -12,15 +12,15 @@ Source: comprehensive audit (architecture, security, testing, docs).
   FileFrameRate, FileFrameRateDiv, LoopFlag, RingCount, RingShiftBytes, StatRingPtrs[7], Scale,
   AudioPendingCount/Pad/PadSize/Deadline. All code access sites updated. cmp8 checks 1657 combos per fixture:
   0 failed on `yuri_movie.bik` and `yuri_movie.bik`; 130 failed on `bik_gray_flag.bik` (see **Known cmp8
-  limitations**). The GTest suite has 474 cases (417 `TEST`, 57 `TEST_F`) across six binaries; CTest has 39
-  tests, 3 of which need `BINK_ORIG_DLL`.
+  limitations**). The GTest suite has 472 cases (415 `TEST`, 57 `TEST_F`) across six binaries; CTest has 37
+  tests, 2 of which need `BINK_ORIG_DLL`.
 - [x] Split `src/binkw32.c` (7317 lines): extract audio device code, DirectDraw code, background thread and CS
   logic into separate modules.
 - [x] Make `bink_video_should_skip` per-handle (move `static u32 lastTime` into `BINKSTRUCT.LastSkipTime`).
   Tests updated to expect 0 on first call.
 - [x] Audit `BinkOpen`/`container_reject_open` for leaks on partial failure (OOM injection + ASan).
 - [x] Isolate the `bink_video.c` stub: removed unused file-I/O/TODO decode path; kept gray-fill fallback and
-  plane allocation. Unit tests: 474 cases (417 `TEST`, 57 `TEST_F`).
+  plane allocation. Unit tests: 472 cases (415 `TEST`, 57 `TEST_F`).
 - [x] Review multi-threading: replace `g_audioCSState` double-checked locking with `SRWLOCK`; clarify
   ownership of `g_pendingAudio`.
 - [x] Make timing-dependent tests deterministic (for example `ShouldSkip*`); do not accept `r == 0 || r == 1`
@@ -42,7 +42,7 @@ Source: comprehensive audit (architecture, security, testing, docs).
 
 ## Verification
 
-- [x] Run full suite: 474 GTest cases (417 `TEST`, 57 `TEST_F`).
+- [x] Run full suite: 472 GTest cases (415 `TEST`, 57 `TEST_F`).
 - [x] Run ASan gate after memory-related items.
 - [x] Keep cmp8 at documented counts (see **Known cmp8 limitations**).
 

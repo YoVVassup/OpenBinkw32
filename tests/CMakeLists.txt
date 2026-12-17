@@ -398,6 +398,13 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/third-party/yuri_movie.bik")
     add_test(NAME audio_api_yuri_movie COMMAND audio_correctness --api
         "${CMAKE_SOURCE_DIR}/third-party/yuri_movie.bik" 0F60C498)
 endif()
+# Real DCT audio: audio-only BIKi from the first 55 packets of the FFmpeg FATE
+# binkaudio_dct.bik sample (44000 Hz stereo); PCM is within +-1 sample of FFmpeg.
+if(EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_dct_real.bik")
+    add_test(NAME audio_internal_dct_real COMMAND audio_correctness --internal
+        "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_dct_real.bik" 3C85F30E)
+endif()
+
 # Real 2-track BIKi recording (2843 frames, 48000 Hz stereo and 24000 Hz mono tracks).
 # Digests were confirmed bit-exact against the original 1.0q DLL by audio_diff.
 if(EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/red_alert_movie.bik")

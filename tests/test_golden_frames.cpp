@@ -30,10 +30,11 @@ static unsigned long long GoldenFnv1a(const void* data, size_t len, unsigned lon
     return h;
 }
 
-// Decodes every frame of the fixture into `surface`, hashes each resulting
-// buffer (plus dimensions/frame count) into one 64-bit value. Returns 0 on
-// success. On missing fixture returns -1.
-static int RunGolden(const char* path, int surface, int bpp, unsigned long long* outHash) {
+// Decodes the fixture into `surface`, hashes each resulting buffer (plus
+// dimensions/hashed frame count) into one 64-bit value. `maxFrames` 0 means
+// all frames. Returns 0 on success. On missing fixture returns -1.
+static int RunGolden(const char* path, int surface, int bpp, int maxFrames,
+                     unsigned long long* outHash) {
     FILE* probe = fopen(path, "rb");
     if (!probe) return -1;
     fclose(probe);
@@ -56,15 +57,17 @@ static int RunGolden(const char* path, int surface, int bpp, unsigned long long*
 
     const int w = summary.Width;
     const int h = summary.Height;
+    u32 frames = (u32)summary.TotalFrames;
+    if (maxFrames > 0 && (u32)maxFrames < frames) frames = (u32)maxFrames;
     const int pitch = (w * bpp + 15) & ~15;
     void* buffer = calloc(1, (size_t)pitch * h);
     if (!buffer) { BinkClose(b); g_binkConfig = savedCfg; return -4; }
 
     unsigned long long hash = 0xcbf29ce484222325ULL;
-    u32 dims[3] = { (u32)w, (u32)h, (u32)summary.TotalFrames };
+    u32 dims[3] = { (u32)w, (u32)h, frames };
     hash = GoldenFnv1a(dims, sizeof(dims), hash);
 
-    for (u32 i = 0; i < (u32)summary.TotalFrames; i++) {
+    for (u32 i = 0; i < frames; i++) {
         if (BinkDoFrame(b) != 0) { free(buffer); BinkClose(b); g_binkConfig = savedCfg; return -5; }
         memset(buffer, 0, (size_t)pitch * h);
         BinkCopyToBuffer(b, buffer, pitch, h, 0, 0, surface);
@@ -82,36 +85,41 @@ static int RunGolden(const char* path, int surface, int bpp, unsigned long long*
 
 // ---------------------------------------------------------------------------
 // Golden values come from the original binkw32 1.0q DLL (the same reference
-// tools/compare/cmp8.c compares against). tests/fixtures/bik_gray_flag.bik is
-// 320x240, 30 frames; each was hashed with the loop below - buffer zeroed per
-// frame, pitch = (width*bpp + 15) & ~15, the whole pitch*height region folded
-// in, then the frame index - with BinkCopyToBuffer called on the orig DLL.
-// Both values reproduce byte-for-byte from this tree, so a mismatch means our
-// decode/blit diverged from the reference, not that the constant is stale.
-// Re-check either side with tools/compare/golden_hash.c, one surface per
-// process (the orig DLL carries state between decodes inside a process):
+// tools/compare/cmp8.c compares against). Each fixture was hashed with the
+// loop below: buffer zeroed per frame, pitch = (width*bpp + 15) & ~15, the
+// whole pitch*height region folded in, then the frame index. Re-check with
+// tools/compare/golden_hash.c, one surface per process (the orig DLL carries
+// state between decodes inside a process):
 //   golden_hash <dll> tests/fixtures/bik_gray_flag.bik 10|3
+//   golden_hash <dll> tests/fixtures/ra2.bik 10|3 60   (first 60 frames)
 // Update ONLY together with a deliberate, reviewed change in decode/blit
 // behaviour; a mismatch here is a regression signal, not a number to be
 // "fixed" to make the test green.
 // ---------------------------------------------------------------------------
 
-TEST(GoldenFrames, GrayFixtureAllFrames565) {
+static void ExpectGolden(const char* fixture, int surface, int bpp, int maxFrames,
+                         unsigned long long expected) {
     char path[512];
-    snprintf(path, sizeof(path), "%s/bik_gray_flag.bik", BINK_TEST_FIXTURE_DIR);
+    snprintf(path, sizeof(path), "%s/%s", BINK_TEST_FIXTURE_DIR, fixture);
     unsigned long long hash = 0;
-    int rc = RunGolden(path, BINKSURFACE565, 2, &hash);
+    int rc = RunGolden(path, surface, bpp, maxFrames, &hash);
     if (rc == -1) GTEST_SKIP() << "fixture missing at " << path;
     ASSERT_EQ(rc, 0) << "golden run failed rc=" << rc;
-    EXPECT_EQ(hash, 0x44F2572DCBE4C3F4ULL);
+    EXPECT_EQ(hash, expected);
+}
+
+TEST(GoldenFrames, GrayFixtureAllFrames565) {
+    ExpectGolden("bik_gray_flag.bik", BINKSURFACE565, 2, 0, 0x44F2572DCBE4C3F4ULL);
 }
 
 TEST(GoldenFrames, GrayFixtureAllFrames32) {
-    char path[512];
-    snprintf(path, sizeof(path), "%s/bik_gray_flag.bik", BINK_TEST_FIXTURE_DIR);
-    unsigned long long hash = 0;
-    int rc = RunGolden(path, BINKSURFACE32, 4, &hash);
-    if (rc == -1) GTEST_SKIP() << "fixture missing at " << path;
-    ASSERT_EQ(rc, 0) << "golden run failed rc=" << rc;
-    EXPECT_EQ(hash, 0x16C0B547D9436389ULL);
+    ExpectGolden("bik_gray_flag.bik", BINKSURFACE32, 4, 0, 0x16C0B547D9436389ULL);
+}
+
+TEST(GoldenFrames, ColorFixtureFirst60Frames565) {
+    ExpectGolden("ra2.bik", BINKSURFACE565, 2, 60, 0xDEEAA4E0B786AC54ULL);
+}
+
+TEST(GoldenFrames, ColorFixtureFirst60Frames32) {
+    ExpectGolden("ra2.bik", BINKSURFACE32, 4, 60, 0x374E829E3C7CE845ULL);
 }

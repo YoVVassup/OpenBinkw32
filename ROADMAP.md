@@ -12,9 +12,9 @@ the snapshot and the open items when work lands.
 - Differential parity: `cmp8` passes 1657/1657 combinations on passing
   fixtures; `audio_diff` is bit-exact on `yuri_movie.bik`, `yuri_movie.bik` and both
   tracks of the real multi-track fixture `tests/fixtures/red_alert_movie.bik`.
-- Tests: 474 GTest cases (417 `TEST`, 57 `TEST_F`) in six GTest binaries.
+- Tests: 472 GTest cases (415 `TEST`, 57 `TEST_F`) in six GTest binaries.
   A local build with FFmpeg, Python 3, the committed test movies and
-  `BINK_ORIG_DLL` registers 39 CTest entries; 36 of them do not need the
+  `BINK_ORIG_DLL` registers 37 CTest entries; 35 of them do not need the
   original DLL.
 - Coverage reference: 10,559 / 11,363 lines (92.92%), dated 2026-12-15 in
   `tools/coverage/reference.json`.

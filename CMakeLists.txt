@@ -582,16 +582,17 @@ endif()
 
 if(BUILD_TESTS AND BINK_FFMPEG_EXE)
     # Tolerances are measured against the pinned ffmpeg 7.1 in CI: the synthetic
-    # constant fixtures decode bit-exact, bik_gray_flag (real data) reaches 2.
+    # constant fixtures decode bit-exact, real audio reaches 2 (bik_dct_real
+    # currently differs by at most 1).
     foreach(_name bik_dct_dc bik_rdft_dc bik_dct_stereo_dc
-                  bik_rdft_stereo_dc)
+                  bik_rdft_stereo_dc bik_dct_real)
         if(EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/${_name}.bik")
-            if(_name MATCHES "stereo")
+            if(_name MATCHES "stereo" OR _name STREQUAL "bik_dct_real")
                 set(_channels 2)
             else()
                 set(_channels 1)
             endif()
-            if(_name STREQUAL "bik_gray_flag")
+            if(_name STREQUAL "bik_gray_flag" OR _name STREQUAL "bik_dct_real")
                 set(_tolerance 2)   # whole budget: a larger delta is a regression
             else()
                 set(_tolerance 0)   # bit-exact

@@ -15,6 +15,13 @@ These files are produced by tools in this repository and are project-owned:
 - `tests/fixtures/bik_alpha_real.bik` — generated from a project-owned image
   with RAD Video Tools. Check the source image rights before redistributing.
 
+## FFmpeg FATE test sample
+
+- `tests/fixtures/bik_dct_real.bik` — audio-only `BIKi` built from the first 55
+  audio packets of `binkaudio_dct.bik` from the FFmpeg FATE sample suite
+  (<https://fate-suite.ffmpeg.org/bink/binkaudio_dct.bik>). Rights remain with
+  the original owner; it is external test data, not project-owned.
+
 ## User-provided media samples
 
 These files are supplied by the project owner. Rights remain with their owner.

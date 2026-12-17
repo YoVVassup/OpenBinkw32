@@ -101,7 +101,7 @@ waveOut, DirectSound, DirectDraw и звуковая система Bink — pro
 
 | Бинарник | Что проверяет |
 |---|---|
-| `openbinkw32_tests` | 474 теста GTest (417 `TEST`, 57 `TEST_F`), исходники компилируются напрямую. Контейнер, битстрим, Huffman, VLC, видеодекодер, блит, RDFT, аудио, golden-кадры и PCM, конфиг, переключение масштаба. |
+| `openbinkw32_tests` | 472 теста GTest (415 `TEST`, 57 `TEST_F`), исходники компилируются напрямую. Контейнер, битстрим, Huffman, VLC, видеодекодер, блит, RDFT, аудио, golden-кадры и PCM, конфиг, переключение масштаба. |
 | `openbinkw32_apitests` | Публичный API через `LoadLibraryA` + `GetProcAddress`, экспорты, waveOut, Miles-загрузчик с фейковой `MSS32.DLL`. |
 | `openbinkw32_realtests` | Живые DirectSound и DirectDraw; пропускаются, если устройств нет. |
 | `openbinkw32_nolat` | Miles-загрузчик с `MSS32.DLL` без `_AIL_digital_latency@4`: fallback на 64 мс и скриптованные отказы `memAlloc`. |
@@ -119,9 +119,9 @@ waveOut, DirectSound, DirectDraw и звуковая система Bink — pro
 `red_alert_movie.bik`, `audio_crosscheck_*` против golden PCM,
 `make_audio_fixtures_*`, сгенерированную `multitrack_fixture` и
 `audio_vs_ffmpeg_*`, когда есть FFmpeg. При наличии FFmpeg, Python 3,
-закоммиченных тестовых роликов и `BINK_ORIG_DLL` CTest регистрирует 39
-тестов; `audio_diff_yuri_movie`, `audio_diff_yuri_movie` и `cmp8_goto_keyframe` —
-3 теста, которым нужна оригинальная DLL. Аудио-тесты
+закоммиченных тестовых роликов и `BINK_ORIG_DLL` CTest регистрирует 37
+тестов; `audio_diff_yuri_movie` и `cmp8_goto_keyframe` — 2 теста, которым
+нужна оригинальная DLL. Аудио-тесты
 проверяют и публичный путь дорожки, и внутренний декодер, включая бит-точный
 golden PCM и FNV-1a дайджесты для больших реальных файлов.
 

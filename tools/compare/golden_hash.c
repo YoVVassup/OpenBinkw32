@@ -2,18 +2,20 @@
    golden_hash.c - re-derive a golden-frame hash of tests/test_golden_frames.cpp
    from any binkw32 build.
 
-   The unit test hard-codes two 64-bit FNV-1a hashes produced by the original
+   The unit test hard-codes 64-bit FNV-1a hashes produced by the original
    binkw32 1.0q DLL (the reference tools/compare/cmp8.c compares against). This
    tool recomputes the exact same value - same fixture, same per-frame loop,
    same pitch and byte order - through a DLL given on the command line:
 
-       golden_hash <dll> <file.bik> [surface]     (surface defaults to 10)
+       golden_hash <dll> <file.bik> [surface] [frames]
 
-   Run it once per surface, and once per DLL, and compare the printed hashes:
+   surface defaults to 10; frames defaults to all frames. Run it once per
+   surface, and once per DLL, and compare the printed hashes:
 
        golden_hash build/bin/Release/binkw32.dll tests/fixtures/bik_gray_flag.bik 10
        golden_hash I:/Git/Proxy_Bink32w/Real/binkw32_1.0q.dll tests/fixtures/bik_gray_flag.bik 10
        ... and again with surface 3 for the 32-bit hash.
+       golden_hash build/bin/Release/binkw32.dll tests/fixtures/ra2.bik 10 60
 
    ONE DECODE PER PROCESS IS REQUIRED. The orig 1.0q DLL carries state between
    sessions inside a process: decoding the same file a second time differs from
@@ -87,12 +89,12 @@ static int load_api(const char* path, BINK_API* api) {
     return 1;
 }
 
-/* Decode every frame, folding each zeroed-then-blitted buffer plus the frame
-   index, exactly as RunGolden() does: the value only matches if every frame
+/* Decode the selected frames, folding each zeroed-then-blitted buffer plus the
+   frame index, exactly as RunGolden() does: the value only matches if every frame
    is reproduced byte for byte, including regions nobody blitted (they read as
    zero because the buffer is cleared first). Prints the hash, returns 1 on
    success; on any failure the buffer and the Bink handle are released. */
-static int hash_frames(const BINK_API* api, const char* file, int sf, int bpp) {
+static int hash_frames(const BINK_API* api, const char* file, int sf, int bpp, int limit) {
     int info[31];                        /* BINKSUMMARY: 31 s32 fields */
     unsigned w, h, frames, i, dims[3];
     unsigned long long hash = 0xcbf29ce484222325ULL;
@@ -112,6 +114,7 @@ static int hash_frames(const BINK_API* api, const char* file, int sf, int bpp) {
         api->close(b);
         return 0;
     }
+    if (limit > 0 && (unsigned)limit < frames) frames = (unsigned)limit;
 
     pitch = (int)((w * (unsigned)bpp + 15u) & ~15u);
     buf = (unsigned char*)calloc(1, (size_t)pitch * h);
@@ -142,21 +145,22 @@ static int hash_frames(const BINK_API* api, const char* file, int sf, int bpp) {
 }
 
 int main(int argc, char** argv) {
-    int sf = 10, bpp, ok;
+    int sf = 10, bpp, ok, limit = 0;
     BINK_API api;
 
     if (argc < 3) {
-        printf("usage: golden_hash <dll> <file.bik> [surface]\n");
+        printf("usage: golden_hash <dll> <file.bik> [surface] [frames]\n");
         return 2;
     }
     if (argc > 3) sf = atoi(argv[3]);
+    if (argc > 4) limit = atoi(argv[4]);
     bpp = bpp_for_surface(sf);
     if (bpp < 0) {
         printf("surface %d has no packed 1/2/3/4-byte pitch\n", sf);
         return 2;
     }
     if (!load_api(argv[1], &api)) return 1;
-    ok = hash_frames(&api, argv[2], sf, bpp);
+    ok = hash_frames(&api, argv[2], sf, bpp, limit);
     FreeLibrary(api.mod);
     return ok ? 0 : 1;
 }

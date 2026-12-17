@@ -73,7 +73,7 @@ ctest -C Release --output-on-failure
 
 | 二进制 | 覆盖内容 |
 |---|---|
-| `openbinkw32_tests` | 474 个 GTest 用例（417 个 `TEST`，57 个 `TEST_F`），直接从源码编译。容器、位流、Huffman、VLC、视频解码器、blit、RDFT、音频、golden 帧/PCM、配置和缩放切换测试。 |
+| `openbinkw32_tests` | 472 个 GTest 用例（415 个 `TEST`，57 个 `TEST_F`），直接从源码编译。容器、位流、Huffman、VLC、视频解码器、blit、RDFT、音频、golden 帧/PCM、配置和缩放切换测试。 |
 | `openbinkw32_apitests` | 通过 `LoadLibraryA` + `GetProcAddress` 调用公开 API、导出、waveOut 输出、使用伪造 `MSS32.DLL` 的 Miles 加载器。 |
 | `openbinkw32_realtests` | 真实 DirectSound 和 DirectDraw 设备；无可用设备时跳过。 |
 | `openbinkw32_nolat` | 对没有 `_AIL_digital_latency@4` 的 `MSS32.DLL` 运行 Miles 加载器：64 ms fallback 和脚本化的 `memAlloc` 失败。 |
@@ -85,7 +85,7 @@ ctest -C Release --output-on-failure
 - `test_dll_api` 加载 `binkw32.dll`，按名称和序号解析导出，并打开 `.bik` 文件。
 - `test_bink_player` 通过 DLL 解码真实 `.bik` 的短帧窗口。
 
-CTest 还注册 `audio_correctness` 检查（API 和内部 PCM 摘要），包括真实 fixture `red_alert_movie.bik` 的两条轨道、`audio_crosscheck_*` 对 golden PCM 的检查、`make_audio_fixtures_*` 生成器检查、生成的 `multitrack_fixture` 检查，以及 FFmpeg 可用时的 `audio_vs_ffmpeg_*` 检查。在 FFmpeg、Python 3、提交的测试影片和 `BINK_ORIG_DLL` 都可用时，CTest 注册 39 个测试；`audio_diff_yuri_movie`、`audio_diff_yuri_movie` 和 `cmp8_goto_keyframe` 是 3 个需要原始 DLL 的测试。音频检查验证公开轨道路径和内部解码器路径，包括字节级精确 golden PCM 以及大真实文件的 FNV-1a 摘要。
+CTest 还注册 `audio_correctness` 检查（API 和内部 PCM 摘要），包括真实 fixture `red_alert_movie.bik` 的两条轨道、`audio_crosscheck_*` 对 golden PCM 的检查、`make_audio_fixtures_*` 生成器检查、生成的 `multitrack_fixture` 检查，以及 FFmpeg 可用时的 `audio_vs_ffmpeg_*` 检查。在 FFmpeg、Python 3、提交的测试影片和 `BINK_ORIG_DLL` 都可用时，CTest 注册 37 个测试；`audio_diff_yuri_movie` 和 `cmp8_goto_keyframe` 是 2 个需要原始 DLL 的测试。音频检查验证公开轨道路径和内部解码器路径，包括字节级精确 golden PCM 以及大真实文件的 FNV-1a 摘要。
 
 ### AddressSanitizer
 
