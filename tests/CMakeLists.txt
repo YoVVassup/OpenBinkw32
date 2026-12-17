@@ -12,6 +12,19 @@ FetchContent_MakeAvailable(googletest)
 
 enable_testing()
 
+# Match the top-level target's float/AVX compile flags for the sources that
+# need them (clang-cl requires explicit target features).
+set_source_files_properties(
+    ${CMAKE_SOURCE_DIR}/src/bink_rdft.c
+    ${CMAKE_SOURCE_DIR}/src/bink_audio.c
+    PROPERTIES COMPILE_OPTIONS "$<$<C_COMPILER_ID:MSVC>:/arch:IA32>;$<$<C_COMPILER_ID:Clang>:-msse>"
+)
+set_source_files_properties(
+    ${CMAKE_SOURCE_DIR}/src/bink_blit.c
+    ${CMAKE_SOURCE_DIR}/src/bink_video_decoder.c
+    PROPERTIES COMPILE_OPTIONS "$<$<C_COMPILER_ID:Clang>:-mavx2>;$<$<C_COMPILER_ID:MSVC>:/arch:AVX2>"
+)
+
 # Release builds of the test binaries carry /Zi + /DEBUG, Release-only, exactly
 # like openbinkw32 in the top-level CMakeLists. For openbinkw32_tests this PDB
 # is what maps the src/ lines back to source (src/*.c is compiled into the

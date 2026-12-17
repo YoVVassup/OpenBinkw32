@@ -68,7 +68,23 @@ if(ENABLE_UBSAN)
     endif()
     set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fsanitize=undefined -fno-sanitize-recover=undefined")
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fsanitize=undefined -fno-sanitize-recover=undefined")
-    add_link_options(-fsanitize=undefined)
+    # MSBuild's ClangCL toolset invokes lld-link directly, which does not
+    # understand -fsanitize=undefined, so the ubsan runtime is not pulled in
+    # automatically. Find it and link it explicitly.
+    file(GLOB _UBSAN_LIBS
+        "C:/Program Files/Microsoft Visual Studio/*/Enterprise/VC/Tools/Llvm/*/lib/clang/*/lib/windows/clang_rt.ubsan_standalone*.lib"
+        "C:/Program Files/LLVM/lib/clang/*/lib/windows/clang_rt.ubsan_standalone*.lib")
+    if(_UBSAN_LIBS)
+        list(FILTER _UBSAN_LIBS INCLUDE REGEX "i386")
+        if(NOT _UBSAN_LIBS)
+            file(GLOB _UBSAN_LIBS
+                "C:/Program Files/Microsoft Visual Studio/*/Enterprise/VC/Tools/Llvm/*/lib/clang/*/lib/windows/clang_rt.ubsan_standalone*.lib"
+                "C:/Program Files/LLVM/lib/clang/*/lib/windows/clang_rt.ubsan_standalone*.lib")
+        endif()
+        list(GET _UBSAN_LIBS 0 _UBSAN_LIB)
+        message(STATUS "UBSan runtime: ${_UBSAN_LIB}")
+        add_link_options("${_UBSAN_LIB}")
+    endif()
 endif()
 
 # rdft butterfly kernels: MASM transcriptions of orig binkw32 1.0q, needed
