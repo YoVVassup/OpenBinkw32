@@ -667,7 +667,7 @@ static s32 bink_do_frame_impl(HBINK bink) {
     if (bink->io.eofFlag)
         bink->ReadError = 1;
     if (bink->ReadError) {
-        if (g_binkLog) { BINK_LOG("DBG3: ReadError eof=%u filePos=%u readAhead=%u staged=%d\n", bink->io.eofFlag, bink->io.filePos, bink->io.readAhead, bink->stagedFrame); BINK_FFLUSH(); }
+        if (g_binkLog) { BINK_LOG("DBG3: ReadError eof=%lu filePos=%lu readAhead=%lu staged=%d\n", bink->io.eofFlag, bink->io.filePos, bink->io.readAhead, bink->stagedFrame); BINK_FFLUSH(); }
         return 1;
     }
 

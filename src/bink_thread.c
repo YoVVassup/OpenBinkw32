@@ -56,7 +56,7 @@ void BINKAPI bink_bg_loop(u32 binkU, u32 arg) {
             if (now > nextAudio) {       // 10ms audio service (orig sub_10008BB0)
                 nextAudio = now + 10;
                 if (((s32*)bink)[492/4] != -1) {
-                    BINK_LOG("  [bg] audio in filePos=%u\n", bink->io.filePos); BINK_FFLUSH();
+                    BINK_LOG("  [bg] audio in filePos=%lu\n", bink->io.filePos); BINK_FFLUSH();
                     bink_audio_service((HBINK)bink);
                     bink_audio_pending_flush();
                     BINK_LOG("  [bg] audio out\n"); BINK_FFLUSH();

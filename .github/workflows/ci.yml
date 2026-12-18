@@ -413,7 +413,7 @@ jobs:
             "$CT" "$f" -- -I"$GITHUB_WORKSPACE/include" \
               -DBINK_STATIC_BUILD -D_CRT_SECURE_NO_WARNINGS \
               -target i686-pc-windows-msvc -fms-extensions \
-              -Wno-format -Wno-pointer-sign -Wno-incompatible-pointer-types \
+              -Wno-pointer-sign -Wno-incompatible-pointer-types \
               -Wno-microsoft-static-assert \
               2>&1 | tee -a /tmp/raw.txt | grep "warning:" \
               | sed -E 's#^([^:]+):([0-9]+):.*\[([^]]+)\].*#\1:\2:[\3]#' \

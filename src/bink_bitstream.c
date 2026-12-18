@@ -106,7 +106,7 @@ static DWORD WINAPI bink_io_read(void* state, int8_t* seekPos, void* buffer, DWO
     // Seek if needed (absolute seeks are biased by the handle's base offset)
     if (seekPos != (int8_t*)-1 && io->filePos != (DWORD)(intptr_t)seekPos) {
         if (io->filePos > 0x01000000u || (DWORD)(intptr_t)seekPos > 0x01000000u) {
-            BINK_LOG("  [io_read] seek %u -> %u\n", io->filePos, (DWORD)(intptr_t)seekPos);
+            BINK_LOG("  [io_read] seek %lu -> %lu\n", io->filePos, (DWORD)(intptr_t)seekPos);
             BINK_FFLUSH();
         }
         SetFilePointer(io->hFile, (LONG)((DWORD)(intptr_t)seekPos + io->baseOffset),
@@ -305,7 +305,7 @@ static DWORD WINAPI bink_io_prefetch(void* state) {
     if (io->lockCount == 1 && io->lock == 1) {
         if (io->bufRemaining < 0x1000 || (io->readAhead - io->filePos) < 0x1000) {
             if (bogus) {
-                BINK_LOG("  [prefetch] skip (bufRem=%u readAhead-filePos=%u)\n",
+                BINK_LOG("  [prefetch] skip (bufRem=%lu readAhead-filePos=%lu)\n",
                          io->bufRemaining, io->readAhead - io->filePos);
                 BINK_FFLUSH();
             }
@@ -318,7 +318,7 @@ static DWORD WINAPI bink_io_prefetch(void* state) {
             io->inReadFlag = 0;
             if (n < 0x1000) io->eofFlag = 1;
             if (bogus) {
-                BINK_LOG("  [prefetch] read n=%u eof=%u\n", n, io->eofFlag);
+                BINK_LOG("  [prefetch] read n=%lu eof=%lu\n", n, io->eofFlag);
                 BINK_FFLUSH();
             }
             io->prefetchedBytes += n;
@@ -344,7 +344,7 @@ static DWORD WINAPI bink_io_prefetch(void* state) {
     } else {
         contended = 1;
         if (bogus) {
-            BINK_LOG("  [prefetch] contended lock=%d cnt=%u\n", (int)io->lock, io->lockCount);
+            BINK_LOG("  [prefetch] contended lock=%d cnt=%lu\n", (int)io->lock, io->lockCount);
             BINK_FFLUSH();
         }
         result = (DWORD)-1;

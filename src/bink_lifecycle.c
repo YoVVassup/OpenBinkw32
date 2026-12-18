@@ -937,7 +937,7 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
     // tmp+free copy made DoFrame re-read frame0 and hard-seek the ring).
     bink->stagedFrame = -1;
     bink_stage_frame(bink, 0, 1);
-    if (g_binkLog) { BINK_LOG("DBG2: u120=%u staging=%p ring=%p preload=%p eof=%u filePos=%u readAhead=%u\n", ((u32*)bink)[120], (void*)(uintptr_t)((u32*)bink)[65], (void*)(uintptr_t)((u32*)bink)[119], (void*)(uintptr_t)((u32*)bink)[66], bink->io.eofFlag, bink->io.filePos, bink->io.readAhead); BINK_FFLUSH(); }
+    if (g_binkLog) { BINK_LOG("DBG2: u120=%u staging=%p ring=%p preload=%p eof=%lu filePos=%lu readAhead=%lu\n", ((u32*)bink)[120], (void*)(uintptr_t)((u32*)bink)[65], (void*)(uintptr_t)((u32*)bink)[119], (void*)(uintptr_t)((u32*)bink)[66], bink->io.eofFlag, bink->io.filePos, bink->io.readAhead); BINK_FFLUSH(); }
     ((u32*)bink)[146] = (u32)RADTimerRead() - openT0;
     // Orig LABEL_84 (:14554-14560): synchronous ring prewarm, sampled after
     // the open time. Skipped when the payload is preloaded (+264 held) or
