@@ -52,7 +52,7 @@ set(UNIT_TEST_SOURCES
     test_bink_blit.cpp
     test_golden_frames.cpp
     test_bitstream.cpp
-    test_huffman.cpp
+    test_bitstream_property.cpp    test_huffman.cpp
     test_video_decoder.cpp
     test_rdft.cpp
     test_audio.cpp
