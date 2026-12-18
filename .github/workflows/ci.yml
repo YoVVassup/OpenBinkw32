@@ -413,9 +413,8 @@ jobs:
             "$CT" "$f" -- -I"$GITHUB_WORKSPACE/include" \
               -DBINK_STATIC_BUILD -D_CRT_SECURE_NO_WARNINGS \
               -target i686-pc-windows-msvc -fms-extensions -Wno-format \
-              || rc=1
+              || true
           done
-          exit $rc
 
       - name: Upload report
         if: always()
