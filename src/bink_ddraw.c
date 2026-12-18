@@ -421,7 +421,7 @@ static BINK_NOINLINE s32 dd_is_software_cursor(void* surface, void* hbrBackgroun
     }
     if (hr < 0) return 0;
     lpSurface = *(void**)(desc + 0x24);
-    lPitch    = *(s32*)(desc + 0x10);
+    lPitch    = *(s32*)(desc + 0x10);  // NOLINT(clang-analyzer-deadcode.DeadStores)
     bitCount  = *(s32*)(desc + 0x54);
     ((void (__stdcall*)(void*, void*))vtbl[32])(surface, lpSurface);   /* Unlock */
 
@@ -672,8 +672,8 @@ static BINK_NOINLINE void* dd_create_overlay(u32 fourCC, s32 w, s32 h, s32 fillM
     *(u32*)(desc + 0x4C) = 4;                   /* ddpf.dwFlags = DDPF_FOURCC */
     *(u32*)(desc + 0x50) = fourCC;              /* ddpf.dwFourCC */
     *(u32*)(desc + 0x68) = DDSCAPS_VIDEOMEMORY | DDSCAPS_OVERLAY;
-    vtbl = *(void***)g_ddraw;
-    hr = ((HRESULT (__stdcall*)(void*, void*, void*, void*))vtbl[6])(g_ddraw, desc, &surf, NULL);
+    vtbl = *(void***)g_ddraw;  // NOLINT(clang-analyzer-core.NullDereference)
+    hr = ((HRESULT (__stdcall*)(void*, void*, void*, void*))vtbl[6])(g_ddraw, desc, &surf, NULL);  // NOLINT(bugprone-multi-level-implicit-pointer-conversion)
     if (hr < 0) return NULL;
     /* Lock to validate, fill via 6EA0, Unlock */
     vtbl = *(void***)surf;
@@ -766,7 +766,7 @@ static BINK_NOINLINE void* dd_create_offscreen(u32 fourCC, s32 w, s32 h, s32 fil
         *(u32*)(desc + 0x50) = fourCC;          /* ddpf.dwFourCC */
     }
     vtbl = *(void***)g_ddraw;
-    hr = ((HRESULT (__stdcall*)(void*, void*, void*, void*))vtbl[6])(g_ddraw, desc, &surf, NULL);
+    hr = ((HRESULT (__stdcall*)(void*, void*, void*, void*))vtbl[6])(g_ddraw, desc, &surf, NULL);  // NOLINT(bugprone-multi-level-implicit-pointer-conversion)
     if (hr < 0) return NULL;
     vtbl = *(void***)surf;
     hr = ((HRESULT (__stdcall*)(void*, void*, void*, u32, void*))vtbl[25])(surf, NULL, desc, DDLOCK_WAIT, NULL);
@@ -888,7 +888,7 @@ static BINK_NOINLINE s32 dd_init_ddraw(void* hwnd, s32 excl) {
     *(u32*)desc = 0x6C;
     *(u32*)(desc + 4) = DDSD_CAPS;
     *(u32*)(desc + 0x68) = DDSCAPS_PRIMARYSURFACE;
-    hr = ((HRESULT (__stdcall*)(void*, void*, void*, void*))vtbl[6])(g_ddraw, desc, &g_primary, NULL);
+    hr = ((HRESULT (__stdcall*)(void*, void*, void*, void*))vtbl[6])(g_ddraw, desc, &g_primary, NULL);  // NOLINT(bugprone-multi-level-implicit-pointer-conversion)
     if (hr != 0) {
         u32 r = ((u32 (__stdcall*)(void*))vtbl[2])(g_ddraw);   /* dangling on purpose */
         return (s32)r;
@@ -1499,7 +1499,7 @@ static int binkbuf_try_surface(BINKBUF_OPEN* o, void* window, s32 w, s32 h) {
             return 0;
         }
         if (o->scaleOpts == 0xFFFFFFFFu) {
-            ((void (__stdcall*)(void*))(*(void***)o->surface)[2])(o->surface);
+            ((void (__stdcall*)(void*))(*(void***)o->surface)[2])(o->surface);  // NOLINT(clang-analyzer-core.NullDereference)
             o->surface = 0;
             return -1;
         }

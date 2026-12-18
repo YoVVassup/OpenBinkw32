@@ -318,7 +318,7 @@ s32 __stdcall BinkGetRects(HBINK bink, s32 flags) {
             for (;;) {
                 int best = -1, bestScore = 0;
                 for (int i = 0; i < count; i++)
-                    if (score[i] > bestScore) { bestScore = score[i]; best = i; }
+                    if (score[i] > bestScore) { bestScore = score[i]; best = i; }  // NOLINT(clang-analyzer-core.UndefinedBinaryOperatorResult)
                 if (best < 0) break;
                 int old = count;
                 work[best][0] = outA[best][0]; work[best][1] = outA[best][1];

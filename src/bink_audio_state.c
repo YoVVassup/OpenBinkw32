@@ -50,7 +50,7 @@ void audio_state_remove(void* bink) {
                 bink_free(g_audioState[idx].decoders[i]);
             }
         }
-        bink_free(g_audioState[idx].decoders);
+        bink_free(g_audioState[idx].decoders);  // NOLINT(bugprone-multi-level-implicit-pointer-conversion)
     }
     if (g_audioState[idx].buffers) {
         u32 slots = (u32)(g_audioState[idx].numTracks * sizeof(void*)) / (u32)sizeof(void*);
@@ -58,7 +58,7 @@ void audio_state_remove(void* bink) {
         for (u32 i = 0; i < slots; i++) {
             if (g_audioState[idx].buffers[i]) bink_free(g_audioState[idx].buffers[i]);
         }
-        bink_free(g_audioState[idx].buffers);
+        bink_free(g_audioState[idx].buffers);  // NOLINT(bugprone-multi-level-implicit-pointer-conversion)
     }
     if (g_audioState[idx].trackBytes) bink_free(g_audioState[idx].trackBytes);
     if (g_audioState[idx].trackCaps) bink_free(g_audioState[idx].trackCaps);

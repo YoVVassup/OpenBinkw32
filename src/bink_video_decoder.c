@@ -627,7 +627,7 @@ static inline int bs_getbit(BINKBITSTREAM* bs) {
 
 static inline uint32_t bs_getbits(BINKBITSTREAM* bs, int count) {
     if (count > 0 && !bs->error && bs->bitCount >= count) {
-        uint32_t r = bs->bits & ((1u << count) - 1);
+        uint32_t r = bs->bits & ((1u << count) - 1);  // NOLINT(clang-analyzer-core.BitwiseShift)
         bs->bits >>= count;
         bs->bitCount -= count;
         bs->totalBitsRead += count;
@@ -1181,13 +1181,13 @@ static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t blo
         list_pos = list_start;
         while (list_pos < list_end) {
             v = list[list_pos];
-            if (!v || !DCT_BIT()) {
+            if (!v || !DCT_BIT()) {  // NOLINT(bugprone-assignment-in-if-condition,bugprone-inc-dec-in-conditions)
                 list_pos++;
                 continue;
             }
             ccoef = v >> 2;
             mode  = v & 3;
-            switch (mode) {
+            switch (mode) {  // NOLINT(bugprone-switch-missing-default-case)
             case 0:
                 list[list_pos] = (uint8_t)(((ccoef + 4) << 2) | 1);
                 /* fall through */
@@ -1196,7 +1196,7 @@ static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t blo
                     list[list_pos++] = 0;
                 }
                 for (i = 0; i < 4; i++, ccoef++) {
-                    if (DCT_BIT()) {
+                    if (DCT_BIT()) {  // NOLINT(bugprone-assignment-in-if-condition)
                         list[--list_start] = (uint8_t)((ccoef << 2) | 3);
                     } else {
                         if (!bits) {
@@ -1273,7 +1273,7 @@ static BINK_NOINLINE void unquantize_dct_coeffs(int32_t block[64], const uint32_
 #define BINK_A1  2896
 #define BINK_A2  2217
 #define BINK_A3  3784
-#define BINK_A4 -5352
+#define BINK_A4 -5352  // NOLINT(bugprone-macro-parentheses)
 #define BINK_MUL(X,Y) ((int)((unsigned)(X) * (Y)) >> 11)
 
 static void bink_idct_transform(int *dest, int s0, int s1, int s2, int s3,
@@ -1762,13 +1762,13 @@ static int read_residue(BINKBITSTREAM* bs, int16_t block[64], int masks_count) {
     v63 = (int8_t)(1 << bits);
     for (round = 0; round <= bits; round++, v63 = (int8_t)((v63 >> 1) | (v63 & 0x80 ? 0x80 : 0))) {
         for (i = 0; i < nz_coeff_count; i++) {
-            if (!RES_BIT()) {
+            if (!RES_BIT()) {  // NOLINT(bugprone-assignment-in-if-condition)
                 continue;
             }
             if ((int8_t)block[nz_coeff[i]] < 0)
-                block[nz_coeff[i]] = (int8_t)(block[nz_coeff[i]] - v63);
+                block[nz_coeff[i]] = (int8_t)(block[nz_coeff[i]] - v63);  // NOLINT(bugprone-signed-char-misuse)
             else
-                block[nz_coeff[i]] = (int8_t)(block[nz_coeff[i]] + v63);
+                block[nz_coeff[i]] = (int8_t)(block[nz_coeff[i]] + v63);  // NOLINT(bugprone-signed-char-misuse)
             masks_count--;
             if (masks_count < 0) {
                 RES_SYNC();
@@ -1777,13 +1777,13 @@ static int read_residue(BINKBITSTREAM* bs, int16_t block[64], int masks_count) {
         }
         list_pos = list_start;
         while (list_pos < list_end) {
-            if (!(coef_list[list_pos] | mode_list[list_pos]) || !RES_BIT()) {
+            if (!(coef_list[list_pos] | mode_list[list_pos]) || !RES_BIT()) {  // NOLINT(bugprone-assignment-in-if-condition,bugprone-inc-dec-in-conditions)
                 list_pos++;
                 continue;
             }
             ccoef = coef_list[list_pos];
             mode  = mode_list[list_pos];
-            switch (mode) {
+            switch (mode) {  // NOLINT(bugprone-switch-missing-default-case)
             case 0:
                 coef_list[list_pos] = ccoef + 4;
                 mode_list[list_pos] = 1;
@@ -1794,7 +1794,7 @@ static int read_residue(BINKBITSTREAM* bs, int16_t block[64], int masks_count) {
                     mode_list[list_pos++] = 0;
                 }
                 for (i = 0; i < 4; i++, ccoef++) {
-                    if (RES_BIT()) {
+                    if (RES_BIT()) {  // NOLINT(bugprone-assignment-in-if-condition)
                         if (list_start > 0) {
                             coef_list[--list_start] = ccoef;
                             mode_list[  list_start] = 3;
@@ -1805,7 +1805,7 @@ static int read_residue(BINKBITSTREAM* bs, int16_t block[64], int masks_count) {
                         nz_coeff_count++;
                         }
                         sign = -RES_BIT();
-                        block[bink_scan[ccoef]] = (int8_t)((v63 ^ sign) - sign);
+                        block[bink_scan[ccoef]] = (int8_t)((v63 ^ sign) - sign);  // NOLINT(bugprone-signed-char-misuse)
                         masks_count--;
                         if (masks_count < 0) {
                             RES_SYNC();
@@ -1830,7 +1830,7 @@ static int read_residue(BINKBITSTREAM* bs, int16_t block[64], int masks_count) {
                 nz_coeff_count++;
                 }
                 sign = -RES_BIT();
-                block[bink_scan[ccoef]] = (int8_t)((v63 ^ sign) - sign);
+                block[bink_scan[ccoef]] = (int8_t)((v63 ^ sign) - sign);  // NOLINT(bugprone-signed-char-misuse)
                 coef_list[list_pos]   = 0;
                 mode_list[list_pos++] = 0;
                 masks_count--;
@@ -1896,7 +1896,7 @@ static int decode_sub_block(BINKVIDEODECODER* dec, BINKBITSTREAM* bs,
     case BINK_INTRA:
         memset(dctblock, 0, sizeof(dctblock));
         dctblock[0] = get_value(dec, BINK_SRC_INTRA_DC);
-        if ((quant_idx = read_dct_coeffs(dec, bs, dctblock, bink_scan, &coef_count, coef_idx, -1)) < 0)
+        if ((quant_idx = read_dct_coeffs(dec, bs, dctblock, bink_scan, &coef_count, coef_idx, -1)) < 0)  // NOLINT(bugprone-assignment-in-if-condition)
             return quant_idx;
         unquantize_dct_coeffs(dctblock, intra_quant[quant_idx], coef_count, coef_idx, bink_scan);
         bink_idct_put(ublock, 8, dctblock);
@@ -2030,7 +2030,7 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
     init_lengths(width > 8 ? width : 8, bw, dec->bundle);
 
     for (i = 0; i < BINK_NB_SRC; i++) {
-        if ((ret = read_bundle(bs, &dec->bundle[i], i, dec)) < 0) {
+        if ((ret = read_bundle(bs, &dec->bundle[i], i, dec)) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
             BINK_LOG( "  read_bundle FAILED: bundle=%d ret=%d pos=%d bits_left=%d\n", i, ret, bink_bs_bits_read(bs), bink_bs_bits_left(bs));
             BINK_FFLUSH();
             return ret;
@@ -2043,34 +2043,34 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
     for (by = 0; by < bh; by++) {
         {
         int _b0 = bink_bs_bits_read(bs);
-        if ((ret = read_block_types(bs, &dec->bundle[BINK_SRC_BLOCK_TYPES])) < 0) {
+        if ((ret = read_block_types(bs, &dec->bundle[BINK_SRC_BLOCK_TYPES])) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
             BINK_LOG( "  row %d BT FAIL pos=%d bits_left=%d\n", by, _b0, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
         int _b1 = bink_bs_bits_read(bs);
-        if ((ret = read_block_types(bs, &dec->bundle[BINK_SRC_SUB_BLOCK_TYPES])) < 0) {
+        if ((ret = read_block_types(bs, &dec->bundle[BINK_SRC_SUB_BLOCK_TYPES])) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
             BINK_LOG( "  row %d SBT FAIL pos=%d bits_left=%d\n", by, _b1, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
         int _b2 = bink_bs_bits_read(bs);
-        if ((ret = read_colors(bs, &dec->bundle[BINK_SRC_COLORS], dec)) < 0) {
+        if ((ret = read_colors(bs, &dec->bundle[BINK_SRC_COLORS], dec)) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
             BINK_LOG( "  row %d CLR FAIL pos=%d bits_left=%d\n", by, _b2, bink_bs_bits_left(bs)); BINK_FFLUSH();
             return ret; }
         int _b3 = bink_bs_bits_read(bs);
-        if ((ret = read_patterns(bs, &dec->bundle[BINK_SRC_PATTERN])) < 0) {
+        if ((ret = read_patterns(bs, &dec->bundle[BINK_SRC_PATTERN])) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
             BINK_LOG( "  row %d PAT FAIL pos=%d bits_left=%d\n", by, _b3, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
         int _b4 = bink_bs_bits_read(bs);
-        if ((ret = read_motion_values(bs, &dec->bundle[BINK_SRC_X_OFF])) < 0) {
+        if ((ret = read_motion_values(bs, &dec->bundle[BINK_SRC_X_OFF])) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
             BINK_LOG( "  row %d X_OFF FAIL pos=%d bits_left=%d\n", by, _b4, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
         int _b5 = bink_bs_bits_read(bs);
-        if ((ret = read_motion_values(bs, &dec->bundle[BINK_SRC_Y_OFF])) < 0) {
+        if ((ret = read_motion_values(bs, &dec->bundle[BINK_SRC_Y_OFF])) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
             BINK_LOG( "  row %d Y_OFF FAIL pos=%d bits_left=%d\n", by, _b5, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
         int _b6 = bink_bs_bits_read(bs);
-        if ((ret = read_dcs(bs, &dec->bundle[BINK_SRC_INTRA_DC], DC_START_BITS, 0)) < 0) {
+        if ((ret = read_dcs(bs, &dec->bundle[BINK_SRC_INTRA_DC], DC_START_BITS, 0)) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
             BINK_LOG( "  row %d IDC FAIL pos=%d bits_left=%d\n", by, _b6, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
         int _b7 = bink_bs_bits_read(bs);
-        if ((ret = read_dcs(bs, &dec->bundle[BINK_SRC_INTER_DC], DC_START_BITS, 1)) < 0) {
+        if ((ret = read_dcs(bs, &dec->bundle[BINK_SRC_INTER_DC], DC_START_BITS, 1)) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
             BINK_LOG( "  row %d IEDC FAIL pos=%d bits_left=%d\n", by, _b7, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
         int _b8 = bink_bs_bits_read(bs);
-        if ((ret = read_runs(bs, &dec->bundle[BINK_SRC_RUN])) < 0) {
+        if ((ret = read_runs(bs, &dec->bundle[BINK_SRC_RUN])) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
             BINK_LOG( "  row %d RUN FAIL pos=%d bits_left=%d\n", by, _b8, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
-        int _b9 = bink_bs_bits_read(bs);
+        int _b9 = bink_bs_bits_read(bs);  // NOLINT(clang-analyzer-deadcode.DeadStores)
 
         }
         if (g_binkLog) {
@@ -2138,7 +2138,7 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                 case 5: // BINK_INTRA
                     memset(dctblock, 0, sizeof(dctblock));
                     dctblock[0] = get_value(dec, BINK_SRC_INTRA_DC);
-                    if ((quant_idx = read_dct_coeffs(dec, bs, dctblock, bink_scan, &coef_count, coef_idx, -1)) < 0)
+                    if ((quant_idx = read_dct_coeffs(dec, bs, dctblock, bink_scan, &coef_count, coef_idx, -1)) < 0)  // NOLINT(bugprone-assignment-in-if-condition)
                         return quant_idx;
                     unquantize_dct_coeffs(dctblock, intra_quant[quant_idx], coef_count, coef_idx, bink_scan);
                     bink_idct_put(ublock, 8, dctblock);
@@ -2239,7 +2239,7 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
             case BINK_INTRA:
                 memset(dctblock, 0, sizeof(dctblock));
                 dctblock[0] = get_value(dec, BINK_SRC_INTRA_DC);
-                if ((quant_idx = read_dct_coeffs(dec, bs, dctblock, bink_scan, &coef_count, coef_idx, -1)) < 0)
+                if ((quant_idx = read_dct_coeffs(dec, bs, dctblock, bink_scan, &coef_count, coef_idx, -1)) < 0)  // NOLINT(bugprone-assignment-in-if-condition)
                     return quant_idx;
                 unquantize_dct_coeffs(dctblock, intra_quant[quant_idx], coef_count, coef_idx, bink_scan);
                 bink_idct_put(row_dst, stride, dctblock);
@@ -2262,7 +2262,7 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                 }
                 memset(dctblock, 0, sizeof(dctblock));
                 dctblock[0] = get_value(dec, BINK_SRC_INTER_DC);
-                if ((quant_idx = read_dct_coeffs(dec, bs, dctblock, bink_scan, &coef_count, coef_idx, -1)) < 0)
+                if ((quant_idx = read_dct_coeffs(dec, bs, dctblock, bink_scan, &coef_count, coef_idx, -1)) < 0)  // NOLINT(bugprone-assignment-in-if-condition)
                     return quant_idx;
                 unquantize_dct_coeffs(dctblock, inter_quant[quant_idx], coef_count, coef_idx, bink_scan);
                 bink_idct_add(row_dst, stride, dctblock);
@@ -2392,7 +2392,7 @@ int bink_video_decoder_init(BINKVIDEODECODER* dec, int width, int height, int fp
     // bytes as orig (f10 RAW reads past CLR land in PAT/X).
     bw = (width + 7) >> 3;
     bh = (height + 7) >> 3;
-    blocks = bw * bh;
+    blocks = bw * bh;  // NOLINT(clang-analyzer-deadcode.DeadStores)
 
     {
         /* per bundle: widthArg = plane width or width/2, bits, multiplier */

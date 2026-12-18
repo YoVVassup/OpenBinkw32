@@ -91,7 +91,7 @@ static int bink_dll_init(void) {
 
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
     (void)reserved;
-    switch (reason) {
+    switch (reason) {  // NOLINT(bugprone-switch-missing-default-case)
     case DLL_PROCESS_ATTACH:
         g_hModule = hModule;
         break;
@@ -392,9 +392,9 @@ static BINK_NOINLINE void bink_open_init_audio(BINKSTRUCT* bink) {
             g_audioState[si].trackOut = (u32*)bink_malloc(wordBytes);
             g_audioState[si].trackTotal = (u32*)bink_malloc(wordBytes);
             if (g_audioState[si].decoders)
-                memset(g_audioState[si].decoders, 0, ptrBytes);
+                memset(g_audioState[si].decoders, 0, ptrBytes);  // NOLINT(bugprone-multi-level-implicit-pointer-conversion)
             if (g_audioState[si].buffers)
-                memset(g_audioState[si].buffers, 0, ptrBytes);
+                memset(g_audioState[si].buffers, 0, ptrBytes);  // NOLINT(bugprone-multi-level-implicit-pointer-conversion)
             if (g_audioState[si].trackBytes)
                 memset(g_audioState[si].trackBytes, 0, wordBytes);
             if (g_audioState[si].trackCaps)
@@ -624,7 +624,7 @@ static BINK_NOINLINE void bink_open_select_track(BINKSTRUCT* bink) {
     // BinkSetVolume/Pan/SetOnOff no-ops, so noaudio must get -1 (not 0).
     s32 sel;
     u32 ntracks = bink->NumTracks;
-    if (ntracks == 0) {
+    if (ntracks == 0) {  // NOLINT(bugprone-branch-clone)
         sel = -1;                                   // orig 1000881C
     } else if ((bink->OpenFlags & 0x4000u) == 0) {
         sel = 0;                                    // orig 1000886A

@@ -8,5 +8,6 @@ Checks: >
   -clang-analyzer-security.insecureAPI.*,
   -bugprone-easily-swappable-parameters,
   -bugprone-narrowing-conversions
+WarningsAsErrors: '*'
 HeaderFilterRegex: '^(src|include)/'
 FormatStyle: none
