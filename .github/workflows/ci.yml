@@ -412,18 +412,8 @@ jobs:
             echo "=== $f ==="
             "$CT" "$f" -- -I"$GITHUB_WORKSPACE/include" \
               -DBINK_STATIC_BUILD -D_CRT_SECURE_NO_WARNINGS \
-              -target i686-pc-windows-msvc -fms-extensions -Wno-format \
-              || true
+              -target i686-pc-windows-msvc -fms-extensions -Wno-format
           done
-
-      - name: Upload report
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: static-analysis
-          path: |
-            .clang-tidy
-          if-no-files-found: ignore
 
   # Scan every commit in the repository for leaked secrets before the build
   # jobs run. TruffleHog is open source and fails the job when it finds a
