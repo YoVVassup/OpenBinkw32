@@ -626,8 +626,8 @@ static inline int bs_getbit(BINKBITSTREAM* bs) {
 }
 
 static inline uint32_t bs_getbits(BINKBITSTREAM* bs, int count) {
-    if (count > 0 && !bs->error && bs->bitCount >= count) {
-        uint32_t r = bs->bits & ((1u << count) - 1);  // NOLINT(clang-analyzer-core.BitwiseShift)
+    if (count > 0 && count < 32 && !bs->error && bs->bitCount >= count) {
+        uint32_t r = bs->bits & ((1u << count) - 1);
         bs->bits >>= count;
         bs->bitCount -= count;
         bs->totalBitsRead += count;
@@ -1187,7 +1187,7 @@ static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t blo
             }
             ccoef = v >> 2;
             mode  = v & 3;
-            switch (mode) {  // NOLINT(bugprone-switch-missing-default-case)
+            switch (mode) {  // NOLINT(bugprone-switch-missing-default-case) -- unhandled modes are no-ops
             case 0:
                 list[list_pos] = (uint8_t)(((ccoef + 4) << 2) | 1);
                 /* fall through */
@@ -1273,7 +1273,7 @@ static BINK_NOINLINE void unquantize_dct_coeffs(int32_t block[64], const uint32_
 #define BINK_A1  2896
 #define BINK_A2  2217
 #define BINK_A3  3784
-#define BINK_A4 -5352  // NOLINT(bugprone-macro-parentheses)
+#define BINK_A4 (-5352)
 #define BINK_MUL(X,Y) ((int)((unsigned)(X) * (Y)) >> 11)
 
 static void bink_idct_transform(int *dest, int s0, int s1, int s2, int s3,
@@ -1766,9 +1766,9 @@ static int read_residue(BINKBITSTREAM* bs, int16_t block[64], int masks_count) {
                 continue;
             }
             if ((int8_t)block[nz_coeff[i]] < 0)
-                block[nz_coeff[i]] = (int8_t)(block[nz_coeff[i]] - v63);  // NOLINT(bugprone-signed-char-misuse)
+                block[nz_coeff[i]] = (int8_t)(block[nz_coeff[i]] - v63);  // NOLINT(bugprone-signed-char-misuse) -- deliberate signed 8-bit truncation
             else
-                block[nz_coeff[i]] = (int8_t)(block[nz_coeff[i]] + v63);  // NOLINT(bugprone-signed-char-misuse)
+                block[nz_coeff[i]] = (int8_t)(block[nz_coeff[i]] + v63);  // NOLINT(bugprone-signed-char-misuse) -- deliberate signed 8-bit truncation
             masks_count--;
             if (masks_count < 0) {
                 RES_SYNC();
@@ -1783,7 +1783,7 @@ static int read_residue(BINKBITSTREAM* bs, int16_t block[64], int masks_count) {
             }
             ccoef = coef_list[list_pos];
             mode  = mode_list[list_pos];
-            switch (mode) {  // NOLINT(bugprone-switch-missing-default-case)
+            switch (mode) {  // NOLINT(bugprone-switch-missing-default-case) -- unhandled modes are no-ops
             case 0:
                 coef_list[list_pos] = ccoef + 4;
                 mode_list[list_pos] = 1;
@@ -1805,7 +1805,7 @@ static int read_residue(BINKBITSTREAM* bs, int16_t block[64], int masks_count) {
                         nz_coeff_count++;
                         }
                         sign = -RES_BIT();
-                        block[bink_scan[ccoef]] = (int8_t)((v63 ^ sign) - sign);  // NOLINT(bugprone-signed-char-misuse)
+                        block[bink_scan[ccoef]] = (int8_t)((v63 ^ sign) - sign);  // NOLINT(bugprone-signed-char-misuse) -- deliberate signed 8-bit truncation
                         masks_count--;
                         if (masks_count < 0) {
                             RES_SYNC();
@@ -1830,7 +1830,7 @@ static int read_residue(BINKBITSTREAM* bs, int16_t block[64], int masks_count) {
                 nz_coeff_count++;
                 }
                 sign = -RES_BIT();
-                block[bink_scan[ccoef]] = (int8_t)((v63 ^ sign) - sign);  // NOLINT(bugprone-signed-char-misuse)
+                block[bink_scan[ccoef]] = (int8_t)((v63 ^ sign) - sign);  // NOLINT(bugprone-signed-char-misuse) -- deliberate signed 8-bit truncation
                 coef_list[list_pos]   = 0;
                 mode_list[list_pos++] = 0;
                 masks_count--;
@@ -2070,8 +2070,6 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
         int _b8 = bink_bs_bits_read(bs);
         if ((ret = read_runs(bs, &dec->bundle[BINK_SRC_RUN])) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
             BINK_LOG( "  row %d RUN FAIL pos=%d bits_left=%d\n", by, _b8, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
-        int _b9 = bink_bs_bits_read(bs);  // NOLINT(clang-analyzer-deadcode.DeadStores)
-
         }
         if (g_binkLog) {
             BinkBundle* tb = &dec->bundle[BINK_SRC_BLOCK_TYPES];
@@ -2325,7 +2323,7 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
 // ============================================================================
 
 int bink_video_decoder_init(BINKVIDEODECODER* dec, int width, int height, int fpsNum, int fpsDen) {
-    int bw, bh, blocks;
+    int bw, bh;
     uint8_t* tmp;
 
     memset(dec, 0, sizeof(BINKVIDEODECODER));
@@ -2392,7 +2390,6 @@ int bink_video_decoder_init(BINKVIDEODECODER* dec, int width, int height, int fp
     // bytes as orig (f10 RAW reads past CLR land in PAT/X).
     bw = (width + 7) >> 3;
     bh = (height + 7) >> 3;
-    blocks = bw * bh;  // NOLINT(clang-analyzer-deadcode.DeadStores)
 
     {
         /* per bundle: widthArg = plane width or width/2, bits, multiplier */

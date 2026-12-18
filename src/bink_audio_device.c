@@ -891,11 +891,10 @@ static BINK_NOINLINE HWND bink_ds_find_hwnd(void) {
         DWORD wpid = 0;
         GetWindowThreadProcessId(h, &wpid);         // orig A8D3 [1003312C]
         if (wpid != pid) continue;                  // orig A8DD jne A90D
-        if (GetWindowLongA(h, GWL_HINSTANCE) == (LONG)(intptr_t)hInst &&
-            !(GetWindowLongA(h, GWL_STYLE) & WS_CHILD)) {  // NOLINT(bugprone-branch-clone)
-            g_dsHwnd = h;                           // orig A8F8 — last winner
-        } else if (!g_dsHwnd) {
-            g_dsHwnd = h;                           // orig A907 — first match
+        if ((GetWindowLongA(h, GWL_HINSTANCE) == (LONG)(intptr_t)hInst &&
+            !(GetWindowLongA(h, GWL_STYLE) & WS_CHILD)) ||
+            !g_dsHwnd) {
+            g_dsHwnd = h;                           // orig A8F8/A907
         }
     }
     if (!g_dsHwnd)

@@ -348,7 +348,6 @@ void blit_row_565_sse2(const u8* yLine, const u8* u0, const u8* v0,
     const __m128i kTgv = _mm_set1_epi32(3409792);
     const __m128i kTgu = _mm_set1_epi32(1643136);
     const __m128i kTbu = _mm_set1_epi32(-8460928);
-    const __m128i grayMask = _mm_set1_epi32(~1);  // NOLINT(clang-analyzer-deadcode.DeadStores)
     const __m128i grayMaskW = _mm_set1_epi16(~0x20); /* even G6: bit5 of pixel */
     const __m128i grayAdj = _mm_set1_epi32(gray ? 1 : 0);
     __m128i y_w, yy_w, d0, d1, yr0, yr1, mw, md0, md1;
@@ -1735,7 +1734,6 @@ void blit_row_16_sse2(const u8* yLine, const u8* u0, const u8* v0,
    is applied on the full ymm before the 32B store. */
 void blit_row_16_avx2(const u8* yLine, const u8* u0, const u8* v0,
     u16* dstLine, int x0, int outW, int gray, const BLIT16FMT* f) {
-    const __m128i zero128 = _mm_setzero_si128();  // NOLINT(clang-analyzer-deadcode.DeadStores)
     const __m256i zero = _mm256_setzero_si256();
     const __m256i c16w = _mm256_set1_epi16(16);
     const __m256i c229w = _mm256_set1_epi16(229);

@@ -42,7 +42,7 @@ static int bink_allocs_has(void* ptr) {
 static void bink_allocs_add(void* ptr) {
     if (g_binkAllocCount == g_binkAllocCap) {
         size_t nc = g_binkAllocCap ? g_binkAllocCap * 2 : 256;
-        void** na = (void**)realloc(g_binkAllocs, nc * sizeof(void*));  // NOLINT(bugprone-multi-level-implicit-pointer-conversion)
+        void** na = (void**)realloc(g_binkAllocs, nc * sizeof(void*));
         if (!na) return;
         g_binkAllocs = na;
         g_binkAllocCap = nc;

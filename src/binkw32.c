@@ -301,7 +301,7 @@ s32 __stdcall BinkGetRects(HBINK bink, s32 flags) {
     if ((s32)u[45] != -1) return (s32)u[45];   // count cache
     const u8* map = (const u8*)(uintptr_t)u[55];
     int count = 0;
-    int work[8][4], outA[8][4], outB[8][4], score[8];
+    int work[8][4], outA[8][4], outB[8][4], score[8] = { 0 };
     if (map) {
         int stride = (int)u[56];
         // The trim loop walks map rows, so its height must come from the
@@ -318,7 +318,7 @@ s32 __stdcall BinkGetRects(HBINK bink, s32 flags) {
             for (;;) {
                 int best = -1, bestScore = 0;
                 for (int i = 0; i < count; i++)
-                    if (score[i] > bestScore) { bestScore = score[i]; best = i; }  // NOLINT(clang-analyzer-core.UndefinedBinaryOperatorResult)
+                    if (score[i] > bestScore) { bestScore = score[i]; best = i; }
                 if (best < 0) break;
                 int old = count;
                 work[best][0] = outA[best][0]; work[best][1] = outA[best][1];

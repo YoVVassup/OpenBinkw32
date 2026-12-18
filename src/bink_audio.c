@@ -472,7 +472,6 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
 
     int useDct = audio->useDct;
     int frameLen = audio->frameLen;
-    int numBands = audio->numBands;  // NOLINT(clang-analyzer-deadcode.DeadStores)
     int channelsToDecode;
 
     if (useDct) {
@@ -553,7 +552,7 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
                     __m128i i16 = _mm_packs_epi32(i32, i32);
                     __m128i se = _mm_srai_epi32(_mm_unpacklo_epi16(i16, i16), 16);
                     __m128 f = _mm_mul_ps(_mm_cvtepi32_ps(se), scale);
-                    _mm_storel_epi64((__m128i*)(void*)(outp + x), _mm_castps_si128(f));  // NOLINT(bugprone-casting-through-void)
+                    _mm_storel_epi64((__m128i*)(void*)(outp + x), _mm_castps_si128(f));  // NOLINT(bugprone-casting-through-void) -- SSE intrinsic requires void* cast in C
                 }
                 for (; x < frameLen; x++) {
                     double prod = (double)outp[x] * (double)audio->root;

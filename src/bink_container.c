@@ -528,7 +528,7 @@ int bink_container_open(BINKSTRUCT* bink, const char* filename, u32 flags) {
     // initialized, no handle exists, and every header byte is memcpy'd out
     // of the buffer. FileHandle stays NULL (orig +116 stays 0).
     int fromMem = (flags & BINKFROMMEMORY) != 0;
-    const u8* mem = (const u8*)(const void*)filename;  // NOLINT(bugprone-casting-through-void)
+    const u8* mem = (const u8*)(const void*)filename;  // NOLINT(bugprone-casting-through-void) -- C has no reinterpret_cast
 
     bink_log_init();
 
