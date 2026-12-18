@@ -394,7 +394,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          CT=$(find "/c/Program Files/Microsoft Visual Studio" -name clang-tidy.exe 2>/dev/null | head -1)
+          CT=$(find "/c/Program Files/Microsoft Visual Studio" -path '*/x64/bin/clang-tidy.exe' 2>/dev/null | head -1)
+          if [ -z "$CT" ]; then CT=$(find "/c/Program Files/Microsoft Visual Studio" -name clang-tidy.exe -not -path '*ARM64*' 2>/dev/null | head -1); fi
           if [ -z "$CT" ]; then echo "::error::clang-tidy not found"; exit 1; fi
           echo "CLANG_TIDY=$CT" >> "$GITHUB_ENV"
           echo "found: $CT"
