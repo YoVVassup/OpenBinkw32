@@ -380,6 +380,52 @@ jobs:
           diff -u src/cft_old.asm /tmp/cft_old.asm
           echo "ok: regenerated cft_old.asm matches committed file"
 
+  # Static analysis: clang-tidy over the C sources. Advisory for now (does not
+  # fail the build) so new defects are reported without blocking on the
+  # pre-existing findings; tighten WarningsAsErrors once the backlog is clean.
+  static-analysis:
+    name: static-analysis (clang-tidy)
+    runs-on: windows-2022
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          lfs: true
+
+      - name: Locate clang-tidy
+        shell: bash
+        run: |
+          set -euo pipefail
+          CT=$(find "/c/Program Files/Microsoft Visual Studio" -name clang-tidy.exe 2>/dev/null | head -1)
+          if [ -z "$CT" ]; then echo "::error::clang-tidy not found"; exit 1; fi
+          echo "CLANG_TIDY=$CT" >> "$GITHUB_ENV"
+          echo "found: $CT"
+
+      - name: Run clang-tidy on src/*.c
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          CT="$CLANG_TIDY"
+          rc=0
+          for f in src/*.c; do
+            echo "=== $f ==="
+            "$CT" "$f" -- -I"$GITHUB_WORKSPACE/include" \
+              -DBINK_STATIC_BUILD -D_CRT_SECURE_NO_WARNINGS \
+              -target i686-pc-windows-msvc -fms-extensions -Wno-format \
+              || rc=1
+          done
+          exit $rc
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: static-analysis
+          path: |
+            .clang-tidy
+          if-no-files-found: ignore
+
   # Scan every commit in the repository for leaked secrets before the build
   # jobs run. TruffleHog is open source and fails the job when it finds a
   # secret (verified or unverified).

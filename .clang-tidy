@@ -1,0 +1,12 @@
+---
+# clang-tidy configuration for openbinkw32.
+# Focus on defect-finding checks; suppress the noisy, low-value ones that fire
+# on every standard C call (insecure API) and on the MSVC/Windows headers.
+Checks: >
+  clang-analyzer-*,
+  bugprone-*,
+  -clang-analyzer-security.insecureAPI.*,
+  -bugprone-easily-swappable-parameters
+WarningsAsErrors: ''
+HeaderFilterRegex: '^(src|include)/'
+FormatStyle: none
