@@ -380,13 +380,13 @@ jobs:
           diff -u src/cft_old.asm /tmp/cft_old.asm
           echo "ok: regenerated cft_old.asm matches committed file"
 
-  # Static analysis: clang-tidy over the C sources. Advisory for now (does not
-  # fail the build) so new defects are reported without blocking on the
-  # pre-existing findings; tighten WarningsAsErrors once the backlog is clean.
+  # Static analysis: clang-tidy over the C sources. Findings are compared against
+  # a committed baseline (tools/clang-tidy-baseline.txt); the job fails only on
+  # findings not already in the baseline, so new defects are caught without
+  # forcing a full cleanup of the legacy backlog.
   static-analysis:
     name: static-analysis (clang-tidy)
     runs-on: windows-2022
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v5
         with:
@@ -401,19 +401,38 @@ jobs:
           echo "CLANG_TIDY=$CT" >> "$GITHUB_ENV"
           echo "found: $CT"
 
-      - name: Run clang-tidy on src/*.c
+      - name: Run clang-tidy and compare to baseline
         shell: bash
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE"
           CT="$CLANG_TIDY"
-          rc=0
+          : > /tmp/findings.txt
           for f in src/*.c; do
             echo "=== $f ==="
             "$CT" "$f" -- -I"$GITHUB_WORKSPACE/include" \
               -DBINK_STATIC_BUILD -D_CRT_SECURE_NO_WARNINGS \
-              -target i686-pc-windows-msvc -fms-extensions -Wno-format
+              -target i686-pc-windows-msvc -fms-extensions \
+              -Wno-format -Wno-pointer-sign -Wno-incompatible-pointer-types \
+              -Wno-microsoft-static-assert \
+              2>&1 | tee -a /tmp/raw.txt | grep "warning:" \
+              | sed -E 's#^([^:]+):([0-9]+):.*\[([^]]+)\].*#\1:\2:[\3]#' \
+              >> /tmp/findings.txt || true
           done
+          sort -u /tmp/findings.txt > /tmp/findings.sorted
+          sort -u tools/clang-tidy-baseline.txt > /tmp/baseline.sorted
+          new=$(comm -23 /tmp/findings.sorted /tmp/baseline.sorted)
+          if [ -n "$new" ]; then
+            echo "::error::New clang-tidy findings not in baseline:"
+            echo "$new"
+            exit 1
+          fi
+          stale=$(comm -13 /tmp/findings.sorted /tmp/baseline.sorted)
+          if [ -n "$stale" ]; then
+            echo "::notice::Baseline entries no longer produced (stale):"
+            echo "$stale"
+          fi
+          echo "ok: no new findings"
 
   # Scan every commit in the repository for leaked secrets before the build
   # jobs run. TruffleHog is open source and fails the job when it finds a

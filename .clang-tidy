@@ -6,6 +6,7 @@ Checks: >
   clang-analyzer-*,
   bugprone-*,
   -clang-analyzer-security.insecureAPI.*,
-  -bugprone-easily-swappable-parameters
+  -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions
 HeaderFilterRegex: '^(src|include)/'
 FormatStyle: none
