@@ -381,7 +381,7 @@ jobs:
           echo "ok: regenerated cft_old.asm matches committed file"
 
   # Static analysis: clang-tidy over the C sources. WarningsAsErrors is set in
-  # .clang-tidy, so any finding fails the job.
+  # .clang-tidy, so any finding fails the job. Policy: docs/static-analysis.md.
   static-analysis:
     name: static-analysis (clang-tidy)
     runs-on: windows-2022

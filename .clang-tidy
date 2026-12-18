@@ -1,5 +1,6 @@
 ---
 # clang-tidy configuration for openbinkw32.
+# See docs/static-analysis.md for the policy (NOLINT over baseline/fixing).
 # Focus on defect-finding checks; suppress the noisy, low-value ones that fire
 # on every standard C call (insecure API) and on the MSVC/Windows headers.
 Checks: >
