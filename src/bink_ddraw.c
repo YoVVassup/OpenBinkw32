@@ -672,7 +672,7 @@ static BINK_NOINLINE void* dd_create_overlay(u32 fourCC, s32 w, s32 h, s32 fillM
     *(u32*)(desc + 0x4C) = 4;                   /* ddpf.dwFlags = DDPF_FOURCC */
     *(u32*)(desc + 0x50) = fourCC;              /* ddpf.dwFourCC */
     *(u32*)(desc + 0x68) = DDSCAPS_VIDEOMEMORY | DDSCAPS_OVERLAY;
-    vtbl = *(void***)g_ddraw;  // NOLINT(clang-analyzer-core.NullDereference)
+    vtbl = *(void***)g_ddraw;  // NOLINT(clang-analyzer-core.NullDereference) -- g_ddraw vtable is a COM invariant
     hr = ((HRESULT (__stdcall*)(void*, void*, void*, void*))vtbl[6])(g_ddraw, desc, &surf, NULL);  // NOLINT(bugprone-multi-level-implicit-pointer-conversion)
     if (hr < 0) return NULL;
     /* Lock to validate, fill via 6EA0, Unlock */
@@ -1499,7 +1499,7 @@ static int binkbuf_try_surface(BINKBUF_OPEN* o, void* window, s32 w, s32 h) {
             return 0;
         }
         if (o->scaleOpts == 0xFFFFFFFFu) {
-            ((void (__stdcall*)(void*))(*(void***)o->surface)[2])(o->surface);  // NOLINT(clang-analyzer-core.NullDereference)
+            ((void (__stdcall*)(void*))(*(void***)o->surface)[2])(o->surface);  // NOLINT(clang-analyzer-core.NullDereference) -- o->surface validated non-null above; vtable is COM invariant
             o->surface = 0;
             return -1;
         }

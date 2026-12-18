@@ -115,7 +115,7 @@ static void makewt(int nw, int* ip, float* w)
     }
 
     w[0] = 1.0f;
-    w[1] = wn4r;  // NOLINT(clang-analyzer-core.uninitialized.Assign)
+    w[1] = wn4r;  // NOLINT(clang-analyzer-core.uninitialized.Assign) -- wn4r is written by the preceding fcos/fstp inline asm
 
     if (nwh >= 4) {
         // orig 0x10024378-0x10024386, 0x10024389-0x1002439B
@@ -224,7 +224,7 @@ static BINK_NOINLINE void makect(int nc, int* ip, float* c, int cP)
         fcos
         fstp  dword ptr [v6]
     }
-    cp[0] = v6;  // NOLINT(clang-analyzer-core.uninitialized.Assign)
+    cp[0] = v6;  // NOLINT(clang-analyzer-core.uninitialized.Assign) -- v6 is written by the preceding fcos/fstp inline asm
 
     // orig 0x100244C5-0x100244CF
     __asm {
