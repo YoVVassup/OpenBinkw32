@@ -85,7 +85,7 @@ void bink_memory_shutdown(void) {
     g_binkAllocs = NULL;
     g_binkAllocCount = 0;
     g_binkAllocCap = 0;
-    if (allocs) free(allocs);
+    if (allocs) free((void*)allocs);
 }
 
 // orig sub_10007D50 push-pool block for the +260 staging buffer (hexrays
