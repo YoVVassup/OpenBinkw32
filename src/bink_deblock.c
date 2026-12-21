@@ -159,11 +159,12 @@ static int has_avx2(void) {
 
 void deblock_plane(uint8_t* plane, int stride, int width, int height) {
 #if BINK_X86
-    static int mode = -1; // -1 unknown, 0 scalar, 1 sse2, 2 avx2
+    static volatile long deblock_mode = -1; // -1 unknown, 0 scalar, 1 sse2, 2 avx2
+    long mode = _InterlockedCompareExchange(&deblock_mode, -1, -1);
     if (mode == -1) {
-        if (has_avx2()) mode = 2;
-        else if (has_sse2()) mode = 1;
-        else mode = 0;
+        int detected = has_avx2() ? 2 : (has_sse2() ? 1 : 0);
+        _InterlockedCompareExchange(&deblock_mode, (long)detected, -1);
+        mode = _InterlockedCompareExchange(&deblock_mode, -1, -1);
     }
     if (mode == 2) { deblock_plane_avx2(plane, stride, width, height); return; }
     if (mode == 1) { deblock_plane_sse2(plane, stride, width, height); return; }
