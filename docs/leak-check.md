@@ -15,6 +15,9 @@ and thread leaks at process exit.
 the DLL. It takes `.bik` paths and, for every file:
 
 - opens and closes it with flags `0` and `BINKALPHA`;
+- in the single-handle pass decodes and blits three frames through
+  `BinkDoFrame`, `BinkCopyToBuffer` (BINKSURFACE565) and `BinkNextFrame`, so
+  lazy decode-path allocations are created and then released by `BinkClose`;
 - opens two handles at the same time, then closes both;
 - repeats the cycle twice;
 - accepts either outcome for `bik_malformed_*` files (open failure or a safe
