@@ -32,6 +32,23 @@ void deblock_horizontal_scalar(uint8_t* plane, int stride, int width, int height
     }
 }
 
+static void deblock_vertical_scalar(uint8_t* plane, int stride, int width, int height, int thresh) {
+    for (int by = 8; by < height; by += 8) {
+        uint8_t* prev = plane + (by - 1) * stride;
+        uint8_t* cur = plane + by * stride;
+        for (int bx = 0; bx < width; bx++) {
+            int top = prev[bx];
+            int bottom = cur[bx];
+            int diff = bottom - top;
+            if (abs(diff) > thresh) continue;
+            int a = (top * 3 + bottom + 2) >> 2;
+            int b = (top + bottom * 3 + 2) >> 2;
+            prev[bx] = (uint8_t)a;
+            cur[bx] = (uint8_t)b;
+        }
+    }
+}
+
 static void deblock_plane_scalar(uint8_t* plane, int stride, int width, int height) {
     int passes = g_binkConfig.deblock_passes;
     int base = g_binkConfig.deblock_thresh;
@@ -39,20 +56,7 @@ static void deblock_plane_scalar(uint8_t* plane, int stride, int width, int heig
         int thresh = base - pass * (base / passes);
         if (thresh < 3) thresh = 3;
         deblock_horizontal_scalar(plane, stride, width, height, thresh);
-        for (int by = 8; by < height; by += 8) {
-            uint8_t* prev = plane + (by - 1) * stride;
-            uint8_t* cur = plane + by * stride;
-            for (int bx = 0; bx < width; bx++) {
-                int top = prev[bx];
-                int bottom = cur[bx];
-                int diff = bottom - top;
-                if (abs(diff) > thresh) continue;
-                int a = (top * 3 + bottom + 2) >> 2;
-                int b = (top + bottom * 3 + 2) >> 2;
-                prev[bx] = (uint8_t)a;
-                cur[bx] = (uint8_t)b;
-            }
-        }
+        deblock_vertical_scalar(plane, stride, width, height, thresh);
     }
 }
 
