@@ -96,6 +96,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
         g_hModule = hModule;
         break;
     case DLL_PROCESS_DETACH:
+        bink_memory_shutdown();
         break;
     }
     return TRUE;

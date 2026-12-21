@@ -33,7 +33,9 @@ drmemory.exe -batch -leaks_only -exit_code_if_errors 1 -logdir <dir> -- <target>
 It fails if the target or Dr. Memory exits nonzero, if the results report
 `ERRORS FOUND`, or if the `leak(s)` or `possible leak(s)` counters are not
 zero. Still-reachable allocations are allowed: they cover process-lifetime
-CRT and DLL state and are only listed with `-show_reachable`.
+CRT and DLL state and are only listed with `-show_reachable`. The built-in
+allocator's pointer registry is freed in `DLL_PROCESS_DETACH`, so unloading
+the DLL does not leave it behind.
 
 ## CI
 

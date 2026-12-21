@@ -77,6 +77,17 @@ void bink_free(void* ptr) {
     free(ptr);
 }
 
+// Release the built-in allocator's pointer registry at DLL unload. The array
+// is process-lifetime state, so a host that unloads the DLL would leave it
+// allocated (Dr. Memory reports it as a leak once the module is gone).
+void bink_memory_shutdown(void) {
+    void** allocs = g_binkAllocs;
+    g_binkAllocs = NULL;
+    g_binkAllocCount = 0;
+    g_binkAllocCap = 0;
+    if (allocs) free(allocs);
+}
+
 // orig sub_10007D50 push-pool block for the +260 staging buffer (hexrays
 // :14677). The pool is one combined malloc and the staging block is carved
 // LAST (audio rings/index at :14423-14447 precede it), so behind it there

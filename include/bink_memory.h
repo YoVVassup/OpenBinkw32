@@ -12,6 +12,7 @@ extern void* g_memOwner;
 
 void* bink_malloc(unsigned int size);
 void  bink_free(void* ptr);
+void  bink_memory_shutdown(void);
 unsigned char* bink_stage_alloc(unsigned int size);
 void* bink_plane_alloc(unsigned int size, int* guarded);
 void  bink_plane_free(void* ptr, int guarded);
