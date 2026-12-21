@@ -604,10 +604,8 @@ static BINK_NOINLINE void bink_do_frame_service(HBINK bink) {
     // pointers the bg flush thread reads, so it must run under audio_cs.
     if (bink_has_live_audio_device(bink)) {               // playingtrack != -1
         BINKDEV* dev = (BINKDEV*)((u8*)bink + BINK_DEV_OFFSET);
-        if (dev->service) {
-            if (g_dsDev) { audio_cs_enter(); dev->service(dev); audio_cs_leave(); }
-            else         { dev->service(dev); }
-        }
+        if (g_dsDev) { audio_cs_enter(); dev->service(dev); audio_cs_leave(); }
+        else         { dev->service(dev); }
     }
 }
 
