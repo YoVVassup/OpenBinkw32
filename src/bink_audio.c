@@ -345,19 +345,43 @@ int bink_audio_init(BINKAUDIO* audio, int sampleRate, int channels, int useDct) 
 // Returns samples per channel accumulated (0 on failure).
 // ============================================================================
 
+static int acc_resize(BINKAUDIO* audio, int cap) {
+    float* fresh[BINK_AUDIO_MAX_CHANNELS] = { NULL };
+    int channels = audio->channels;
+    for (int ch = 0; ch < channels; ch++) {
+        fresh[ch] = (float*)bink_malloc(cap * sizeof(float));
+        if (!fresh[ch]) {
+            for (int j = 0; j < ch; j++) bink_free(fresh[j]);
+            return 0;
+        }
+    }
+    for (int ch = 0; ch < channels; ch++) {
+        if (audio->acc[ch] && audio->accLen > 0)
+            memcpy(fresh[ch], audio->acc[ch], audio->accLen * sizeof(float));
+        bink_free(audio->acc[ch]);
+        audio->acc[ch] = fresh[ch];
+    }
+    audio->accCap = cap;
+    return 1;
+}
+
 static BINK_NOINLINE int acc_ensure(BINKAUDIO* audio, int need) {
     if (audio->accCap >= need) return 1;
     int cap = audio->accCap ? audio->accCap : audio->frameLen;
     while (cap < need) cap *= 2;
-    for (int ch = 0; ch < BINK_AUDIO_MAX_CHANNELS; ch++) {
-        float* p = (float*)bink_malloc(cap * sizeof(float));
-        if (!p) return 0;
-        memcpy(p, audio->acc[ch], audio->accLen * sizeof(float));
-        bink_free(audio->acc[ch]);
-        audio->acc[ch] = p;
-    }
-    audio->accCap = cap;
-    return 1;
+    return acc_resize(audio, cap);
+}
+
+// Pre-size the accumulator when the container's max decoded packet size is
+// known. One allocation per used channel replaces the per-block growth in
+// acc_ensure on the first packet (frame 0 has many blocks). Failure is not
+// fatal: decode falls back to acc_ensure.
+void bink_audio_reserve(BINKAUDIO* audio, int samples) {
+    if (!audio || samples <= 0) return;
+    int maxSamples = BINK_AUDIO_MAX_BLOCKS * audio->blockSize;
+    if (samples > maxSamples) samples = maxSamples;
+    if (samples <= audio->accCap) return;
+    (void)acc_resize(audio, samples);
 }
 
 /* Read one channel's coefficient set: the two initial coefficients, the band
@@ -486,7 +510,7 @@ int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize) {
     if (qdbg < 0) qdbg = getenv("BINK_QDBG") != NULL;
     unsigned qPkt = qpkt++;
 
-    int maxBlocks = 256;
+    int maxBlocks = BINK_AUDIO_MAX_BLOCKS;
     int block;
     for (block = 0; block < maxBlocks; block++) {
         if (useDct) {

@@ -118,6 +118,13 @@ void audio_state_ensure_track(int si, BINKSTRUCT* bink, u32 t) {
     if (bufSize > g_audioState[si].bufSize)
         g_audioState[si].bufSize = bufSize;
 
+    // Pre-size the decode accumulator from the track's max decoded size so
+    // the first multi-block packet does not reallocate it per block.
+    {
+        int maxSamples = (int)(bufSize / ((u32)channels * sizeof(s16)));
+        bink_audio_reserve(audio, maxSamples);
+    }
+
     // Track duration in samples = NumFrames * FrameRateDiv * sampleRate / FrameRate.
     // Orig truncates the final block to this cap (bik_1.0m frame19:
     // 900 samples instead of 960, total exactly 44100 = 30*22050/15).
