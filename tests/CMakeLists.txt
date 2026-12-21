@@ -75,6 +75,7 @@ set(UNIT_TEST_IMPL_SOURCES
     ${CMAKE_SOURCE_DIR}/src/bink_thread.c
     ${CMAKE_SOURCE_DIR}/src/bink_ddraw.c
     ${CMAKE_SOURCE_DIR}/src/bink_deblock.c
+    ${CMAKE_SOURCE_DIR}/src/bink_deblock_avx2.c
     ${CMAKE_SOURCE_DIR}/src/bink_info.c
     ${CMAKE_SOURCE_DIR}/src/bink_lifecycle.c
     ${CMAKE_SOURCE_DIR}/src/bink_pacing.c
@@ -426,3 +427,8 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/red_alert_movie.bik")
     add_test(NAME audio_api_multitrack COMMAND audio_correctness --api
         "${CMAKE_SOURCE_DIR}/tests/fixtures/red_alert_movie.bik" 1E8FF047 A0D396A2)
 endif()
+
+set_source_files_properties(
+    ${CMAKE_SOURCE_DIR}/src/bink_deblock_avx2.c
+    PROPERTIES COMPILE_OPTIONS "$<$<C_COMPILER_ID:Clang>:-mavx2>;$<$<C_COMPILER_ID:MSVC>:/arch:AVX2>"
+)

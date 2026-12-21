@@ -100,6 +100,7 @@ set(SOURCES
     src/bink_thread.c
     src/bink_ddraw.c
     src/bink_deblock.c
+    src/bink_deblock_avx2.c
     src/bink_info.c
     src/bink_lifecycle.c
     src/bink_pacing.c
