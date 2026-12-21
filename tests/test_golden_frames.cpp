@@ -17,10 +17,6 @@
 #include "../include/binkw32.h"
 #include "../include/bink_config.h"
 
-extern "C" void* g_devOpen;
-extern "C" s32 g_soundOpenCount;
-extern "C" void* g_soundSysFunc;
-
 #ifndef BINK_TEST_FIXTURE_DIR
 #define BINK_TEST_FIXTURE_DIR ""
 #endif
@@ -42,25 +38,12 @@ static unsigned long long GoldenFnv1a(const void* data, size_t len, unsigned lon
 class GoldenFramesTest : public ::testing::Test {
 protected:
     BinkConfig savedCfg_;
-    void* savedDevOpen_ = nullptr;
-    s32 savedSoundOpenCount_ = 0;
-    void* savedSoundSysFunc_ = nullptr;
 
     void SetUp() override {
         savedCfg_ = g_binkConfig;
-        savedDevOpen_ = g_devOpen;
-        savedSoundOpenCount_ = g_soundOpenCount;
-        savedSoundSysFunc_ = g_soundSysFunc;
-        // (reset disabled for root-cause test)
-        // g_devOpen = nullptr;
-        // g_soundOpenCount = 0;
-        // g_soundSysFunc = nullptr;
     }
     void TearDown() override {
         g_binkConfig = savedCfg_;
-        g_devOpen = savedDevOpen_;
-        g_soundOpenCount = savedSoundOpenCount_;
-        g_soundSysFunc = savedSoundSysFunc_;
     }
 };
 
