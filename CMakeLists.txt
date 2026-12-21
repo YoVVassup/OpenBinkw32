@@ -122,7 +122,7 @@ set(SOURCES
 
 # DLL version resource (a.b.c.d). Override with -DBINK_VERSION=... (release CI
 # derives it from the release tag).
-set(BINK_VERSION "1.0.0.0" CACHE STRING "binkw32.dll file/product version (a.b.c.d)")
+set(BINK_VERSION "0.0.2.0" CACHE STRING "binkw32.dll file/product version (a.b.c.d)")
 if(NOT BINK_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$")
     message(FATAL_ERROR "BINK_VERSION must be a.b.c.d (got '${BINK_VERSION}')")
 endif()
