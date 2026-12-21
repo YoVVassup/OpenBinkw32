@@ -751,7 +751,7 @@ s32 __stdcall BinkWait(HBINK bink) { LOG_ORD(53);
         // (+536 == playTwoFramesTime) AND there is no sound track (+492 == -1).
         // Re-anchors to (now, played-1) directly; playPausedDiff is untouched.
         if (curtime > (s32)bink->playTwoFramesTime &&
-            (!bink_has_live_audio_device(bink)) {
+            !bink_has_live_audio_device(bink)) {
             bink->playSyncTime = timer;
             bink->playSyncFrame = u[128] - 1;
         }
