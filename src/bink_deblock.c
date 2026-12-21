@@ -127,7 +127,9 @@ extern void deblock_plane_avx2(uint8_t* plane, int stride, int width, int height
 #endif
 
 static int has_sse2(void) {
-#if BINK_X86
+#if defined(_M_X64) || defined(__x86_64__)
+    return 1;
+#elif BINK_X86
     int info[4];
     __cpuid(info, 1);
     return (info[3] & (1 << 26)) != 0;

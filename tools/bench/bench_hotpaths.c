@@ -470,14 +470,12 @@ static int bench_deblock_horizontal(void) {
 }
 
 int main(int argc, char** argv) {
-    int ok;
     if (argc != 3) {
         printf("usage: %s <file.bik> <binkw32.dll>\n", argv[0]);
         return 2;
     }
-    ok = bench_deblock();
-    ok &= bench_deblock_horizontal();
-    ok &= bench_audio(argv[1]);
-    ok &= bench_audio_dll(argv[1], argv[2]);
-    return ok ? 0 : 1;
+    if (!bench_deblock() || !bench_deblock_horizontal() ||
+        !bench_audio(argv[1]) || !bench_audio_dll(argv[1], argv[2]))
+        return 1;
+    return 0;
 }
