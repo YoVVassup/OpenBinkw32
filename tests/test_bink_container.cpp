@@ -1051,12 +1051,14 @@ TEST(BinkContainer, ShouldSkipRunsTheFullTimingCheckOnAGatedTrack) {
     // never written by orig (the spy reads uninitialized garbage there).
     b->playSkipStatus = 0;
     b->playSyncTime = (u32)-1000;
-    EXPECT_EQ(BinkShouldSkip(b), 1);
-    EXPECT_EQ(((u32*)b)[872 / 4], 1u) << "skippedblits must advance";
+    // A service-less device (test stub) re-anchors instead of skipping, so
+    // the late evaluation no longer reports a skip.
+    EXPECT_EQ(BinkShouldSkip(b), 0);
+    EXPECT_EQ(((u32*)b)[872 / 4], 0u) << "no skippedblits for service-less";
     EXPECT_EQ(b->playVeryDelayed, 0u);
 
     // Next call echoes the decision without re-running the timing check.
-    EXPECT_EQ(BinkShouldSkip(b), 1);
+    EXPECT_EQ(BinkShouldSkip(b), 0);
 
     // BinkNextFrame only advances the frame counter.  The sound-skip counter
     // and the sync-anchor reset live in the rsvd024 recovery gate
