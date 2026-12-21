@@ -2323,7 +2323,6 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
 // ============================================================================
 
 int bink_video_decoder_init(BINKVIDEODECODER* dec, int width, int height, int fpsNum, int fpsDen) {
-    int bw, bh;
     uint8_t* tmp;
 
     memset(dec, 0, sizeof(BINKVIDEODECODER));
@@ -2388,8 +2387,6 @@ int bink_video_decoder_init(BINKVIDEODECODER* dec, int width, int height, int fp
     // 8 records precede the bundles (v36[55] frame buffer + 7 x 4*v9), then
     // BT..RUN in enum order. Cross-bundle OOB reads/writes must see the same
     // bytes as orig (f10 RAW reads past CLR land in PAT/X).
-    bw = (width + 7) >> 3;
-    bh = (height + 7) >> 3;
 
     {
         /* per bundle: widthArg = plane width or width/2, bits, multiplier */
