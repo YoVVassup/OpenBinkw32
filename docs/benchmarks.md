@@ -129,6 +129,44 @@ external build.
 - Do not use malformed fixtures for performance numbers. They can crash the
   original DLL.
 
+## Allocation profile
+
+`alloc_profile` measures one `BinkOpen`/decode/`BinkClose` cycle of one
+fixture. It hooks the DLL allocator through `RADSetMemory` and reports the
+number, sizes, lifetimes and peak live memory of the recorded allocations.
+
+```powershell
+cmake --build build --config Release --target alloc_profile
+build\Release\alloc_profile.exe build\bin\Release\binkw32.dll tests\fixtures\bik_gray_flag.bik 10
+```
+
+Usage: `alloc_profile <dll> <file.bik> [frames]` (default frames: 10).
+
+Reported fields:
+
+- `total`, and the per-phase table (`open`, `decode`, `close`) with allocation
+  and free calls and bytes;
+- `live` after open, after decode and after close, plus `peak` live blocks and
+  bytes;
+- `staging`: the direct `VirtualAlloc` staging buffer, with its committed
+  bytes; it is included in the totals and in `peak`;
+- allocation size min/median/p90/max and buckets;
+- lifetimes by birth and death phase, including the frame lifetime of
+  decode-time allocations;
+- per-frame decode allocation/free churn and the most frequent decode sizes;
+- a `RESULT` line with the main numbers for comparisons.
+
+`RADSetMemory` covers `bink_malloc`, `bink_free` and, with the hook set, the
+plane/bundle allocations that normally use `VirtualAlloc`. The streaming
+staging buffer from `bink_stage_alloc` calls `VirtualAlloc` directly, so the
+tool patches the DLL's `VirtualAlloc`/`VirtualFree` import entries and counts
+it at its committed size (page-rounded). The `staging` line reports that part
+separately; its bytes are included in the totals, lifetimes, size buckets and
+peak memory. The tool replaces the allocator, so the reported sizes and
+lifetimes came from the hook path, not from the CRT heap internals; use it to
+spot allocation churn and long-lived blocks, not as a direct fragmentation
+counter.
+
 ## Hot-path benchmark
 
 `bench_hotpaths` measures three hot paths:

@@ -253,6 +253,13 @@ target_link_libraries(cmp8 PRIVATE kernel32)
 add_executable(bench_decode tools/bench/bench_decode.c)
 target_link_libraries(bench_decode PRIVATE kernel32)
 
+# Allocation profile: counts, sizes, lifetimes and peak live memory during
+# open/decode/close through the RADSetMemory hook.
+# Usage: alloc_profile <dll> <file.bik> [frames].
+add_executable(alloc_profile tools/bench/alloc_profile.c)
+target_compile_options(alloc_profile PRIVATE /W3 /WX-)
+target_link_libraries(alloc_profile PRIVATE kernel32)
+
 # Hot-path microbenchmarks: deblock_plane (Y/U/V 1080p), bink_audio_decode
 # on real packets, and the DLL public audio path. Links the sources directly,
 # like the audio tools.
