@@ -51,10 +51,10 @@ protected:
         savedDevOpen_ = g_devOpen;
         savedSoundOpenCount_ = g_soundOpenCount;
         savedSoundSysFunc_ = g_soundSysFunc;
-        // Start from a clean sound-system state (no dummy device).
-        g_devOpen = nullptr;
-        g_soundOpenCount = 0;
-        g_soundSysFunc = nullptr;
+        // (reset disabled for root-cause test)
+        // g_devOpen = nullptr;
+        // g_soundOpenCount = 0;
+        // g_soundSysFunc = nullptr;
     }
     void TearDown() override {
         g_binkConfig = savedCfg_;

@@ -954,8 +954,14 @@ HBINK __stdcall BinkOpen(const char* filename, u32 flags) {
     // orig :14654-14666 — background thread gate + spawn. Skips only when
     // (NOTHREADEDIO or preloaded) AND no sound track is assigned; failure
     // unwinds through BinkClose exactly like orig (:14665).
-    if (((((u32*)bink)[8] | flags) & 0x8000000u) || ((u32*)bink)[66]) {
-        if (((s32*)bink)[492/4] == -1) {
+    {
+        BINKDEV* dev = (BINKDEV*)((u8*)bink + BINK_DEV_OFFSET);
+        if (((((u32*)bink)[8] | flags) & 0x8000000u) || ((u32*)bink)[66]) {
+            if (((s32*)bink)[492/4] == -1 || !dev->service) {
+                return bink;
+            }
+        }
+        if (((s32*)bink)[492/4] != -1 && !dev->service) {
             return bink;
         }
     }
