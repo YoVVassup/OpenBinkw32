@@ -72,6 +72,8 @@ On passing fixtures `cmp8` prints `checked 1657 combos, 0 failed`, and
   third-party terms and the clean-room review.
 - `docs/benchmarks.md`: benchmark results and commands.
 - `docs/audit_tasks.md`: known `cmp8` and ASan limitations.
+- `docs/leak-check.md`: Dr. Memory leak check workload and policy.
+- `docs/crash-dumps.md`: collecting and opening WER crash dumps.
 
 Update these files, `ROADMAP.md` and this guide when behavior, tests or
 workflows change.

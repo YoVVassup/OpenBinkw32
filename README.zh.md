@@ -59,7 +59,7 @@ Release 保留 `/O2 /GL` 和 `/LTCG`，同时也生成符号（`/Zi` + `/DEBUG`�
 
 ## 安装
 
-用此 `binkw32.dll` 替换游戏目录中的原始 `binkw32.dll`。DLL 使用静态 CRT，不需要 VCRUNTIME140 或 `api-ms-win-crt-*`。如果需要可读的 crash dump 或覆盖率归属，也请复制 `binkw32.pdb`。可选配置和日志通过 DLL 旁的 `binkw32.ini` 完成（见下文）。
+用此 `binkw32.dll` 替换游戏目录中的原始 `binkw32.dll`。DLL 使用静态 CRT，不需要 VCRUNTIME140 或 `api-ms-win-crt-*`。如果需要可读的 crash dump 或覆盖率归属，也请复制 `binkw32.pdb`（WER LocalDumps 见 `docs/crash-dumps.md`）。可选配置和日志通过 DLL 旁的 `binkw32.ini` 完成（见下文）。
 
 ## 测试
 
@@ -216,7 +216,7 @@ tests/                   GTest 套件、fixture、golden PCM、CTest 脚本
 tools/                   harness、比较、fuzzing、benchmark、coverage 工具
 third-party/             可选游戏样本（见 THIRD_PARTY_NOTICES.md）
 docs/                    ABI、架构、模块地图、clean-room、benchmark、
-                         FPU 精度、审计任务
+                         FPU 精度、审计任务、泄漏检查、崩溃转储
 ```
 
 `third-party/yuri_movie.bik` 是用户提供的样本。权利仍归其所有者。详见 `THIRD_PARTY_NOTICES.md`。第三方材料列表和 clean-room 方法见 `docs/clean-room.md`。
