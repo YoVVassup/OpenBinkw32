@@ -126,8 +126,7 @@ s32 bink_shouldskip(HBINK bink, s32 onlyreportskip) {
         // A service-less sound device (e.g. a test stub) cannot anchor
         // playback to audio, so re-anchor instead of skipping to keep the
         // decode deterministic.
-        if (((s32*)bink)[492/4] != -1 &&
-            !((BINKDEV*)((u8*)bink + BINK_DEV_OFFSET))->service) {
+        if (!bink_has_live_audio_device(bink)) {
             if (!onlyreportskip) {
                 bink->playSyncTime = timer;
                 bink->playSyncFrame = u[128] - 1;
@@ -374,8 +373,7 @@ static BINK_NOINLINE int bink_decode_video_native(HBINK bink, BINKVIDEODECODER* 
      * bytes are still decoded — abytes unchanged). */
     u32* u = (u32*)bink;
     u32 tAudio = (u32)RADTimerRead();
-    if (((s32*)bink)[492/4] != -1 &&
-        ((BINKDEV*)((u8*)bink + BINK_DEV_OFFSET))->service)
+    if (bink_has_live_audio_device(bink))
         u[144] += tAudio - t0;
     // orig :15783-15791 — dirty-rect map: clear before the
     // video expand and hand it to the decoder (orig
@@ -604,8 +602,7 @@ static BINK_NOINLINE void bink_do_frame_service(HBINK bink) {
     // busy — harmless either way; our eager path already refilled above.
     // In DirectSound mode the service mutates the shared pending-ring
     // pointers the bg flush thread reads, so it must run under audio_cs.
-    if (((s32*)bink)[492/4] != -1 &&
-        ((BINKDEV*)((u8*)bink + BINK_DEV_OFFSET))->service) {               // playingtrack != -1
+    if (bink_has_live_audio_device(bink)) {               // playingtrack != -1
         BINKDEV* dev = (BINKDEV*)((u8*)bink + BINK_DEV_OFFSET);
         if (dev->service) {
             if (g_dsDev) { audio_cs_enter(); dev->service(dev); audio_cs_leave(); }
@@ -735,8 +732,7 @@ s32 __stdcall BinkWait(HBINK bink) { LOG_ORD(53);
     bink_inittimer(bink);
     // orig :16049 — pump pending audio (sub_10008BB0) when a sound track is
     // assigned, BEFORE the timer is sampled.
-    if (((s32*)bink)[492/4] != -1 &&
-        ((BINKDEV*)((u8*)bink + BINK_DEV_OFFSET))->service)
+    if (bink_has_live_audio_device(bink))
         bink_audio_pending_flush();
     u32 timer = (u32)RADTimerRead();
     bink_timeblitframe(bink, timer);
@@ -744,9 +740,7 @@ s32 __stdcall BinkWait(HBINK bink) { LOG_ORD(53);
     // orig :16058 — idle if paused, or a sound track is assigned but sound is
     // disabled (+560/u[140]==0): BinkSetSoundOnOff(0) clears +560 but leaves
     // +492 valid, so this must key off BOTH flags.
-    if (bink->Paused || (((s32*)bink)[492/4] != -1 &&
-                         ((BINKDEV*)((u8*)bink + BINK_DEV_OFFSET))->service &&
-                         u[140] == 0))
+    if (bink->Paused || (bink_has_live_audio_device(bink) && u[140] == 0))
         return 1;   // idle
     if (bink->FrameRate == 0)
         return 0;
@@ -759,8 +753,7 @@ s32 __stdcall BinkWait(HBINK bink) { LOG_ORD(53);
         // (+536 == playTwoFramesTime) AND there is no sound track (+492 == -1).
         // Re-anchors to (now, played-1) directly; playPausedDiff is untouched.
         if (curtime > (s32)bink->playTwoFramesTime &&
-            (((s32*)bink)[492/4] == -1 ||
-             !((BINKDEV*)((u8*)bink + BINK_DEV_OFFSET))->service)) {
+            (!bink_has_live_audio_device(bink)) {
             bink->playSyncTime = timer;
             bink->playSyncFrame = u[128] - 1;
         }

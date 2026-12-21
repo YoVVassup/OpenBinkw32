@@ -530,6 +530,15 @@ static_assert(sizeof(BINKDEV) == 0xBC, "BINKDEV must stay 188 bytes (handle +0x2
 // Handle offset of the sound device descriptor.
 #define BINK_DEV_OFFSET 0x2A8
 
+// Reports whether `bink` has a live, service-providing audio device assigned.
+// A handle with no track, or with a device that exposes no service routine
+// (e.g. a test stub), is treated as having no live audio device.
+static inline int bink_has_live_audio_device(HBINK bink) {
+    if (!bink) return 0;
+    if (((s32*)bink)[492 / 4] == -1) return 0;
+    return ((BINKDEV*)((u8*)bink + BINK_DEV_OFFSET))->service != NULL;
+}
+
 // ============================================================================
 // API Functions
 //
