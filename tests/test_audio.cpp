@@ -32,6 +32,12 @@ void bink_audio_close_legacy(void* bink);
 static void* fail_every_alloc(unsigned int size) { (void)size; return NULL; }
 static void plain_free_fn(void* p) { free(p); }
 
+static int g_audio_alloc_count = 0;
+static void* counting_alloc_fn(unsigned int size) {
+    g_audio_alloc_count++;
+    return malloc(size);
+}
+
 // QDBG debug dump (bink_audio.c:512-516): the env latch happens on the FIRST
 // bink_audio_init of the process, so this test must stay at the top of the
 // Audio suite. g_binkLog stays off — only the qdbg branch is needed here; the
@@ -277,6 +283,95 @@ TEST(Audio, DecodeLargePacketNoCrash) {
         bink_audio_decode(&a, data.data(), (int)data.size());
         bink_audio_free(&a);
     }
+}
+
+// ============================================================================
+// Accumulator pre-sizing tests
+// ============================================================================
+
+TEST(Audio, ReserveAllocatesAccumulatorOncePerUsedChannel) {
+    BINKAUDIO a;
+    ASSERT_EQ(bink_audio_init(&a, 44100, 2, 1), 1);
+    g_audio_alloc_count = 0;
+    RADSetMemory((void*)counting_alloc_fn, (void*)plain_free_fn);
+    bink_audio_reserve(&a, BINK_AUDIO_MAX_BLOCKS * a.blockSize);
+    EXPECT_EQ(g_audio_alloc_count, a.channels);
+    for (int ch = 0; ch < a.channels; ch++)
+        EXPECT_NE(a.acc[ch], (float*)NULL);
+    EXPECT_GE(a.accCap, BINK_AUDIO_MAX_BLOCKS * a.blockSize);
+    std::vector<uint8_t> data(4096, 0);
+    g_audio_alloc_count = 0;
+    int decoded = bink_audio_decode(&a, data.data(), (int)data.size());
+    EXPECT_EQ(g_audio_alloc_count, 0);
+    EXPECT_GT(decoded, 0);
+    bink_audio_free(&a);
+    RADSetMemory(NULL, NULL);
+}
+
+TEST(Audio, ReserveFailureFallsBackToLazyGrowth) {
+    BINKAUDIO a;
+    ASSERT_EQ(bink_audio_init(&a, 44100, 2, 1), 1);
+    RADSetMemory((void*)fail_every_alloc, (void*)plain_free_fn);
+    bink_audio_reserve(&a, BINK_AUDIO_MAX_BLOCKS * a.blockSize);
+    RADSetMemory(NULL, NULL);
+    EXPECT_EQ(a.accCap, 0);
+    for (int ch = 0; ch < a.channels; ch++)
+        EXPECT_EQ(a.acc[ch], (float*)NULL);
+    std::vector<uint8_t> data(4096, 0);
+    int decoded = bink_audio_decode(&a, data.data(), (int)data.size());
+    EXPECT_GT(decoded, 0);
+    EXPECT_GT(a.accCap, 0);
+    for (int ch = 0; ch < a.channels; ch++)
+        EXPECT_NE(a.acc[ch], (float*)NULL);
+    bink_audio_free(&a);
+}
+
+// ============================================================================
+// Accumulator pre-sizing and fallback tests
+// ============================================================================
+
+TEST(Audio, AccumulatorPreSizedOnceAndFallback) {
+    BINKAUDIO a;
+    ASSERT_EQ(bink_audio_init(&a, 44100, 2, 1), 1);
+
+    // Pre-sized once: the first reserve allocates one plane per used channel;
+    // a repeat with the same size does not allocate again.
+    g_audio_alloc_count = 0;
+    RADSetMemory((void*)counting_alloc_fn, (void*)plain_free_fn);
+    bink_audio_reserve(&a, a.blockSize);
+    EXPECT_EQ(g_audio_alloc_count, a.channels);
+    int firstCap = a.accCap;
+    g_audio_alloc_count = 0;
+    bink_audio_reserve(&a, a.blockSize);
+    EXPECT_EQ(g_audio_alloc_count, 0);
+    EXPECT_EQ(a.accCap, firstCap);
+
+    // A packet that needs more space than was reserved grows the accumulator
+    // through acc_ensure.
+    std::vector<uint8_t> data(4096, 0);
+    g_audio_alloc_count = 0;
+    int decoded = bink_audio_decode(&a, data.data(), (int)data.size());
+    EXPECT_GT(decoded, 0);
+    EXPECT_GT(a.accCap, firstCap);
+    EXPECT_GT(g_audio_alloc_count, 0);
+    bink_audio_free(&a);
+    RADSetMemory(NULL, NULL);
+
+    // Reserve failure is non-fatal: decode falls back to lazy growth.
+    BINKAUDIO b;
+    ASSERT_EQ(bink_audio_init(&b, 44100, 2, 1), 1);
+    RADSetMemory((void*)fail_every_alloc, (void*)plain_free_fn);
+    bink_audio_reserve(&b, BINK_AUDIO_MAX_BLOCKS * b.blockSize);
+    RADSetMemory(NULL, NULL);
+    EXPECT_EQ(b.accCap, 0);
+    for (int ch = 0; ch < b.channels; ch++)
+        EXPECT_EQ(b.acc[ch], (float*)NULL);
+    decoded = bink_audio_decode(&b, data.data(), (int)data.size());
+    EXPECT_GT(decoded, 0);
+    EXPECT_GT(b.accCap, 0);
+    for (int ch = 0; ch < b.channels; ch++)
+        EXPECT_NE(b.acc[ch], (float*)NULL);
+    bink_audio_free(&b);
 }
 
 // ============================================================================
