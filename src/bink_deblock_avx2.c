@@ -4,6 +4,7 @@
 
 #include "bink_deblock.h"
 #include "bink_config.h"
+#include <stdlib.h>
 
 extern void deblock_horizontal_scalar(uint8_t* plane, int stride, int width, int height, int thresh);
 #include <immintrin.h>
