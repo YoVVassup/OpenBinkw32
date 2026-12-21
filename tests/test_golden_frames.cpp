@@ -37,6 +37,33 @@ static unsigned long long GoldenFnv1a(const void* data, size_t len, unsigned lon
 // Decodes the fixture into `surface`, hashes each resulting buffer (plus
 // dimensions/hashed frame count) into one 64-bit value. `maxFrames` 0 means
 // all frames. Returns 0 on success. On missing fixture returns -1.
+// Fixture that saves and restores the global state RunGolden touches, so a
+// test cannot leak a dummy sound system or config into later tests.
+class GoldenFramesTest : public ::testing::Test {
+protected:
+    BinkConfig savedCfg_;
+    void* savedDevOpen_ = nullptr;
+    s32 savedSoundOpenCount_ = 0;
+    void* savedSoundSysFunc_ = nullptr;
+
+    void SetUp() override {
+        savedCfg_ = g_binkConfig;
+        savedDevOpen_ = g_devOpen;
+        savedSoundOpenCount_ = g_soundOpenCount;
+        savedSoundSysFunc_ = g_soundSysFunc;
+        // Start from a clean sound-system state (no dummy device).
+        g_devOpen = nullptr;
+        g_soundOpenCount = 0;
+        g_soundSysFunc = nullptr;
+    }
+    void TearDown() override {
+        g_binkConfig = savedCfg_;
+        g_devOpen = savedDevOpen_;
+        g_soundOpenCount = savedSoundOpenCount_;
+        g_soundSysFunc = savedSoundSysFunc_;
+    }
+};
+
 static int RunGolden(const char* path, int surface, int bpp, int maxFrames,
                      unsigned long long* outHash) {
     FILE* probe = fopen(path, "rb");
@@ -44,9 +71,6 @@ static int RunGolden(const char* path, int surface, int bpp, int maxFrames,
     fclose(probe);
 
     BinkConfig savedCfg = g_binkConfig;
-    g_devOpen = NULL;
-    g_soundOpenCount = 0;
-    g_soundSysFunc = NULL;
     strcpy_s(g_binkConfig.blit_mode, "10q");
     g_binkConfig.deblocking = 0;
 
@@ -115,18 +139,18 @@ static void ExpectGolden(const char* fixture, int surface, int bpp, int maxFrame
     EXPECT_EQ(hash, expected);
 }
 
-TEST(GoldenFrames, GrayFixtureAllFrames565) {
+TEST_F(GoldenFramesTest, GrayFixtureAllFrames565) {
     ExpectGolden("bik_gray_flag.bik", BINKSURFACE565, 2, 0, 0x44F2572DCBE4C3F4ULL);
 }
 
-TEST(GoldenFrames, GrayFixtureAllFrames32) {
+TEST_F(GoldenFramesTest, GrayFixtureAllFrames32) {
     ExpectGolden("bik_gray_flag.bik", BINKSURFACE32, 4, 0, 0x16C0B547D9436389ULL);
 }
 
-TEST(GoldenFrames, ColorFixtureFirst60Frames565) {
+TEST_F(GoldenFramesTest, ColorFixtureFirst60Frames565) {
     ExpectGolden("ra2.bik", BINKSURFACE565, 2, 60, 0xDEEAA4E0B786AC54ULL);
 }
 
-TEST(GoldenFrames, ColorFixtureFirst60Frames32) {
+TEST_F(GoldenFramesTest, ColorFixtureFirst60Frames32) {
     ExpectGolden("ra2.bik", BINKSURFACE32, 4, 60, 0x374E829E3C7CE845ULL);
 }
