@@ -400,14 +400,82 @@ done:
     return ok;
 }
 
+
+// ---------------------------------------------------------------------------
+// Horizontal deblock boundaries only
+// ---------------------------------------------------------------------------
+
+static int bench_deblock_horizontal(void) {
+    const int w = 1920, h = 1080;
+    size_t size = (size_t)w * (size_t)h;
+    uint8_t* plane = (uint8_t*)malloc(size);
+    LARGE_INTEGER freq, t0, t1;
+    if (!plane) return 0;
+    fill_plane(plane, w, h);
+
+    g_binkConfig.deblock_passes = 2;
+    g_binkConfig.deblock_thresh = 12;
+
+    for (int i = 0; i < 5; i++) {
+        for (int pass = 0; pass < g_binkConfig.deblock_passes; pass++) {
+            int thresh = g_binkConfig.deblock_thresh - pass * (g_binkConfig.deblock_thresh / g_binkConfig.deblock_passes);
+            if (thresh < 3) thresh = 3;
+            for (int by = 0; by < h; by++) {
+                uint8_t* row = plane + (size_t)by * (size_t)w;
+                for (int bx = 8; bx < w; bx += 8) {
+                    int left = row[bx - 1];
+                    int right = row[bx];
+                    int diff = right - left;
+                    if (abs(diff) > thresh) continue;
+                    int a = (left * 3 + right + 2) >> 2;
+                    int b = (left + right * 3 + 2) >> 2;
+                    row[bx - 1] = (uint8_t)a;
+                    row[bx] = (uint8_t)b;
+                }
+            }
+        }
+    }
+
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&t0);
+    for (int i = 0; i < DEBLOCK_ITERS; i++) {
+        for (int pass = 0; pass < g_binkConfig.deblock_passes; pass++) {
+            int thresh = g_binkConfig.deblock_thresh - pass * (g_binkConfig.deblock_thresh / g_binkConfig.deblock_passes);
+            if (thresh < 3) thresh = 3;
+            for (int by = 0; by < h; by++) {
+                uint8_t* row = plane + (size_t)by * (size_t)w;
+                for (int bx = 8; bx < w; bx += 8) {
+                    int left = row[bx - 1];
+                    int right = row[bx];
+                    int diff = right - left;
+                    if (abs(diff) > thresh) continue;
+                    int a = (left * 3 + right + 2) >> 2;
+                    int b = (left + right * 3 + 2) >> 2;
+                    row[bx - 1] = (uint8_t)a;
+                    row[bx] = (uint8_t)b;
+                }
+            }
+        }
+    }
+    QueryPerformanceCounter(&t1);
+
+    double frameSec = sec_between(t0, t1, freq) / (double)DEBLOCK_ITERS;
+    printf("RESULT hotpath=deblock_horizontal width=%d height=%d passes=%d thresh=%d frames=%d "
+           "us_per_frame=%.3f fps=%.2f\n",
+           w, h, g_binkConfig.deblock_passes, g_binkConfig.deblock_thresh,
+           DEBLOCK_ITERS, frameSec * 1e6, 1.0 / frameSec);
+
+    free(plane);
+    return 1;
+}
+
 int main(int argc, char** argv) {
-    int ok;
     if (argc != 3) {
         printf("usage: %s <file.bik> <binkw32.dll>\n", argv[0]);
         return 2;
     }
-    ok = bench_deblock();
-    ok &= bench_audio(argv[1]);
-    ok &= bench_audio_dll(argv[1], argv[2]);
-    return ok ? 0 : 1;
+    if (!bench_deblock() || !bench_deblock_horizontal() ||
+        !bench_audio(argv[1]) || !bench_audio_dll(argv[1], argv[2]))
+        return 1;
+    return 0;
 }
