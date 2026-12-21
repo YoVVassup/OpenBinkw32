@@ -45,6 +45,10 @@ extern "C" {
 #endif
 
 #define BINK_AUDIO_MAX_CHANNELS 6
+
+// Upper bound on blocks decoded from one packet; also caps the pre-sized
+// accumulator.
+#define BINK_AUDIO_MAX_BLOCKS 256
 #define BINK_AUDIO_MAX_FRAME_LEN 4096
 
 typedef struct {
@@ -113,6 +117,10 @@ int bink_audio_init(BINKAUDIO* audio, int sampleRate, int channels, int useDct);
 // Output: PCM samples in audio->output (interleaved or planar)
 // Returns number of samples decoded, 0 on error
 int bink_audio_decode(BINKAUDIO* audio, const uint8_t* data, int dataSize);
+
+// Pre-size the accumulator for a packet of up to `samples` per channel.
+// Optional: decode still grows the accumulator lazily when needed.
+void bink_audio_reserve(BINKAUDIO* audio, int samples);
 
 // Fuzz hook: run the coefficient reader (initial coefficients, band
 // quantizers, RLE tail) on a raw buffer, with no packet framing in front of
