@@ -86,7 +86,8 @@ the snapshot and the open items when work lands.
 - Documentation includes bilingual `README.md` / `README.ru.md`, `CONTRIBUTING.md`,
   `docs/abi.md` (83 exports), `docs/architecture.md`, `docs/MODULE_MAP.md`,
   `docs/clean-room.md`, `docs/provenance-review.md`, `docs/benchmarks.md`,
-  `docs/fpu-precision.md`, `docs/leak-check.md` and `docs/audit_tasks.md`.
+  `docs/fpu-precision.md`, `docs/leak-check.md`, `docs/crash-dumps.md` and
+  `docs/audit_tasks.md`.
 - License is MIT; third-party provenance and terms are in `docs/clean-room.md`.
 
 ## Open follow-ups

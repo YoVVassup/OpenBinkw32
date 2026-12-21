@@ -81,7 +81,7 @@ Key CMake options:
 Replace the original `binkw32.dll` in the game folder with this
 `binkw32.dll`. The DLL uses the static CRT and does not need VCRUNTIME140 or
 `api-ms-win-crt-*`. Copy `binkw32.pdb` too if you want readable crash dumps or
-coverage attribution. Optional configuration and logging work is done through
+coverage attribution (see `docs/crash-dumps.md` for WER LocalDumps). Optional configuration and logging work is done through
 `binkw32.ini` beside the DLL (see below).
 
 ## Tests
@@ -298,7 +298,7 @@ tests/                   GTest suites, fixtures, golden PCM, CTest scripts
 tools/                   Harness, comparison, fuzzing, benchmark, coverage tools
 third-party/             Optional game samples (see THIRD_PARTY_NOTICES.md)
 docs/                    ABI, architecture, module map, clean-room, benchmarks,
-                         FPU precision, audit tasks
+                         FPU precision, audit tasks, leak check, crash dumps
 ```
 
 `third-party/yuri_movie.bik`
