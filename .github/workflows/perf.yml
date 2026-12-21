@@ -8,6 +8,7 @@ on:
 env:
   BUILD_DIR: build
   THRESHOLD_FPS: "50"
+  THRESHOLD_DEBLOCK_US: "9000"
 
 jobs:
   bench:

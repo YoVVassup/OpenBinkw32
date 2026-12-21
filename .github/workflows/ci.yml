@@ -492,3 +492,49 @@ jobs:
           base: ""
           head: HEAD
           extra_args: --exclude-paths=.trufflehog-exclude-paths.txt
+
+  deblock-perf:
+    name: deblock-perf-msvc-x86
+    runs-on: windows-2022
+    env:
+      BUILD_DIR: build
+      DEBLOCK_THRESHOLD_US: "9000"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          lfs: true
+
+      - name: Configure
+        shell: bash
+        run: |
+          cmake -S . -B "$BUILD_DIR" -G "Visual Studio 17 2022" -A Win32 \n            -DBUILD_TESTS=OFF
+
+      - name: Build
+        shell: bash
+        run: cmake --build "$BUILD_DIR" --config Release --target openbinkw32 bench_hotpaths
+
+      - name: Run deblock benchmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$BUILD_DIR/Release/bench_hotpaths.exe" \n            "third-party/yuri_movie.bik" \n            "$BUILD_DIR/bin/Release/binkw32.dll" | tee deblock.txt
+          line=$(grep 'RESULT hotpath=deblock ' deblock.txt | head -1)
+          if [ -z "$line" ]; then
+            echo "ERROR: no deblock RESULT line"
+            exit 1
+          fi
+          us=$(echo "$line" | grep -o 'us_per_frame=[0-9.]*' | head -1 | cut -d= -f2)
+          if [ -z "$us" ]; then
+            echo "ERROR: could not parse us_per_frame"
+            exit 1
+          fi
+          echo "Measured deblock us_per_frame: $us (threshold: $DEBLOCK_THRESHOLD_US)"
+          python - "$us" "$DEBLOCK_THRESHOLD_US" <<'PY'
+          import sys
+          us = float(sys.argv[1])
+          thr = float(sys.argv[2])
+          if us > thr:
+              print(f"FAIL: {us:.2f} us > {thr:.2f} us threshold")
+              sys.exit(1)
+          print(f"PASS: {us:.2f} us <= {thr:.2f} us threshold")
+          PY
