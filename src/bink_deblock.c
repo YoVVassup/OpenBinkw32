@@ -16,25 +16,29 @@
 // Deblocking filter — smooth 8x8 block boundaries in YUV planes
 // ============================================================================
 
+void deblock_horizontal_scalar(uint8_t* plane, int stride, int width, int height, int thresh) {
+    for (int by = 0; by < height; by++) {
+        uint8_t* row = plane + by * stride;
+        for (int bx = 8; bx < width; bx += 8) {
+            int left = row[bx - 1];
+            int right = row[bx];
+            int diff = right - left;
+            if (abs(diff) > thresh) continue;
+            int a = (left * 3 + right + 2) >> 2;
+            int b = (left + right * 3 + 2) >> 2;
+            row[bx - 1] = (uint8_t)a;
+            row[bx] = (uint8_t)b;
+        }
+    }
+}
+
 static void deblock_plane_scalar(uint8_t* plane, int stride, int width, int height) {
     int passes = g_binkConfig.deblock_passes;
     int base = g_binkConfig.deblock_thresh;
     for (int pass = 0; pass < passes; pass++) {
         int thresh = base - pass * (base / passes);
         if (thresh < 3) thresh = 3;
-        for (int by = 0; by < height; by++) {
-            uint8_t* row = plane + by * stride;
-            for (int bx = 8; bx < width; bx += 8) {
-                int left = row[bx - 1];
-                int right = row[bx];
-                int diff = right - left;
-                if (abs(diff) > thresh) continue;
-                int a = (left * 3 + right + 2) >> 2;
-                int b = (left + right * 3 + 2) >> 2;
-                row[bx - 1] = (uint8_t)a;
-                row[bx] = (uint8_t)b;
-            }
-        }
+        deblock_horizontal_scalar(plane, stride, width, height, thresh);
         for (int by = 8; by < height; by += 8) {
             uint8_t* prev = plane + (by - 1) * stride;
             uint8_t* cur = plane + by * stride;
@@ -71,8 +75,8 @@ static void deblock_vertical_sse2(uint8_t* plane, int stride, int width, int hei
 
             __m128i diff_lo = _mm_sub_epi16(bot16_lo, top16_lo);
             __m128i diff_hi = _mm_sub_epi16(bot16_hi, top16_hi);
-            __m128i adiff_lo = _mm_sub_epi16(_mm_xor_si128(diff_lo, _mm_srai_epi16(diff_lo, 15)), _mm_srai_epi16(diff_lo, 15));
-            __m128i adiff_hi = _mm_sub_epi16(_mm_xor_si128(diff_hi, _mm_srai_epi16(diff_hi, 15)), _mm_srai_epi16(diff_hi, 15));
+            __m128i adiff_lo = _mm_sub_epi16(_mm_max_epi16(diff_lo, _mm_setzero_si128()), _mm_min_epi16(diff_lo, _mm_setzero_si128()));
+            __m128i adiff_hi = _mm_sub_epi16(_mm_max_epi16(diff_hi, _mm_setzero_si128()), _mm_min_epi16(diff_hi, _mm_setzero_si128()));
             __m128i skip_lo = _mm_cmpgt_epi16(adiff_lo, t);
             __m128i skip_hi = _mm_cmpgt_epi16(adiff_hi, t);
 
@@ -110,20 +114,8 @@ static void deblock_plane_sse2(uint8_t* plane, int stride, int width, int height
     for (int pass = 0; pass < passes; pass++) {
         int thresh = base - pass * (base / passes);
         if (thresh < 3) thresh = 3;
-        // horizontal boundaries (scalar: strided access)
-        for (int by = 0; by < height; by++) {
-            uint8_t* row = plane + by * stride;
-            for (int bx = 8; bx < width; bx += 8) {
-                int left = row[bx - 1];
-                int right = row[bx];
-                int diff = right - left;
-                if (abs(diff) > thresh) continue;
-                int a = (left * 3 + right + 2) >> 2;
-                int b = (left + right * 3 + 2) >> 2;
-                row[bx - 1] = (uint8_t)a;
-                row[bx] = (uint8_t)b;
-            }
-        }
+        // horizontal boundaries (strided; scalar)
+        deblock_horizontal_scalar(plane, stride, width, height, thresh);
         deblock_vertical_sse2(plane, stride, width, height, thresh);
     }
 }
