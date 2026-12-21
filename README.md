@@ -139,7 +139,8 @@ ctest --test-dir build-asan -C Release --output-on-failure `
 Under ASan the two `HugeHeight*` tests are skipped because a 32-bit process
 cannot reserve their multi-gigabyte shadow-memory requests. LeakSanitizer
 (`detect_leaks`) is not supported by MSVC ASan on Win32; leaks are checked by
-allocation counters in the tests (`g_alloc_live`, `g_wave_alloc_live`).
+allocation counters in the tests (`g_alloc_live`, `g_wave_alloc_live`) and by
+the Dr. Memory `leak-check` CI job (see `docs/leak-check.md`).
 
 `tools\ci.ps1` runs the Release phase and the ASan gate locally:
 
@@ -205,7 +206,7 @@ container metadata.
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| `.github/workflows/ci.yml` | Push to `master`, pull request | Build Release with pinned FFmpeg 7.1 and run full CTest (`build-test`); Release ASan build and tests (`asan`); clang-cl libFuzzer container run (`libfuzzer`); Debug fuzz smoke on committed fixtures (`fuzz-smoke`). |
+| `.github/workflows/ci.yml` | Push to `master`, pull request | Build Release with pinned FFmpeg 7.1 and run full CTest (`build-test`); Release ASan build and tests (`asan`); clang-cl libFuzzer container run (`libfuzzer`); Debug fuzz smoke on committed fixtures (`fuzz-smoke`); Dr. Memory leak check of open/close (`leak-check`). |
 | `.github/workflows/oracle.yml` | Push, PR, weekly Monday 03:00 UTC, manual | With `BINK_ORIG_DLL_URL`: builds `cmp8`/`audio_diff` and runs the three oracle CTest tests on push/PR. On schedule and manual runs it also runs `cmp8` and `audio_diff` over `third-party/*.bik`, `tests/fixtures/bik_alpha_real.bik`, `tests/fixtures/red_alert_movie.bik`, the generated 2-track fixture, and `.bik` files from an optional zip at `BINK_CORPUS_URL`. Logs are uploaded as `parity-results`. Without the secret it skips green. |
 | `.github/workflows/perf.yml` | Weekly Monday 03:00 UTC, manual | Benchmarks `bench_decode` on `third-party/yuri_movie.bik` (252 frames, surface 10) and fails below 50 fps. |
 | `.github/workflows/fuzz-campaign.yml` | Weekly Sunday 04:00 UTC, manual | Builds Release with ASan and runs 2000 container iterations, 200000 bitstream iterations, 200000 Huffman iterations, 50 audio-coefficient iterations and 100 audio-decode iterations. The log is uploaded as `fuzz-campaign` (`fuzz-logs/campaign.log`). |

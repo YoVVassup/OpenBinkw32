@@ -62,6 +62,9 @@ the snapshot and the open items when work lands.
   `fuzz-campaign` artifact.
 - The local ASan gate covers the sanitizer-relevant test binaries and expects no
   sanitizer findings.
+- `ci.yml` runs `bink_leak_check` (repeated open/close of committed fixtures)
+  under Dr. Memory in the `leak-check` job; usage and policy are in
+  `docs/leak-check.md`.
 
 ### Performance
 
@@ -83,7 +86,7 @@ the snapshot and the open items when work lands.
 - Documentation includes bilingual `README.md` / `README.ru.md`, `CONTRIBUTING.md`,
   `docs/abi.md` (83 exports), `docs/architecture.md`, `docs/MODULE_MAP.md`,
   `docs/clean-room.md`, `docs/provenance-review.md`, `docs/benchmarks.md`,
-  `docs/fpu-precision.md` and `docs/audit_tasks.md`.
+  `docs/fpu-precision.md`, `docs/leak-check.md` and `docs/audit_tasks.md`.
 - License is MIT; third-party provenance and terms are in `docs/clean-room.md`.
 
 ## Open follow-ups

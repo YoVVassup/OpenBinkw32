@@ -98,7 +98,7 @@ ctest --test-dir build-asan -C Release --output-on-failure `
   -R "^(openbinkw32_tests|openbinkw32_apitests|openbinkw32_realtests|openbinkw32_nolat|openbinkw32_csrace)$"
 ```
 
-在 ASan 下，两个 `HugeHeight*` 测试会跳过，因为 32 位进程无法保留其多 GB 的 shadow 内存。LeakSanitizer（`detect_leaks`）不被 Win32 上的 MSVC ASan 支持；泄漏通过测试中的分配计数器检查（`g_alloc_live`、`g_wave_alloc_live`）。
+在 ASan 下，两个 `HugeHeight*` 测试会跳过，因为 32 位进程无法保留其多 GB 的 shadow 内存。LeakSanitizer（`detect_leaks`）不被 Win32 上的 MSVC ASan 支持；泄漏通过测试中的分配计数器（`g_alloc_live`、`g_wave_alloc_live`）和 Dr. Memory 的 `leak-check` CI job 检查（见 `docs/leak-check.md`）。
 
 `tools\ci.ps1` 在本地运行 Release 阶段和 ASan 门禁：
 
@@ -139,7 +139,7 @@ cmake --build build --config Release --target cmp8 audio_diff
 
 | 工作流 | 触发 | 作用 |
 |---|---|---|
-| `.github/workflows/ci.yml` | push 到 `master`、pull request | 使用固定的 FFmpeg 7.1 构建 Release 并运行完整 CTest（`build-test`）；Release ASan 构建和测试（`asan`）；clang-cl libFuzzer 容器运行（`libfuzzer`）；提交的 fixture 上的 Debug fuzz smoke（`fuzz-smoke`）。 |
+| `.github/workflows/ci.yml` | push 到 `master`、pull request | 使用固定的 FFmpeg 7.1 构建 Release 并运行完整 CTest（`build-test`）；Release ASan 构建和测试（`asan`）；clang-cl libFuzzer 容器运行（`libfuzzer`）；提交的 fixture 上的 Debug fuzz smoke（`fuzz-smoke`）；Dr. Memory open/close 泄漏检查（`leak-check`）。 |
 | `.github/workflows/oracle.yml` | Push、PR、每周一 03:00 UTC、手动 | 在设置 `BINK_ORIG_DLL_URL` 时构建 `cmp8`/`audio_diff`，并在 push/PR 上运行三个 oracle CTest 测试。在计划和手动运行中，还对 `third-party/*.bik`、`tests/fixtures/bik_alpha_real.bik`、`tests/fixtures/red_alert_movie.bik`、生成的 2 轨道 fixture，以及 `BINK_CORPUS_URL` 提供的可选 zip 中的 `.bik` 运行 `cmp8` 和 `audio_diff`。日志作为 `parity-results` 上传。没有 secret 时跳过并保持绿色。 |
 | `.github/workflows/perf.yml` | 每周一 03:00 UTC、手动 | 在 `third-party/yuri_movie.bik` 上对 `bench_decode` 做基准（252 帧，surface 10），低于 50 fps 失败。 |
 | `.github/workflows/fuzz-campaign.yml` | 每周日 04:00 UTC、手动 | 构建带 ASan 的 Release，并运行 2000 次容器迭代、200000 次位流迭代、200000 次 Huffman 迭代、50 次音频系数迭代和 100 次音频解码迭代。日志写入 `fuzz-logs/campaign.log` 并作为 `fuzz-campaign` 上传。 |

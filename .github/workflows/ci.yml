@@ -137,6 +137,69 @@ jobs:
             build/Release/*.dll
           if-no-files-found: ignore
 
+  # Leak detection: Dr. Memory over the bink_leak_check open/close workload.
+  # LSan is not supported by MSVC ASan on Win32 and the in-test allocator
+  # counters only see hooked allocations; Dr. Memory also tracks CRT/HeapAlloc
+  # and handles. Pinned build + checksum, policy: docs/leak-check.md.
+  leak-check:
+    name: leak-check (Dr. Memory)
+    runs-on: windows-2022
+    env:
+      DRMEMORY_VERSION: 2.6.20434
+      DRMEMORY_SHA256: ED9C0E3F1BDB7F8DB1ADC13531493FB1C451E15F375638592C01D8837825A73A
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          lfs: true
+
+      - name: Configure
+        shell: bash
+        run: |
+          cmake -S . -B "$BUILD_DIR" -G "Visual Studio 17 2022" -A Win32 \
+            -DBUILD_TESTS=OFF
+
+      - name: Build DLL and leak-check workload
+        shell: bash
+        run: cmake --build "$BUILD_DIR" --config Release --target bink_leak_check --parallel
+
+      - name: Download Dr. Memory (pinned)
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP "DrMemory-Windows-$env:DRMEMORY_VERSION.zip"
+          $url = "https://github.com/DynamoRIO/drmemory/releases/download/cronbuild-$env:DRMEMORY_VERSION/DrMemory-Windows-$env:DRMEMORY_VERSION.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $env:DRMEMORY_SHA256.ToLowerInvariant()) {
+            throw "Dr. Memory zip checksum $hash does not match $env:DRMEMORY_SHA256"
+          }
+          Expand-Archive -Path $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'drmemory') -Force
+
+      - name: Run open/close leak check
+        shell: bash
+        run: |
+          set -euo pipefail
+          DRM="$RUNNER_TEMP/drmemory/DrMemory-Windows-$DRMEMORY_VERSION/bin64/drmemory.exe"
+          [ -f "$DRM" ] || { echo "::error::missing $DRM"; exit 1; }
+          python tools/check_drmemory.py --drmemory "$DRM" \
+            --logdir "$RUNNER_TEMP/drmemory-logs" -- \
+            "$BUILD_DIR/Release/bink_leak_check.exe" \
+            tests/fixtures/bik_gray_flag.bik \
+            tests/fixtures/red_alert_movie.bik \
+            tests/fixtures/bik_alpha_real.bik \
+            tests/fixtures/ra2.bik \
+            tests/fixtures/bik_malformed_truncated.bik \
+            tests/fixtures/bik_malformed_zero_frames.bik \
+            tests/fixtures/bik_malformed_huge_largest.bik \
+            tests/fixtures/bik_malformed_huge_tracks.bik
+
+      - name: Upload leak-check results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: drmemory-leak-check
+          path: ${{ runner.temp }}/drmemory-logs
+          if-no-files-found: ignore
+
   # libFuzzer harness for the container parser (clang only).
   libfuzzer:
     name: libfuzzer (windows)

@@ -234,6 +234,14 @@ target_link_options(test_bink_player PRIVATE
 add_executable(test_dll_api tools/harness/test_dll_api.cpp)
 target_link_libraries(test_dll_api PRIVATE kernel32)
 
+# Open/close workload for external leak detectors (Dr. Memory). Run through
+# tools/check_drmemory.py, see docs/leak-check.md. Loads binkw32.dll itself,
+# so it needs the freshly built DLL next to it (copy loop below).
+add_executable(bink_leak_check tools/harness/bink_leak_check.c)
+target_compile_options(bink_leak_check PRIVATE /W3 /WX-)
+target_link_libraries(bink_leak_check PRIVATE kernel32)
+add_dependencies(bink_leak_check openbinkw32)
+
 # Byte-exact comparison harness vs the orig 1.0q DLL (64 flag/format combos).
 # Needs the proprietary orig DLL at runtime: pass its path as argv[3] or set
 # BINK_ORIG_DLL. Built unconditionally so `cmake --build` always provides it.
@@ -371,7 +379,7 @@ target_link_libraries(yuv_diff PRIVATE kernel32)
 # The PDB travels with it (via copy_if_exists.cmake, same as the test targets):
 # a coverage run over the harness can only map the DLL's src/ lines back to
 # source when binkw32.pdb sits beside the loaded module.
-foreach(tool test_bink_player test_dll_api fuzz)
+foreach(tool test_bink_player test_dll_api bink_leak_check fuzz)
     add_custom_command(TARGET ${tool} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             $<TARGET_FILE:openbinkw32>

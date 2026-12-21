@@ -141,7 +141,8 @@ ctest --test-dir build-asan -C Release --output-on-failure `
 Под ASan два теста `HugeHeight*` пропускаются: 32-битный процесс не может
 зарезервировать их многогигабайтную shadow-память. LeakSanitizer
 (`detect_leaks`) не поддерживается MSVC ASan на Win32; утечки проверяют
-счётчики аллокаций в тестах (`g_alloc_live`, `g_wave_alloc_live`).
+счётчики аллокаций в тестах (`g_alloc_live`, `g_wave_alloc_live`) и CI job
+`leak-check` под Dr. Memory (см. `docs/leak-check.md`).
 
 Локальный скрипт `tools\ci.ps1` запускает Release-фазу и ASan-гейт:
 
@@ -204,7 +205,7 @@ CTest и проверяет, что обе дорожки декодируютс
 
 | Workflow | Запуск | Что делает |
 |---|---|---|
-| `.github/workflows/ci.yml` | Push в `master`, pull request | Release-сборка с закреплённым FFmpeg 7.1 и полный CTest (`build-test`); Release ASan и тесты (`asan`); libFuzzer-прогон контейнера clang-cl (`libfuzzer`); Debug fuzz smoke на закоммиченных фикстурах (`fuzz-smoke`). |
+| `.github/workflows/ci.yml` | Push в `master`, pull request | Release-сборка с закреплённым FFmpeg 7.1 и полный CTest (`build-test`); Release ASan и тесты (`asan`); libFuzzer-прогон контейнера clang-cl (`libfuzzer`); Debug fuzz smoke на закоммиченных фикстурах (`fuzz-smoke`); проверка утечек при open/close под Dr. Memory (`leak-check`). |
 | `.github/workflows/oracle.yml` | Push, PR, еженедельно в понедельник 03:00 UTC, вручную | При заданном `BINK_ORIG_DLL_URL` собирает `cmp8`/`audio_diff` и запускает три oracle-теста CTest на push/PR. По расписанию и вручную также гоняет `cmp8` и `audio_diff` по `third-party/*.bik`, `tests/fixtures/bik_alpha_real.bik`, `tests/fixtures/red_alert_movie.bik`, сгенерированной 2-track фикстуре и `.bik` из опционального zip-архива `BINK_CORPUS_URL`. Лог загружается артефактом `parity-results`. Без секрета job пропускается. |
 | `.github/workflows/perf.yml` | Еженедельно в понедельник 03:00 UTC, вручную | Бенчмарк `bench_decode` на `third-party/yuri_movie.bik` (252 кадра, surface 10) с порогом 50 fps. |
 | `.github/workflows/fuzz-campaign.yml` | Еженедельно в воскресенье 04:00 UTC, вручную | Release-сборка с ASan и длинная кампания: 2000 итераций контейнера, по 200000 итераций битстрима и Huffman, 50 итераций аудио-коэффициентов и 100 итераций аудио-декода. Лог пишется в `fuzz-logs/campaign.log` и загружается артефактом `fuzz-campaign`. |
