@@ -17,6 +17,10 @@
 #include "../include/binkw32.h"
 #include "../include/bink_config.h"
 
+extern "C" void* g_devOpen;
+extern "C" s32 g_soundOpenCount;
+extern "C" void* g_soundSysFunc;
+
 #ifndef BINK_TEST_FIXTURE_DIR
 #define BINK_TEST_FIXTURE_DIR ""
 #endif
@@ -40,6 +44,9 @@ static int RunGolden(const char* path, int surface, int bpp, int maxFrames,
     fclose(probe);
 
     BinkConfig savedCfg = g_binkConfig;
+    g_devOpen = NULL;
+    g_soundOpenCount = 0;
+    g_soundSysFunc = NULL;
     strcpy_s(g_binkConfig.blit_mode, "10q");
     g_binkConfig.deblocking = 0;
 

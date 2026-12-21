@@ -42,10 +42,6 @@ static const uint8_t rle_length_tab[16] = {
     2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 32, 64
 };
 
-// Upper bound on blocks decoded from one packet; also caps the pre-sized
-// accumulator.
-#define BINK_AUDIO_MAX_BLOCKS 256
-
 // Debug: BINK_QDBG=1 dumps the exact pre-rounding product of the RDFT
 // float->s16 quantisation, so boundary-rounding differences vs orig can
 // be localised. Off by default (one getenv, once).
