@@ -71,8 +71,8 @@ static void deblock_vertical_sse2(uint8_t* plane, int stride, int width, int hei
 
             __m128i diff_lo = _mm_sub_epi16(bot16_lo, top16_lo);
             __m128i diff_hi = _mm_sub_epi16(bot16_hi, top16_hi);
-            __m128i adiff_lo = _mm_abs_epi16(diff_lo);
-            __m128i adiff_hi = _mm_abs_epi16(diff_hi);
+            __m128i adiff_lo = _mm_sub_epi16(_mm_xor_si128(diff_lo, _mm_srai_epi16(diff_lo, 15)), _mm_srai_epi16(diff_lo, 15));
+            __m128i adiff_hi = _mm_sub_epi16(_mm_xor_si128(diff_hi, _mm_srai_epi16(diff_hi, 15)), _mm_srai_epi16(diff_hi, 15));
             __m128i skip_lo = _mm_cmpgt_epi16(adiff_lo, t);
             __m128i skip_hi = _mm_cmpgt_epi16(adiff_hi, t);
 
