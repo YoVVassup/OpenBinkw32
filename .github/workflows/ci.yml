@@ -99,7 +99,7 @@ jobs:
           ASAN_OPTIONS: abort_on_error=1
         run: |
           ctest --test-dir "$BUILD_DIR" -C Release --output-on-failure \
-            -R "^(openbinkw32_tests|openbinkw32_apitests|openbinkw32_nolat|openbinkw32_csrace|openbinkw32_miles|test_dll_api|test_bink_player|audio_crosscheck_.*)$"
+            -R "^(openbinkw32_tests|openbinkw32_apitests|openbinkw32_nolat|openbinkw32_csrace|openbinkw32_miles|openbinkw32_simdtest|test_dll_api|test_bink_player|audio_crosscheck_.*)$"
 
       - name: Fuzz modes (ASan)
         shell: bash

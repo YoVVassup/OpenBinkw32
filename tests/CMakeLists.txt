@@ -432,3 +432,31 @@ set_source_files_properties(
     ${CMAKE_SOURCE_DIR}/src/bink_deblock_avx2.c
     PROPERTIES COMPILE_OPTIONS "$<$<C_COMPILER_ID:Clang>:-mavx2>;$<$<C_COMPILER_ID:MSVC>:/arch:AVX2>"
 )
+
+# =============================================================================
+# Target 9: full-DLL SIMD parity — loads the built DLL once per simd= tier in
+# a fresh temp folder with its own binkw32.ini, then compares frame hashes.
+# =============================================================================
+add_executable(openbinkw32_simdtest test_simd_parity.cpp)
+target_include_directories(openbinkw32_simdtest PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(openbinkw32_simdtest PRIVATE
+    _CRT_SECURE_NO_WARNINGS
+    "BINK_TEST_FIXTURE_DIR=\"${CMAKE_SOURCE_DIR}/tests/fixtures\""
+    "BINK_TEST_THIRD_PARTY_DIR=\"${CMAKE_SOURCE_DIR}/third-party\""
+)
+target_compile_options(openbinkw32_simdtest PRIVATE /W3 /WX-)
+target_link_libraries(openbinkw32_simdtest PRIVATE GTest::gtest_main kernel32)
+add_dependencies(openbinkw32_simdtest openbinkw32)
+bink_release_symbols(openbinkw32_simdtest)
+bink_copy_asan_runtime(openbinkw32_simdtest)
+add_test(NAME openbinkw32_simdtest COMMAND openbinkw32_simdtest)
+add_custom_command(TARGET openbinkw32_simdtest POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:openbinkw32>
+        $<TARGET_FILE_DIR:openbinkw32_simdtest>/binkw32.dll
+    COMMAND ${CMAKE_COMMAND}
+        "-DSRC=$<TARGET_PDB_FILE:openbinkw32>"
+        "-DDST=$<TARGET_FILE_DIR:openbinkw32_simdtest>/binkw32.pdb"
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/copy_if_exists.cmake
+    COMMENT "Copying binkw32.dll (+pdb) to SIMD parity test directory"
+)
