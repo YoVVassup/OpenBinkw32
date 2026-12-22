@@ -507,7 +507,8 @@ jobs:
       - name: Configure
         shell: bash
         run: |
-          cmake -S . -B "$BUILD_DIR" -G "Visual Studio 17 2022" -A Win32 \n            -DBUILD_TESTS=OFF
+          cmake -S . -B "$BUILD_DIR" -G "Visual Studio 17 2022" -A Win32 \
+            -DBUILD_TESTS=OFF
 
       - name: Build
         shell: bash
@@ -517,7 +518,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          "$BUILD_DIR/Release/bench_hotpaths.exe" \n            "third-party/yuri_movie.bik" \n            "$BUILD_DIR/bin/Release/binkw32.dll" | tee deblock.txt
+          "$BUILD_DIR/Release/bench_hotpaths.exe" \
+            "third-party/yuri_movie.bik" \
+            "$BUILD_DIR/bin/Release/binkw32.dll" | tee deblock.txt
           line=$(grep 'RESULT hotpath=deblock ' deblock.txt | head -1)
           if [ -z "$line" ]; then
             echo "ERROR: no deblock RESULT line"
