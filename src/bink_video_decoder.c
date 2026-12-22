@@ -1467,7 +1467,7 @@ static void bink_idct_col_sse2(int *temp, const int32_t *block, int c0)
     acc = _mm_or_si128(acc, s[6]);
     acc = _mm_or_si128(acc, s[7]);
     zero = _mm_setzero_si128();
-    if (_mm_movemask_epi8(_mm_cmpeq_epi32(acc, zero)) == 0xF) {
+    if (_mm_movemask_epi8(_mm_cmpeq_epi32(acc, zero)) == 0xFFFF) {
         for (k = 0; k < 8; k++)
             d[k] = s[0];
     } else {

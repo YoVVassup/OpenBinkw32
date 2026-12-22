@@ -939,6 +939,21 @@ TEST(VideoDecoder, IdctSse2MatchesScalarOnRandomBlocks) {
     int32_t block[64];
     int iter, mode, si, i, j;
 
+    // Zero-AC shortcut edge case: in each 4-column group only the first
+    // column has zero AC, the other three have AC. The old mask check
+    // treated that as "all four zero" and dropped the AC columns.
+    for (i = 0; i < 64; i++) block[i] = 0;
+    block[8 + 1] = 1000; block[8 + 2] = -700; block[8 + 3] = 300;
+    block[8 + 5] = 1000; block[8 + 6] = -700; block[8 + 7] = 300;
+    for (i = 0; i < 8 * 8 + 16; i++)
+        ref[i] = got[i] = (uint8_t)idct_next();
+    bink_idct_put_scalar(ref, 8, block);
+    bink_idct_put_sse2(got, 8, block);
+    for (i = 0; i < 8; i++)
+        for (j = 0; j < 8; j++)
+            ASSERT_EQ(ref[i * 8 + j], got[i * 8 + j])
+                << "edge pos=(" << i << "," << j << ")";
+
     for (iter = 0; iter < 4000; iter++) {
         mode = iter % 4;
         FillIdctBlock(block, mode);
