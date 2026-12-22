@@ -1559,57 +1559,61 @@ TEST(BinkDeblock, SimdMatchesScalarOnRandomPlanes) {
     unsigned int seed = 0xDEB10C0u;
     int widths[] = {7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257};
     int heights[] = {8, 16, 24, 32, 64};
+    int pads[] = {0, 1, 13, 32, 64};
     for (int wi = 0; wi < (int)(sizeof(widths)/sizeof(widths[0])); wi++) {
         for (int hi = 0; hi < (int)(sizeof(heights)/sizeof(heights[0])); hi++) {
-            int w = widths[wi];
-            int h = heights[hi];
-            if (h < 8) h = 8;
-            std::vector<u8> a((size_t)w*h), b((size_t)w*h);
-            for (size_t i = 0; i < a.size(); i++) {
-                seed = seed * 1664525u + 1013904223u;
-                a[i] = b[i] = (u8)(seed >> 24);
-            }
-            g_binkConfig.deblock_passes = 2;
-            g_binkConfig.deblock_thresh = 12;
-            // scalar reference
-            {
-                int passes = g_binkConfig.deblock_passes;
-                int base = g_binkConfig.deblock_thresh;
-                for (int pass = 0; pass < passes; pass++) {
-                    int thresh = base - pass * (base / passes);
-                    if (thresh < 3) thresh = 3;
-                    for (int by = 0; by < h; by++) {
-                        u8* row = a.data() + by * w;
-                        for (int bx = 8; bx < w; bx += 8) {
-                            int left = row[bx-1];
-                            int right = row[bx];
-                            int diff = right - left;
-                            if (abs(diff) > thresh) continue;
-                            int aa = (left*3 + right + 2) >> 2;
-                            int bb = (left + right*3 + 2) >> 2;
-                            row[bx-1] = (u8)aa;
-                            row[bx] = (u8)bb;
+            for (int pi = 0; pi < (int)(sizeof(pads)/sizeof(pads[0])); pi++) {
+                int w = widths[wi];
+                int h = heights[hi];
+                int stride = w + pads[pi];
+                if (h < 8) h = 8;
+                std::vector<u8> a((size_t)stride*h), b((size_t)stride*h);
+                for (size_t i = 0; i < a.size(); i++) {
+                    seed = seed * 1664525u + 1013904223u;
+                    a[i] = b[i] = (u8)(seed >> 24);
+                }
+                g_binkConfig.deblock_passes = 2;
+                g_binkConfig.deblock_thresh = 12;
+                // scalar reference
+                {
+                    int passes = g_binkConfig.deblock_passes;
+                    int base = g_binkConfig.deblock_thresh;
+                    for (int pass = 0; pass < passes; pass++) {
+                        int thresh = base - pass * (base / passes);
+                        if (thresh < 3) thresh = 3;
+                        for (int by = 0; by < h; by++) {
+                            u8* row = a.data() + by * stride;
+                            for (int bx = 8; bx < w; bx += 8) {
+                                int left = row[bx-1];
+                                int right = row[bx];
+                                int diff = right - left;
+                                if (abs(diff) > thresh) continue;
+                                int aa = (left*3 + right + 2) >> 2;
+                                int bb = (left + right*3 + 2) >> 2;
+                                row[bx-1] = (u8)aa;
+                                row[bx] = (u8)bb;
+                            }
                         }
-                    }
-                    for (int by = 8; by < h; by += 8) {
-                        u8* prev = a.data() + (by-1)*w;
-                        u8* cur = a.data() + by*w;
-                        for (int bx = 0; bx < w; bx++) {
-                            int top = prev[bx];
-                            int bottom = cur[bx];
-                            int diff = bottom - top;
-                            if (abs(diff) > thresh) continue;
-                            int aa = (top*3 + bottom + 2) >> 2;
-                            int bb = (top + bottom*3 + 2) >> 2;
-                            prev[bx] = (u8)aa;
-                            cur[bx] = (u8)bb;
+                        for (int by = 8; by < h; by += 8) {
+                            u8* prev = a.data() + (by-1)*stride;
+                            u8* cur = a.data() + by*stride;
+                            for (int bx = 0; bx < w; bx++) {
+                                int top = prev[bx];
+                                int bottom = cur[bx];
+                                int diff = bottom - top;
+                                if (abs(diff) > thresh) continue;
+                                int aa = (top*3 + bottom + 2) >> 2;
+                                int bb = (top + bottom*3 + 2) >> 2;
+                                prev[bx] = (u8)aa;
+                                cur[bx] = (u8)bb;
+                            }
                         }
                     }
                 }
-            }
-            deblock_plane(b.data(), w, w, h);
-            for (size_t i = 0; i < a.size(); i++) {
-                ASSERT_EQ(a[i], b[i]) << "w=" << w << " h=" << h << " i=" << i;
+                deblock_plane(b.data(), stride, w, h);
+                for (size_t i = 0; i < a.size(); i++) {
+                    ASSERT_EQ(a[i], b[i]) << "w=" << w << " h=" << h << " stride=" << stride << " i=" << i;
+                }
             }
         }
     }

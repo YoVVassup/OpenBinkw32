@@ -402,10 +402,24 @@ done:
 
 
 // ---------------------------------------------------------------------------
-// Horizontal deblock boundaries only
+// Horizontal deblock scalar baseline (the reference path used by SSE2)
 // ---------------------------------------------------------------------------
 
-static int bench_deblock_horizontal(void) {
+// Defined in src/bink_deblock.c. The real AVX2 horizontal path is measured
+// through the full deblock_plane benchmark above.
+extern void deblock_horizontal_scalar(uint8_t* plane, int stride, int width, int height, int thresh);
+
+static void run_horizontal_scalar(uint8_t* plane, int w, int h) {
+    int passes = g_binkConfig.deblock_passes;
+    int base = g_binkConfig.deblock_thresh;
+    for (int pass = 0; pass < passes; pass++) {
+        int thresh = base - pass * (base / passes);
+        if (thresh < 3) thresh = 3;
+        deblock_horizontal_scalar(plane, w, w, h, thresh);
+    }
+}
+
+static int bench_deblock_horizontal_scalar(void) {
     const int w = 1920, h = 1080;
     size_t size = (size_t)w * (size_t)h;
     uint8_t* plane = (uint8_t*)malloc(size);
@@ -416,51 +430,17 @@ static int bench_deblock_horizontal(void) {
     g_binkConfig.deblock_passes = 2;
     g_binkConfig.deblock_thresh = 12;
 
-    for (int i = 0; i < 5; i++) {
-        for (int pass = 0; pass < g_binkConfig.deblock_passes; pass++) {
-            int thresh = g_binkConfig.deblock_thresh - pass * (g_binkConfig.deblock_thresh / g_binkConfig.deblock_passes);
-            if (thresh < 3) thresh = 3;
-            for (int by = 0; by < h; by++) {
-                uint8_t* row = plane + (size_t)by * (size_t)w;
-                for (int bx = 8; bx < w; bx += 8) {
-                    int left = row[bx - 1];
-                    int right = row[bx];
-                    int diff = right - left;
-                    if (abs(diff) > thresh) continue;
-                    int a = (left * 3 + right + 2) >> 2;
-                    int b = (left + right * 3 + 2) >> 2;
-                    row[bx - 1] = (uint8_t)a;
-                    row[bx] = (uint8_t)b;
-                }
-            }
-        }
-    }
+    for (int i = 0; i < 5; i++)
+        run_horizontal_scalar(plane, w, h);
 
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&t0);
-    for (int i = 0; i < DEBLOCK_ITERS; i++) {
-        for (int pass = 0; pass < g_binkConfig.deblock_passes; pass++) {
-            int thresh = g_binkConfig.deblock_thresh - pass * (g_binkConfig.deblock_thresh / g_binkConfig.deblock_passes);
-            if (thresh < 3) thresh = 3;
-            for (int by = 0; by < h; by++) {
-                uint8_t* row = plane + (size_t)by * (size_t)w;
-                for (int bx = 8; bx < w; bx += 8) {
-                    int left = row[bx - 1];
-                    int right = row[bx];
-                    int diff = right - left;
-                    if (abs(diff) > thresh) continue;
-                    int a = (left * 3 + right + 2) >> 2;
-                    int b = (left + right * 3 + 2) >> 2;
-                    row[bx - 1] = (uint8_t)a;
-                    row[bx] = (uint8_t)b;
-                }
-            }
-        }
-    }
+    for (int i = 0; i < DEBLOCK_ITERS; i++)
+        run_horizontal_scalar(plane, w, h);
     QueryPerformanceCounter(&t1);
 
     double frameSec = sec_between(t0, t1, freq) / (double)DEBLOCK_ITERS;
-    printf("RESULT hotpath=deblock_horizontal width=%d height=%d passes=%d thresh=%d frames=%d "
+    printf("RESULT hotpath=deblock_horizontal_scalar width=%d height=%d passes=%d thresh=%d frames=%d "
            "us_per_frame=%.3f fps=%.2f\n",
            w, h, g_binkConfig.deblock_passes, g_binkConfig.deblock_thresh,
            DEBLOCK_ITERS, frameSec * 1e6, 1.0 / frameSec);
@@ -474,7 +454,7 @@ int main(int argc, char** argv) {
         printf("usage: %s <file.bik> <binkw32.dll>\n", argv[0]);
         return 2;
     }
-    if (!bench_deblock() || !bench_deblock_horizontal() ||
+    if (!bench_deblock() || !bench_deblock_horizontal_scalar() ||
         !bench_audio(argv[1]) || !bench_audio_dll(argv[1], argv[2]))
         return 1;
     return 0;
