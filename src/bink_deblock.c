@@ -163,15 +163,18 @@ static int has_avx2(void) {
 
 void deblock_plane(uint8_t* plane, int stride, int width, int height) {
 #if BINK_X86
-    static volatile long deblock_mode = -1; // -1 unknown, 0 scalar, 1 sse2, 2 avx2
-    long mode = _InterlockedCompareExchange(&deblock_mode, -1, -1);
-    if (mode == -1) {
+    // Cached CPU capability: -1 unknown, 0 scalar, 1 sse2, 2 avx2.
+    // The ini simd= cap is applied on every call so it can force a slower
+    // tier (for example sse2) for testing without a rebuild.
+    static volatile long cpu_tier = -1;
+    long tier = _InterlockedCompareExchange(&cpu_tier, -1, -1);
+    if (tier == -1) {
         int detected = has_avx2() ? 2 : (has_sse2() ? 1 : 0);
-        _InterlockedCompareExchange(&deblock_mode, (long)detected, -1);
-        mode = _InterlockedCompareExchange(&deblock_mode, -1, -1);
+        _InterlockedCompareExchange(&cpu_tier, (long)detected, -1);
+        tier = _InterlockedCompareExchange(&cpu_tier, -1, -1);
     }
-    if (mode == 2) { deblock_plane_avx2(plane, stride, width, height); return; }
-    if (mode == 1) { deblock_plane_sse2(plane, stride, width, height); return; }
+    if (tier == 2 && bink_simd_allows(3)) { deblock_plane_avx2(plane, stride, width, height); return; }
+    if (tier >= 1 && bink_simd_allows(1)) { deblock_plane_sse2(plane, stride, width, height); return; }
 #endif
     deblock_plane_scalar(plane, stride, width, height);
 }
