@@ -152,7 +152,11 @@ static int HashWithMode(const char* file, int surface, int bpp, int maxFrames,
     return rc;
 }
 
-static void ExpectSimdParity(const char* dir, const char* name, int maxFrames) {
+// expected[0] = deblocking=0 hash, expected[1] = deblocking=1 hash.
+// Values match tools/compare/golden_hash.c on surface 565 for these frame
+// counts; pin them so all SIMD tiers drifting together is also a failure.
+static void ExpectSimdParity(const char* dir, const char* name, int maxFrames,
+                             const unsigned long long expected[2]) {
     char path[512];
     snprintf(path, sizeof(path), "%s/%s", dir, name);
     FILE* probe = fopen(path, "rb");
@@ -168,6 +172,10 @@ static void ExpectSimdParity(const char* dir, const char* name, int maxFrames) {
             ASSERT_EQ(rc, 0) << name << " deblocking=" << deblocking
                              << " simd=" << modes[m];
         }
+        EXPECT_EQ(hashes[0], expected[deblocking])
+            << name << " deblocking=" << deblocking
+            << " auto=0x" << std::hex << hashes[0]
+            << " expected=0x" << expected[deblocking];
         for (int m = 1; m < 4; m++) {
             EXPECT_EQ(hashes[0], hashes[m])
                 << name << " deblocking=" << deblocking
@@ -178,9 +186,17 @@ static void ExpectSimdParity(const char* dir, const char* name, int maxFrames) {
 }
 
 TEST(SimdParity, Ra2HashMatchesAcrossSimdTiers) {
-    ExpectSimdParity(BINK_TEST_FIXTURE_DIR, "ra2.bik", 60);
+    static const unsigned long long expected[2] = {
+        0xDEEAA4E0B786AC54ULL,  // deblocking=0
+        0xC23F8EE6CF559D00ULL,  // deblocking=1
+    };
+    ExpectSimdParity(BINK_TEST_FIXTURE_DIR, "ra2.bik", 60, expected);
 }
 
 TEST(SimdParity, YuriMovieHashMatchesAcrossSimdTiers) {
-    ExpectSimdParity(BINK_TEST_THIRD_PARTY_DIR, "yuri_movie.bik", 30);
+    static const unsigned long long expected[2] = {
+        0xF6F75EC2AFD36853ULL,  // deblocking=0
+        0xF6F75EC2AFD36853ULL,  // deblocking=1 (same on these 30 frames)
+    };
+    ExpectSimdParity(BINK_TEST_THIRD_PARTY_DIR, "yuri_movie.bik", 30, expected);
 }
