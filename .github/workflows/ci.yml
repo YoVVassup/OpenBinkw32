@@ -498,7 +498,7 @@ jobs:
     runs-on: windows-2022
     env:
       BUILD_DIR: build
-      DEBLOCK_THRESHOLD_US: "9000"
+      DEBLOCK_THRESHOLD_US: "2500"
     steps:
       - uses: actions/checkout@v5
         with:

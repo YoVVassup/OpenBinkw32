@@ -8,7 +8,7 @@ on:
 env:
   BUILD_DIR: build
   THRESHOLD_FPS: "50"
-  THRESHOLD_DEBLOCK_US: "9000"
+  THRESHOLD_DEBLOCK_US: "2500"
 
 jobs:
   bench:
@@ -58,6 +58,27 @@ jobs:
       - name: Run hot-path benchmark
         shell: bash
         run: |
+          set -euo pipefail
           "$BUILD_DIR/Release/bench_hotpaths.exe" \
             "third-party/yuri_movie.bik" \
-            "$BUILD_DIR/bin/Release/binkw32.dll"
+            "$BUILD_DIR/bin/Release/binkw32.dll" | tee hotpaths.txt
+          line=$(grep 'RESULT hotpath=deblock ' hotpaths.txt | head -1)
+          if [ -z "$line" ]; then
+            echo "ERROR: no deblock RESULT line"
+            exit 1
+          fi
+          us=$(echo "$line" | grep -o 'us_per_frame=[0-9.]*' | head -1 | cut -d= -f2)
+          if [ -z "$us" ]; then
+            echo "ERROR: could not parse us_per_frame"
+            exit 1
+          fi
+          echo "Measured deblock us_per_frame: $us (threshold: $THRESHOLD_DEBLOCK_US)"
+          python - "$us" "$THRESHOLD_DEBLOCK_US" <<'PY'
+          import sys
+          us = float(sys.argv[1])
+          thr = float(sys.argv[2])
+          if us > thr:
+              print(f"FAIL: {us:.2f} us > {thr:.2f} us threshold")
+              sys.exit(1)
+          print(f"PASS: {us:.2f} us <= {thr:.2f} us threshold")
+          PY
