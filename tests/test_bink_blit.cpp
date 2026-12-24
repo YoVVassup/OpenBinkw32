@@ -1359,6 +1359,106 @@ TEST(BinkBlit, Row565PositiveOffsetMatchesScalar) {
     }
 }
 
+TEST(BinkBlit, Row32PositiveOffsetMatchesScalar) {
+    unsigned int seed = 0x32EED123u;
+    int widths[] = {1, 7, 8, 9, 15, 16, 17, 31, 33};
+    int xoffs[] = {1, 7, 16, 37};
+    int revs[] = {0, 1};
+    u8 yLine[160], uLine[80], vLine[80];
+    u32 ref[256], sse[256], avx[256];
+
+    blit_init_tables();
+
+    for (int ri = 0; ri < 2; ++ri) {
+        ForceRbinvert(ri);
+        for (int rvi = 0; rvi < 2; ++rvi) {
+            int rev = revs[rvi];
+            for (int wi = 0; wi < (int)(sizeof(widths) / sizeof(widths[0])); ++wi) {
+                int w = widths[wi];
+                for (int xi = 0; xi < (int)(sizeof(xoffs) / sizeof(xoffs[0])); ++xi) {
+                    int x0 = xoffs[xi];
+                    int i;
+                    for (i = 0; i < w; ++i) {
+                        seed = seed * 1664525u + 1013904223u;
+                        yLine[i] = (u8)(seed >> 24);
+                    }
+                    for (i = 0; i < (w + 1) / 2; ++i) {
+                        seed = seed * 1664525u + 1013904223u;
+                        uLine[i] = (u8)(seed >> 24);
+                        seed = seed * 1664525u + 1013904223u;
+                        vLine[i] = (u8)(seed >> 24);
+                    }
+                    memset(ref, 0xCD, sizeof(ref));
+                    memset(sse, 0xCD, sizeof(sse));
+                    memset(avx, 0xCD, sizeof(avx));
+                    blit_row_32_tbl(yLine, uLine, vLine, ref, x0, w, rev);
+                    blit_row_32_sse2(yLine, uLine, vLine, sse, x0, w, rev);
+                    blit_row_32_avx2(yLine, uLine, vLine, avx, x0, w, rev);
+                    for (i = 0; i < 256; ++i) {
+                        ASSERT_EQ(ref[i], sse[i])
+                            << "sse rbinvert=" << ri << " reversed=" << rev
+                            << " w=" << w << " x0=" << x0 << " col=" << i;
+                        ASSERT_EQ(ref[i], avx[i])
+                            << "avx rbinvert=" << ri << " reversed=" << rev
+                            << " w=" << w << " x0=" << x0 << " col=" << i;
+                    }
+                }
+            }
+        }
+    }
+    ForceRbinvert(0);
+}
+
+TEST(BinkBlit, Row24PositiveOffsetMatchesScalar) {
+    unsigned int seed = 0x24EED123u;
+    int widths[] = {1, 7, 8, 9, 15, 16, 17, 31, 33};
+    int xoffs[] = {1, 7, 16, 37};
+    int revs[] = {0, 1};
+    u8 yLine[160], uLine[80], vLine[80];
+    u8 ref[256 * 3], sse[256 * 3], avx[256 * 3];
+
+    blit_init_tables();
+
+    for (int ri = 0; ri < 2; ++ri) {
+        ForceRbinvert(ri);
+        for (int rvi = 0; rvi < 2; ++rvi) {
+            int rev = revs[rvi];
+            for (int wi = 0; wi < (int)(sizeof(widths) / sizeof(widths[0])); ++wi) {
+                int w = widths[wi];
+                for (int xi = 0; xi < (int)(sizeof(xoffs) / sizeof(xoffs[0])); ++xi) {
+                    int x0 = xoffs[xi];
+                    int i;
+                    for (i = 0; i < w; ++i) {
+                        seed = seed * 1664525u + 1013904223u;
+                        yLine[i] = (u8)(seed >> 24);
+                    }
+                    for (i = 0; i < (w + 1) / 2; ++i) {
+                        seed = seed * 1664525u + 1013904223u;
+                        uLine[i] = (u8)(seed >> 24);
+                        seed = seed * 1664525u + 1013904223u;
+                        vLine[i] = (u8)(seed >> 24);
+                    }
+                    memset(ref, 0xCD, sizeof(ref));
+                    memset(sse, 0xCD, sizeof(sse));
+                    memset(avx, 0xCD, sizeof(avx));
+                    blit_row_24_tbl(yLine, uLine, vLine, ref, x0, w, rev);
+                    blit_row_24_sse2(yLine, uLine, vLine, sse, x0, w, rev);
+                    blit_row_24_avx2(yLine, uLine, vLine, avx, x0, w, rev);
+                    for (i = 0; i < (int)sizeof(ref); ++i) {
+                        ASSERT_EQ(ref[i], sse[i])
+                            << "sse rbinvert=" << ri << " reversed=" << rev
+                            << " w=" << w << " x0=" << x0 << " byte=" << i;
+                        ASSERT_EQ(ref[i], avx[i])
+                            << "avx rbinvert=" << ri << " reversed=" << rev
+                            << " w=" << w << " x0=" << x0 << " byte=" << i;
+                    }
+                }
+            }
+        }
+    }
+    ForceRbinvert(0);
+}
+
 TEST(BinkBlit, Sse2Row16MatchesScalarOnRandomData) {
     unsigned int seed = 0xBEEF16u;
     int widths[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129};

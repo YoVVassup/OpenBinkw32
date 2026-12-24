@@ -1151,8 +1151,7 @@ static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t blo
     int _dctOld;
 
     if (bink_bs_bits_left(bs) < 4) {
-        BINK_LOG( "  [dct-reason] bits_left<4 pos=%d (orig: continue)
-",
+        BINK_LOG( "  [dct-reason] bits_left<4 pos=%d (orig: continue)\n",
                 bink_bs_bits_read(bs));
         BINK_FFLUSH();
     }

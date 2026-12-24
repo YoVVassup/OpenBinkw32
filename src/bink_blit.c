@@ -693,11 +693,10 @@ BINK_NOINLINE void blit_row_32_sse2(const u8* yLine, const u8* u0, const u8* v0,
     const u8* vSrc = ri ? u0 : v0;
     const u8* uSrc = ri ? v0 : u0;
 
-    if (x0 < 0) {
+    if (x0 != 0) {
         blit_row_32_tbl(yLine, u0, v0, dstLine, x0, outW, reversed);
         return;
     }
-    dstLine += x0;
 
     for (; col + 8 <= outW; col += 8) {
         y_w = _mm_unpacklo_epi8(_mm_loadl_epi64((const __m128i*)(yLine + col)), zero);
@@ -824,11 +823,10 @@ void blit_row_32_avx2(const u8* yLine, const u8* u0, const u8* v0,
     const u8* vSrc = ri ? u0 : v0;
     const u8* uSrc = ri ? v0 : u0;
 
-    if (x0 < 0) {
+    if (x0 != 0) {
         blit_row_32_tbl(yLine, u0, v0, dstLine, x0, outW, reversed);
         return;
     }
-    dstLine += x0;
 
     for (; col + 16 <= outW; col += 16) {
         __m256i y_w = _mm256_cvtepu8_epi16(
@@ -985,11 +983,10 @@ BINK_NOINLINE void blit_row_24_sse2(const u8* yLine, const u8* u0, const u8* v0,
     const u8* vSrc = ri ? u0 : v0;
     const u8* uSrc = ri ? v0 : u0;
 
-    if (x0 < 0) {
+    if (x0 != 0) {
         blit_row_24_tbl(yLine, u0, v0, dstLine, x0, outW, reversed);
         return;
     }
-    dstLine += x0 * 3;
 
     for (; col + 8 <= outW; col += 8) {
         y_w = _mm_unpacklo_epi8(_mm_loadl_epi64((const __m128i*)(yLine + col)), zero);
@@ -1145,11 +1142,10 @@ void blit_row_24_avx2(const u8* yLine, const u8* u0, const u8* v0,
     const u8* vSrc = ri ? u0 : v0;
     const u8* uSrc = ri ? v0 : u0;
 
-    if (x0 < 0) {
+    if (x0 != 0) {
         blit_row_24_tbl(yLine, u0, v0, dstLine, x0, outW, reversed);
         return;
     }
-    dstLine += x0 * 3;
 
     for (; col + 16 <= outW; col += 16) {
         __m256i y_w = _mm256_cvtepu8_epi16(
