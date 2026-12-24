@@ -1,9 +1,11 @@
 // Decode-throughput benchmark for a Bink DLL (ours, or the orig 1.0q DLL).
 //
-// Usage: bench_decode <dll> <file.bik> [frames] [surface]
+// Usage: bench_decode <dll> <file.bik> [frames] [surface] [--nothreadedio]
 //   frames  default: all frames in the file
 //   surface default: 10 (BINKSURFACE565); 3=32bpp, 1=24bpp, 0=decode only
 //           (0 skips BinkCopyToBuffer, so the number is comparable to FFmpeg)
+//   --nothreadedio  add BINKNOTHREADEDIO: no background IO thread and no
+//           Sleep(1) pacing wait, for measuring pure frame work
 //
 // The loop runs at maximum speed: BinkWait is skipped, so the number is
 // decode + blit throughput, not playback rate. Run each DLL in its own
@@ -29,8 +31,18 @@ static int cmp_ll(const void* a, const void* b) {
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        printf("usage: %s <dll> <file.bik> [frames] [surface]\n", argv[0]);
+        printf("usage: %s <dll> <file.bik> [frames] [surface] [--nothreadedio]\n", argv[0]);
         return 2;
+    }
+
+    int noThreadedIo = 0;
+    for (int i = 5; i < argc; i++) {
+        if (strcmp(argv[i], "--nothreadedio") == 0) {
+            noThreadedIo = 1;
+        } else {
+            printf("usage: %s <dll> <file.bik> [frames] [surface] [--nothreadedio]\n", argv[0]);
+            return 2;
+        }
     }
 
     const char* dllPath = argv[1];
@@ -67,8 +79,10 @@ int main(int argc, char** argv) {
     fclose(fp);
 
     /* BINKNOSKIP forces every frame through BinkDoFrame; without it the
-       original DLL skips frames when BinkWait is not called. */
-    HBINK bink = BinkOpen(bikPath, 0x00080000u);
+       original DLL skips frames when BinkWait is not called. Optional
+       BINKNOTHREADEDIO avoids the background thread and the Sleep(1)
+       pacing wait in BinkDoFrame. */
+    HBINK bink = BinkOpen(bikPath, 0x00080000u | (noThreadedIo ? 0x08000000u : 0u));
     if (!bink) {
         printf("ERROR: BinkOpen failed\n");
         return 1;

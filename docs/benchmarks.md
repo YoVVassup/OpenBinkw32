@@ -27,6 +27,8 @@ Arguments:
 - `frames` — frame limit. Default: all frames.
 - `surface` — `10` = 565 (default), `3` = 32bpp, `1` = 24bpp,
   `0` = decode only (no blit).
+- `--nothreadedio` — optional trailing flag; adds `BINKNOTHREADEDIO` so no
+  background IO thread runs and `BinkDoFrame` has no `Sleep(1)` pacing wait.
 
 The last line is machine-readable:
 
@@ -232,6 +234,466 @@ The difference is below 0.2% on both files. This pass includes video decode, fil
 I/O and API calls, so it checks the full public frame path; the static `audio`
 rows above remain the audio-only reference.
 
+## Deblock share of full decode (2026-12-22)
+
+Measured on the same Intel Core i3-10100 / Windows 10 machine with the Win32
+Release build, `third-party/yuri_movie.bik`, 252 frames, AVX2 horizontal and
+vertical deblock paths active (`simd=auto`, `deblocking=1`, default passes=2,
+thresh=12). Each run used a copy of `binkw32.dll` with its own `binkw32.ini`
+and was repeated 3 times; medians below.
+
+- `bench_hotpaths` `hotpath=deblock` (synthetic 1080p Y+U+V): 0.874 ms/frame
+  (runs: 0.964, 0.830, 0.874 ms).
+- `bench_decode` (standard, threaded IO, surface 10): deblocking=0 median
+  3344.0 ms / 75.36 fps; deblocking=1 median 3420.1 ms / 73.68 fps. The wall
+  delta is 0.302 ms/frame (2.3%). Most frames include a `Sleep(1)` pacing wait,
+  so this wall delta does not show the pure deblock cost.
+- To remove the pacing wait, run `bench_decode` with `--nothreadedio`
+  (`BINKNOSKIP | BINKNOTHREADEDIO`) and use per-frame `median_ms`:
+  ```bash
+  build/Release/bench_decode.exe <dll-with-deblocking-ini> third-party/yuri_movie.bik 252 0 --nothreadedio
+  build/Release/bench_decode.exe <dll-with-deblocking-ini> third-party/yuri_movie.bik 252 10 --nothreadedio
+  ```
+  - surface 0 (decode only): 1.742 ms with deblocking off, 3.054 ms on; delta
+    1.312 ms/frame, 43.0% of the deblocking-on frame.
+  - surface 10 (decode + 565 blit): 4.449 ms off, 5.511 ms on; delta
+    1.062 ms/frame, 19.3% of the deblocking-on frame.
+
+The on/off delta covers the full-plane Y/U/V copy in `BinkDoFrame` plus the
+deblock pass. Standalone deblock is 0.874 ms, so the copy and surrounding
+overhead are about 0.2-0.4 ms per frame.
+
+When deblocking is enabled it is still a significant part of frame time. The
+full-plane copy is a large piece of its remaining cost, so deblock/copy remains
+a secondary optimization target for `deblocking=1`. When deblocking is off
+(the default), the filter has no cost, and default decode time belongs to
+bitstream, Huffman/VLC, motion compensation and IDCT; that is the next primary
+focus for default decode.
+
+## Default decode path profile before blit and copy changes (2026-12-24)
+
+Measured on 2026-12-24 on the same Intel Core i3-10100 / Windows 10 machine
+with the Win32 Release build, `third-party/yuri_movie.bik`, 252 frames,
+deblocking off (default), AVX2 enabled, `--nothreadedio`. The profile used
+Windows Performance Recorder CPU sampling (`wpr -start CPU -filemode`) and
+`xperf -i <trace> -symbols -a profile -detail`. To attribute code that
+`bink_decode_plane` normally inlines, a temporary build marked `copy_block8`,
+`bink_huff_value` and `read_residue` as `BINK_NOINLINE`; that source change was
+reverted and the normal DLL was rebuilt after the capture. Noinline call
+overhead makes the `copy_block8` and Huffman shares slightly high; use the
+shares to rank targets, not as exact limits.
+
+Samples: 5,255 for surface 10 (4 runs, decode + 565 blit, 46.90% in
+`blit_row_565_tbl`) and 3,726 for surface 0 (6 runs, decode only). The
+profiling build itself ran slower, so ms values are scaled to the normal
+Release build median of 5 runs: surface 10 = 4.636 ms/frame (213.9 fps),
+surface 0 = 1.766 ms/frame (557.6 fps). Percentages are of total sampled CPU
+time in the process.
+
+Category mapping:
+
+- **Bitstream**: `read_*` bundle, block-type, color, motion, DCT and residue
+  readers plus `bink_bs_read_bits`/`bink_bs_read_bit`, excluding Huffman decode.
+- **Huffman/VLC**: `bink_huff_value` (LUT fast path), `bink_huff_slow`,
+  `read_tree`.
+- **Motion compensation**: `copy_block8`, `scale_block`.
+- **IDCT**: `bink_idct_xf/add/put_avx2`, scalar stubs, `unquantize_dct_coeffs`.
+- **Blit**: all `blit_*` and `bink_blit_*` functions (surface 10 only).
+- **Other decode**: rest of `binkw32.dll`: `bink_decode_plane` body (block
+  dispatch, fills, patterns), `memset`/`memcpy`, audio, unnamed code.
+- **Other/system**: OS and driver time sampled in the process (ntoskrnl, ntdll,
+  file system, drivers).
+
+| Category | Decode only (surface 0) | ms/frame | Decode + 565 blit (surface 10) | ms/frame |
+|---|---:|---:|---:|---:|
+| Bitstream | 20.37% | 0.360 | 9.23% | 0.428 |
+| Huffman/VLC | 11.13% | 0.197 | 5.25% | 0.243 |
+| Motion compensation | 35.96% | 0.635 | 14.61% | 0.677 |
+| IDCT | 3.57% | 0.063 | 1.85% | 0.086 |
+| Blit | 0% | 0 | 56.24% | 2.607 |
+| Other decode | 20.33% | 0.359 | 8.62% | 0.400 |
+| Other/system | 8.02% | 0.142 | 3.93% | 0.182 |
+| Audio | 0.62% | 0.011 | 0.29% | 0.013 |
+
+Main functions (share of total sampled CPU time):
+
+| Function | Decode only | Decode + blit |
+|---|---:|---:|
+| `copy_block8` | 35.85% | 14.49% |
+| `bink_decode_plane` body | 17.57% | 7.28% |
+| `read_dct_coeffs` | 12.01% | 5.55% |
+| `bink_huff_value` | 7.64% | 3.69% |
+| `read_colors` | 2.18% | 0.95% |
+| `bink_bs_read_bits` | 1.66% | 0.72% |
+| `read_motion_values` | 1.53% | 0.49% |
+| `memset` (in DLL) | 1.21% | 0.59% |
+| `bink_idct_xf_avx2` | 0.99% | 0.44% |
+| `unquantize_dct_coeffs` | 0.94% | 0.40% |
+| `bink_idct_add_avx2` | 0.83% | 0.54% |
+| `bink_idct_put_avx2` | 0.65% | 0.30% |
+| `bink_huff_slow` | 3.38% | 1.43% |
+| `read_block_types` | 0.86% | 0.49% |
+| `read_channel_coeffs` | 0.85% | 0.42% |
+| `blit_row_565_tbl` | n/a | 46.90% |
+| `blit_row_565_avx2` | n/a | 4.70% |
+| `blit_yuv_to_rgb565` | n/a | 3.44% |
+| `blit_uv_row` | n/a | 0.51% |
+| `bink_blit_masked_cells` | n/a | 0.42% |
+| `blit_dispatch` | n/a | 0.19% |
+
+`read_residue` had no samples at this resolution, and `read_runs`/
+`read_patterns` were each below 0.25%.
+
+Findings:
+
+- Without blit, motion compensation is the largest part: `copy_block8` is
+  35.9% of decode-only time (about 0.64 ms/frame). It copies 8x8 blocks with
+  SSE2 8-byte row stores. This is the top decode target.
+- Bitstream parsing is next at 20.4% (about 0.36 ms/frame). `read_dct_coeffs`
+  alone is 12.0% (0.21 ms/frame).
+- The remaining `bink_decode_plane` body is 17.6% (about 0.31 ms/frame). It
+  holds block dispatch, fills and the pattern/residue path.
+- Huffman/VLC is 11.1% (about 0.20 ms/frame). The LUT fast path is 7.6% and the
+  slow path 3.4%.
+- IDCT is only 3.6% (about 0.06 ms/frame); the AVX2 paths already carry it.
+- With a 565 blit (surface 10), blit is 56.2% (about 2.6 ms/frame), while the
+  whole decode is about 43.8% (about 2.0 ms/frame). Almost all blit time is
+  `blit_row_565_tbl` (46.9%, about 2.2 ms/frame). `bink_blit_to_buffer` sends
+  clean dirty-map cells to `bink_blit_masked_cells`, which calls
+  `blit_row_565_avx2` per 16x16 cell; the AVX2 row function falls back to the
+  scalar table when `x0 != 0`, and cell x offsets are multiples of 16. So the
+  masked path pays the scalar row conversion on almost every cell.
+  `bink_blit_masked_cells` itself is only 0.42%.
+
+The default decode path has no deblock cost, so motion compensation and
+bitstream are the primary targets. For blit-inclusive throughput, the masked
+565 blit fallback is the largest cost by far.
+
+## Masked 565 blit AVX2 fix (2026-12-24)
+
+The profile above showed `blit_row_565_tbl` at 46.9% of total frame time.
+Cause: the masked blit path calls `blit_dispatch` per dirty 16x16 cell with
+`rx = cx * 16`, so `blit_yuv_to_rgb565` passes `x0 = x + rx > 0` to the row
+function. Both `blit_row_565_avx2` and `blit_row_565_sse2` fell back to the
+scalar `blit_row_565_tbl` whenever `x0 != 0`, so most masked cells used the
+table path.
+
+Fix: `blit_row_565_avx2` and `blit_row_565_sse2` now accept `x0 >= 0` and shift
+`dstLine` by `x0` before the SIMD loop. Negative `x0` (clipped row) still uses
+the scalar path, which skips destination columns before 0. The other row
+functions (16bpp formats, 24 and 32bpp) still use the scalar fallback for
+`x0 != 0`. The tables, rounding and output pixels are unchanged.
+
+Correctness: new test `BinkBlit.Row565PositiveOffsetMatchesScalar` compares
+`blit_row_565_tbl`, `blit_row_565_sse2` and `blit_row_565_avx2` for
+`x0 = 1, 7, 16, 37`, widths 1..33, color and grayscale, and checks that words
+outside `[x0, x0 + width)` are untouched. `BinkBlit.*`, `GoldenFramesTest.*`
+and `ScaleSwitch.*` all pass (62 tests).
+
+Measured with `bench_decode` on the same machine and build setup as the
+profile: `third-party/yuri_movie.bik`, 252 frames, surface 10, `--nothreadedio`,
+deblocking off (default), AVX2. Baseline and fixed DLLs were run interleaved
+in 5 pairs with the same `bench_decode.exe`; medians below.
+
+| DLL | median_ms | wall_ms | fps | p95_ms |
+|---|---:|---:|---:|---:|
+| Baseline (old fallback) | 4.935 | 1277.1 | 197.31 | 9.905 |
+| Fixed (AVX2 masked path) | 3.094 | 780.2 | 322.98 | 5.923 |
+| Change | -1.841 ms (-37.3%) | -496.9 ms (-38.9%) | +63.7% | -3.982 ms |
+
+Run ranges: baseline median_ms 4.440-5.071, fixed 3.040-3.546; baseline wall_ms
+1178.1-1335.4, fixed 755.4-871.4.
+
+Surface 0 (decode only, no blit) does not use this path; 3 runs with the fixed
+DLL gave median_ms 2.046 and 593.9 ms wall (424.4 fps).
+
+## Motion-copy optimization (2026-12-24)
+
+Profile context: the default decode profile above had `copy_block8` at 35.85%
+of decode-only CPU samples (`yuri_movie.bik`, 252 frames, surface 0,
+`--nothreadedio`, deblocking off, AVX2). The copy cost was about 0.5 ms/frame:
+a temporary no-op `copy_block8` build cut decode-only median from about
+1.83 ms to 1.30 ms; a store-only build took 1.51 ms, so source loads dominated.
+The function already compiles to `vmovq` load/store pairs. Micro-variants
+(load-all-then-store, next-line prefetch, AVX2 cached stores, non-temporal
+stores) gave no clear win or were not worth the extra code.
+
+Call counts (temporary counters, 252 frames): 10,786,350 copies = 42,803 per
+frame. Split: SKIP 9,856,662 (91.4%), MOTION 745,175, INTER 184,513, RESIDUE 0.
+A single 8x8 copy is optimal, but almost all calls are sequential SKIP blocks.
+
+Change (`src/bink_video_decoder.c`): in the `BINK_SKIP` case, check the next
+8 block-type bytes with one 64-bit compare (bounded by the bundle end,
+`min(cur_dec, data_end)`). Only when all 8 are SKIP (a run of at least 9
+blocks) call the out-of-line `copy_skip_blocks`, which scans the run once and
+copies it with one `memcpy` per row (`copy_skip_run`, width = blocks * 8).
+`copy_skip_blocks` stops the run at the row end (`bw`), so no row-width test is
+needed in the check. Shorter runs and single SKIP blocks keep the inline
+`copy_block8` path. To keep the check cheap on short runs, it runs only at a
+run start: when `bx > 0` and the previous block-type byte in the same row
+(`p[-2]`) is SKIP, the check is skipped. `bx == 0` always checks, because
+block-type bytes continue across rows in one bundle and a run can cross a row
+boundary.
+MOTION, RESIDUE and INTER paths are unchanged. The bytes written are the same
+as one `copy_block8` per block.
+
+Checks: `GoldenFramesTest.*`, `VideoDecoder.*`, `ScaleSwitch.*` and `BinkBlit.*`
+ran 102 tests, 102 passed, 1 skipped (pre-existing skip in
+`DecodePlaneRunPatternOverrunClampsToLastByte`). `golden_hash` on
+`yuri_movie.bik`, 252 frames, surface 10, gave the same hash for the baseline
+and the new DLL: `0xFEF074918C6211ED`.
+
+Performance: `bench_decode` on `third-party/yuri_movie.bik`, 252 frames,
+`--nothreadedio`, deblocking off, AVX2; baseline and new DLLs run interleaved,
+order shuffled each round, in 8 pairs per mode. Medians below.
+
+| Mode | DLL | median_ms | wall_ms | fps |
+|---|---|---:|---:|---:|
+| surface 0 (decode only) | baseline | 1.757 | 439.5 | 573.28 |
+| surface 0 (decode only) | new | 1.609 | 402.4 | 626.22 |
+| surface 0 change | | -8.5% | -8.5% | +9.2% |
+| surface 10 (decode + 565 blit) | baseline | 3.040 | 734.4 | 343.16 |
+| surface 10 (decode + 565 blit) | new | 2.894 | 700.1 | 360.08 |
+| surface 10 change | | -4.8% | -4.7% | +4.9% |
+
+The remaining copy cost is the real memory traffic of reading the previous
+plane and writing the current plane. Surface 10 gain is smaller in median_ms
+because blit dominates that mode.
+
+## Non-skip copy profile and fixture checks (2026-12-24)
+
+Profile of the remaining copy calls outside skip runs: `yuri_movie.bik`, 252
+frames, surface 0, `--nothreadedio`, deblocking off, AVX2. Temporary noinline
+wrappers replaced the `copy_block8` calls at the BINK_MOTION, BINK_RESIDUE and
+BINK_INTER sites; the 4-run WPR CPU traces (20 runs total, about 7,075
+samples) were summed. The motion wrapper had a distinct marker so identical
+code folding could not merge it into the other wrappers.
+
+- MOTION copy: 3.84% of decode-only samples (about 0.06 ms/frame), 745,175
+  calls = 2,957 per frame (6.9% of all copy calls).
+- INTER copy: 0.77% of decode-only samples (about 0.01 ms/frame), 184,513
+  calls = 732 per frame (1.7% of all copy calls).
+- RESIDUE copy: 0 calls.
+- Total copy outside skip runs: about 4.6% of decode-only CPU (about 0.07
+  ms/frame at the 1.609 ms/frame median above). Skip-run copy is now 17.1%
+  (`memcpy` 15.75% + `copy_skip_blocks` 1.36%), so non-skip copies are about
+  21% of the remaining copy cost. Per-call cost is about 21 ns motion and
+  17 ns inter; the samples are budgeted from a 1 kHz CPU sampler, so the
+  INTER share has the larger relative range.
+
+Fixture regression check: the first all-runs version (batch every run of 2+
+blocks with `memcpy`) reduced yuri decode time but slowed the other fixtures:
+shuffled A/B runs at 120 frames, surface 0 gave `bik_gray_flag.bik` median
+2.208 -> 2.332 ms (+5.6%) and `red_alert_movie.bik` 1.800 -> 1.850 ms (+2.8%).
+Cause: gray_flag averages only 3.4 skip blocks per run (4,020 runs/frame), so
+8 `memcpy` calls per short run cost more than the per-block 8-byte copies;
+red_alert has 16,288 skip blocks/frame but many short runs too. The long-run
+check above (batch only runs of 9+ blocks; short runs keep inline
+`copy_block8`) removes most of that cost.
+
+Run-start check follow-up: the first run-start check used only `p[-2] ==
+BINK_SKIP` to skip the check. This lost part of the yuri gain: block-type
+bytes continue across rows in one bundle, so a SKIP run that crosses a row
+boundary looked like a run interior at the new row (`bx == 0`). Adding the
+`bx == 0` exception fixed this.
+
+Simplified check and remaining overhead: the lookahead itself costs about
+1-3% wall time on red_alert and gray_flag, where skip runs are short (section
+above: gray_flag averages 3.4 blocks per run). Changes were tested to remove
+or reduce it:
+
+- Fewer bounds conditions: the `bx + 8 < bw` row-width test was removed.
+  `copy_skip_blocks` already stops the run at `bw`, and the bundle end limit
+  keeps the 8-byte load in bounds. This left one end limit (`min(cur_dec,
+  data_end)`) and one `run` result. The check is now
+  `(bx == 0 || p[-2] != BINK_SKIP) && p + 8 <= end` plus the 8-byte compare.
+  Paired gray_flag A/B: surface 0 about +0.5-1% wall against baseline (was
+  about +2%), surface 10 about -0.5% to -2.5% wall (was about +1-2%). Kept.
+- Single-byte early-out: test `p[0] == BINK_SKIP` before the 8-byte compare,
+  so single-block skip runs skip the 64-bit load. Mixed result: gray_flag
+  surface 0 got worse (about +2% wall), surface 10 was about -1.8% wall.
+  Dropped; it adds one condition without a clear win.
+- Counter instead of lookahead: count consecutive SKIP blocks in the row and
+  batch only when the count reaches 9. This removes the per-run-start loads
+  and bounds tests. It was not faster: paired median wall time against the
+  baseline was +1.7% (red_alert surface 0), +0.8% (red_alert surface 10),
+  +3.5% (gray_flag surface 0) and +1.0% (gray_flag surface 10). Extra state in
+  the hot loop costs as much as the lookahead; the counter variant was
+dropped.
+
+So the remaining overhead is the lookahead check at the start of each short
+skip run. Removing it needs either a scan pass over block types or extra
+state in the block loop, and the tested alternatives cost as much or more.
+The check stays, because removing it loses the yuri gain (about 6-10% wall).
+
+Final A/B check (baseline git-HEAD decoder vs final DLL): 120 frames each
+(252 for yuri), `--nothreadedio`, deblocking off, AVX2, `bench_decode`,
+shuffled order, 16 pairs per fixture/surface (10 for yuri). Medians and
+paired median of the per-round change:
+
+| Fixture | Surface | baseline median_ms | new median_ms | baseline wall_ms | new wall_ms | dMedian | dWall | paired dWall |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| ra2.bik | 0 | 0.542 | 0.522 | 79.2 | 77.8 | -3.5% | -1.8% | -1.5% |
+| ra2.bik | 10 | 0.843 | 0.813 | 126.3 | 117.7 | -3.5% | -6.9% | -2.6% |
+| red_alert_movie.bik | 0 | 1.874 | 1.867 | 240.8 | 253.1 | -0.4% | +5.1% | +2.0% |
+| red_alert_movie.bik | 10 | 2.639 | 2.667 | 345.5 | 347.4 | +1.1% | +0.5% | +3.8% |
+| bik_gray_flag.bik | 0 | 2.242 | 2.263 | 293.4 | 295.2 | +0.9% | +0.6% | +1.4% |
+| bik_gray_flag.bik | 10 | 4.824 | 4.771 | 610.2 | 596.6 | -1.1% | -2.2% | -2.5% |
+| yuri_movie.bik | 0 | 1.921 | 1.694 | 479.1 | 430.0 | -11.8% | -10.2% | -10.5% |
+| yuri_movie.bik | 10 | 3.236 | 2.986 | 797.0 | 742.4 | -7.7% | -6.9% | -6.5% |
+
+Result: yuri keeps its gain (about -7% to -10% wall), ra2 is faster, and
+gray_flag surface 10 is now faster than baseline (about -2% wall) with
+surface 0 at about +0.5-1% wall. red_alert was mixed in this run (+2-4%
+paired wall), while an earlier 24-pair run gave about -1% wall on surface 0
+and +0.5% on surface 10; the machine had a run-to-run wall spread of about
+0.5-3% during these tests. Overall the gray_flag residual is reduced from
+about 1-3% to about 0-1%, and the rest of the tradeoff for the yuri gain is
+small.
+
+## Skip-run copy optimization attempts (2026-12-24)
+
+The profile above puts skip-run copy at 25.8% of decode-only CPU time
+(`memcpy` 24.38% + `copy_skip_blocks` 1.40%, about 0.44 ms/frame at the
+1.720 ms/frame median). `copy_skip_run` does 8 rows of `memcpy` per run,
+width = blocks * 8. Three changes were tested against that baseline, all with
+identical output hashes:
+
+- Manual AVX2 cached copy (32-byte unaligned load/store, 16-byte and 8-byte
+tail) in `copy_skip_run`: slower than the CRT `memcpy` (about +2% to +3%
+wall on yuri). The CRT already uses AVX2/ERMS with better tuning. Dropped.
+- Non-temporal AVX2 stores (`_mm256_stream_si256`) for runs of at least 128
+bytes: crashed because the destination rows are not 32-byte aligned and the
+stream intrinsic requires alignment. Not pursued further; adding alignment
+handling would add per-row overhead.
+- Word-wise run scan in `copy_skip_blocks` (8 bytes at a time, then byte tail)
+instead of one byte at a time: no measurable change (within about 1% wall).
+Dropped to keep the code small.
+
+Conclusion: the CRT `memcpy` is the best tested option for `copy_skip_run`,
+and the byte scan in `copy_skip_blocks` is cheap enough. No code change from
+this attempt; output hashes are unchanged.
+
+Correctness: `golden_hash` gave identical hashes for the baseline and new DLL
+on all checked cases: ra2.bik surface 10/3 (120 frames), red_alert_movie.bik
+surface 10/3 (120 frames), bik_gray_flag.bik surface 10/3 (120 frames), and
+yuri_movie.bik surface 10/3 (120 frames). Earlier 60/252-frame runs gave the
+same hashes as the baseline, including ra2.bik 565
+`0xDEEAA4E0B786AC54` / 32-bit `0x374E829E3C7CE845` and yuri_movie.bik 565
+`0xFEF074918C6211ED` / 32-bit `0x1D9C475033A70875`. `GoldenFramesTest.*`,
+`VideoDecoder.*`, `ScaleSwitch.*` and `BinkBlit.*` ran 102 tests: 102 passed,
+1 skipped (pre-existing skip in `DecodePlaneRunPatternOverrunClampsToLastByte`).
+
+## Default decode path profile after blit and copy changes (2026-12-24)
+
+Measured after the masked 565 blit fix and the skip-run copy change, on the
+same Intel Core i3-10100 / Windows 10 machine with the Win32 Release build,
+`third-party/yuri_movie.bik`, 252 frames, deblocking off (default), AVX2
+enabled, `--nothreadedio`. Profile method is the same as the earlier section:
+Windows Performance Recorder CPU sampling (`wpr -start CPU -filemode`) and
+`xperf -i <trace> -symbols -a profile -detail`. A temporary build marked
+`copy_block8`, `bink_huff_value` and `read_residue` as `BINK_NOINLINE`; that
+source change was reverted and the normal DLL was rebuilt after the capture.
+Noinline call overhead makes those shares slightly high; use the shares to
+rank targets, not as exact limits.
+
+Samples: 4,522 for surface 10 (3 traces, 6 runs, decode + 565 blit) and 3,858
+for surface 0 (4 traces, 8 runs, decode only). Percentages are of total sampled
+CPU time in the process. ms values scale the shares to the normal Release
+build median of 5 runs: surface 10 = 2.896 ms/frame (about 345 fps), surface 0
+= 1.720 ms/frame (about 581 fps). Some traces were lost to ETW buffer drops
+(xperf exit 112); only successful traces were summed.
+
+Category mapping:
+
+- **Bitstream**: `read_*` bundle, block-type, color, motion, DCT and residue
+  readers plus `bink_bs_read_bits`/`bink_bs_read_bit` and `bs_getbits`,
+  excluding Huffman decode.
+- **Huffman/VLC**: `bink_huff_value` (LUT fast path), `bink_huff_slow`,
+  `read_tree`.
+- **Motion compensation / copy**: `copy_block8`, `copy_skip_blocks`,
+  `scale_block`, and `memcpy` (the skip-run copy now uses `memcpy`).
+- **IDCT**: `bink_idct_xf/add/put_avx2`, scalar stubs, `unquantize_dct_coeffs`.
+- **Blit**: all `blit_*` and `bink_blit_*` functions (surface 10 only).
+- **Other decode**: rest of `binkw32.dll`: `bink_decode_plane` body (block
+  dispatch, fills, patterns), `memset`, unnamed code.
+- **Other/system**: OS and driver time sampled in the process.
+- **Audio**: `bink_audio_decode`, `bink_publish_track_pcm`,
+  `audio_state_ensure_track`, `bink_audio_service`.
+
+| Category | Decode only (surface 0) | ms/frame | Decode + 565 blit (surface 10) | ms/frame |
+|---|---:|---:|---:|---:|
+| Bitstream | 27.21% | 0.468 | 16.04% | 0.464 |
+| Huffman/VLC | 13.81% | 0.238 | 9.04% | 0.262 |
+| Motion compensation / copy | 34.07% | 0.586 | 18.49% | 0.535 |
+| IDCT | 4.53% | 0.078 | 2.99% | 0.087 |
+| Blit | 0% | 0 | 40.29% | 1.167 |
+| Other decode | 11.54% | 0.198 | 7.85% | 0.227 |
+| Other/system | 7.89% | 0.136 | 4.87% | 0.141 |
+| Audio | 0.96% | 0.016 | 0.44% | 0.013 |
+
+Main functions (share of total sampled CPU time):
+
+| Function | Decode only | Decode + blit |
+|---|---:|---:|
+| `memcpy` (in DLL) | 24.38% | 13.05% |
+| `read_dct_coeffs` | 16.89% | 9.71% |
+| `bink_huff_value` | 9.43% | 5.59% |
+| `bink_decode_plane` body | 8.74% | 5.75% |
+| `copy_block8` | 8.24% | 4.65% |
+| `bink_huff_slow` | 4.20% | 3.32% |
+| `read_colors` | 2.60% | 1.37% |
+| `bink_bs_read_bits` | 1.84% | 1.30% |
+| `read_motion_values` | 1.68% | 1.28% |
+| `memset` (in DLL) | 1.40% | 0.90% |
+| `copy_skip_blocks` | 1.40% | 0.71% |
+| `bink_idct_add_avx2` | 1.35% | 0.75% |
+| `read_block_types` | 1.32% | 0.57% |
+| `unquantize_dct_coeffs` | 1.14% | 0.88% |
+| `bink_idct_xf_avx2` | 1.11% | 0.75% |
+| `read_channel_coeffs` | 0.81% | 0.66% |
+| `read_dcs` | 0.70% | 0.62% |
+| `bink_idct_put_avx2` | 0.70% | 0.42% |
+| `read_bundle` | 0.62% | 0.31% |
+| `read_tree` | 0.18% | 0.13% |
+| `scale_block` | 0.05% | 0.09% |
+| `blit_row_565_avx2` | n/a | 33.50% |
+| `blit_yuv_to_rgb565` | n/a | 5.28% |
+| `blit_uv_row` | n/a | 0.73% |
+| `bink_blit_masked_cells` | n/a | 0.44% |
+| `blit_dispatch` | n/a | 0.22% |
+| `blit_get_565_row` | n/a | 0.07% |
+
+`read_residue` had no samples, and `read_runs`/`read_patterns` were each
+below 0.25%.
+
+Findings:
+
+- With 565 blit (surface 10), blit is 40.3% (1.17 ms/frame), down from 56.2%
+  (2.61 ms/frame) before the masked-cell fix. `blit_row_565_avx2` is 33.5%
+  (about 0.97 ms/frame) and `blit_yuv_to_rgb565` is 5.3% (about 0.15
+  ms/frame); `blit_row_565_tbl` has no samples. The decode part is now 59.7%
+  of surface-10 time (about 1.73 ms/frame).
+- Decode-only time is 1.720 ms/frame. Copy is still the largest category:
+  34.1% (0.586 ms/frame). The skip-run path dominates it: `memcpy` 24.4% plus
+  `copy_skip_blocks` 1.4% = 25.8% (about 0.44 ms/frame). `copy_block8` is 8.2%
+  (about 0.14 ms/frame) and covers motion/inter blocks and SKIP runs shorter
+  than 9 blocks.
+- Bitstream is 27.2% (0.468 ms/frame). `read_dct_coeffs` alone is 16.9%
+  (about 0.29 ms/frame).
+- Huffman/VLC is 13.8% (0.238 ms/frame): fast path 9.4%, slow path 4.2%.
+- The rest of the `bink_decode_plane` body is 8.7% (about 0.15 ms/frame),
+  down from 17.6% before skip-run batching.
+- IDCT is 4.5% (0.078 ms/frame); the AVX2 paths carry almost all of it.
+- Audio is 1.0% (0.016 ms/frame); other/system is 7.9% (0.136 ms/frame).
+
+The default decode path has no deblock cost. After the blit and skip-run copy
+changes, the top decode target is the wide skip-run copy (`memcpy` plus
+`copy_skip_blocks`, 25.8% of decode-only time), then bitstream parsing (27.2%,
+mostly `read_dct_coeffs`) and the Huffman LUT (9.4%). Motion and inter
+`copy_block8` calls are about 4.6% of decode-only time from the wrapper
+profile above; the rest of `copy_block8` is short SKIP runs.
+
 ## Performance gate (CI)
 
 A separate performance gate lives in `.github/workflows/perf.yml`. It runs on
@@ -240,3 +702,67 @@ on `third-party/yuri_movie.bik` (252 frames, surface 10) and fails if the
 measured fps is below the documented threshold of 50 fps. The same workflow
 also runs `bench_hotpaths` on `third-party/yuri_movie.bik` and logs the
 hot-path numbers; it has no pass/fail threshold.
+
+## Bitstream parsing optimization (2026-12-24)
+
+Profile context: the decode-only profile above has bitstream parsing at 27.2%
+(0.468 ms/frame). `read_dct_coeffs` is the largest reader at 16.9%
+(about 0.29 ms/frame). The other readers are smaller: `read_colors` 2.6%,
+`read_motion_values` 1.7%, `read_block_types` 1.3%, `bink_bs_read_bits` 1.7%,
+`read_channel_coeffs` 0.9%, `read_runs`/`read_patterns` below 0.25%.
+
+The bit reader uses a 32-bit accumulator (`BINKBITSTREAM.bits`) refilled
+4 bytes at a time. The DCT reader keeps its own 32-bit accumulator
+(`_dctBits`) and syncs with the bit reader only on refill.
+
+Attempts:
+
+- 64-bit accumulator: changed `BINKBITSTREAM.bits` to 64 bits and refilled
+  8 bytes at a time in `bink_bs_read_bit`, `bink_bs_read_bits`, the Huffman
+  fast/slow paths and the DCT reader. Hashes stayed bit-exact. Measured with
+  `bench_decode` on `third-party/yuri_movie.bik`, 252 frames, `--nothreadedio`,
+  deblocking off, AVX2, 10 interleaved pairs: decode-only wall time went
+  from 400.3 ms to 434.4 ms (+8.0%). The larger accumulator added cost to
+  the hot DCT and Huffman paths, so this change was rejected. The 32-bit
+  accumulator remains.
+- DCT `totalBitsRead` tracking: considered removing the `_dctTotal`
+  increments and the final sync in `read_dct_coeffs`. This is debug-only
+  data used by `bink_bs_bits_read` for log messages. A/B on yuri (8 pairs)
+  showed no clear change (decode-only wall -0.1% to +1.9%). The tracking was
+  kept to preserve log accuracy.
+Result: no measurable speedup was found in bitstream parsing, and no source
+change was kept. The decode-only wall time stays at about 1.60 ms/frame on
+yuri (about 626 fps) with the skip-run copy change in place. The 32-bit bit
+reader and the DCT accumulator remain unchanged.
+
+Golden hashes after the change: `third-party/yuri_movie.bik` surface 10
+`0xFEF074918C6211ED`, surface 3 `0x1D9C475033A70875`; `bik_gray_flag.bik`
+surface 10 `0x71D71110EDE775FC`, surface 3 `0x11B719B04D240299`. These
+match the baseline DLL. Tests passed (102 passed, 1 pre-existing skipped).
+
+## Huffman/VLC optimization (2026-12-24)
+
+Profile context: the decode-only profile above has Huffman/VLC at 13.8%
+(0.238 ms/frame): fast path 9.4%, slow path 4.2%. `bink_huff_value` is the
+hot function. It uses a 7-bit (128-entry) LUT built in `read_tree`.
+
+Attempts:
+
+- Fast path: store the LUT entry index once and read `val` and `bits` from
+  that entry instead of indexing `tree->lut` twice. The mask is already
+  limited by `maxbits` (at most 7), so `idx & 127` is not needed.
+- Slow path: `maxbits` is at most 7, so the extra window byte needs at most
+  one byte from the buffer. The multi-byte assembly loop was replaced by one
+  byte load.
+
+Hashes stayed bit-exact. Measured with `bench_decode` on
+`third-party/yuri_movie.bik`, 252 frames, `--nothreadedio`, deblocking off,
+AVX2, 10 interleaved pairs: decode-only wall time moved from 397.1 ms to
+397.1 ms on surface 0 and from 696.4 ms to 694.6 ms on surface 10
+(about -0.5%). The change is kept because it is simpler and does not hurt,
+but it is not a measurable speedup.
+
+Golden hashes after the change: `third-party/yuri_movie.bik` surface 10
+`0xFEF074918C6211ED`, surface 3 `0x1D9C475033A70875`; `bik_gray_flag.bik`
+surface 10 `0x71D71110EDE775FC`, surface 3 `0x11B719B04D240299`. These
+match the baseline DLL.

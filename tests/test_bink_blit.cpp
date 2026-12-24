@@ -1312,6 +1312,53 @@ static void ForceRbinvert(int on) {
     bink_blit_to_buffer(&b, buf, 64, 2, 0, 0, BINKSURFACE565);
 }
 
+// Masked-cell blit calls the 565 row function with x0 = cell x * 16 > 0.
+// SIMD rows must write dstLine[x0 + col] and leave every other word intact.
+TEST(BinkBlit, Row565PositiveOffsetMatchesScalar) {
+    unsigned int seed = 0x5EED1234u;
+    int widths[] = {1, 7, 8, 9, 15, 16, 17, 31, 33};
+    int xoffs[] = {1, 7, 16, 37};
+    int grayModes[] = {0, 1};
+    u8 yLine[160], uLine[80], vLine[80];
+    u16 ref[256], sse[256], avx[256];
+
+    blit_init_tables();
+
+    for (int gi = 0; gi < 2; ++gi) {
+        for (int wi = 0; wi < (int)(sizeof(widths) / sizeof(widths[0])); ++wi) {
+            int w = widths[wi];
+            for (int xi = 0; xi < (int)(sizeof(xoffs) / sizeof(xoffs[0])); ++xi) {
+                int x0 = xoffs[xi];
+                int i;
+                for (i = 0; i < w; ++i) {
+                    seed = seed * 1664525u + 1013904223u;
+                    yLine[i] = (u8)(seed >> 24);
+                }
+                for (i = 0; i < (w + 1) / 2; ++i) {
+                    seed = seed * 1664525u + 1013904223u;
+                    uLine[i] = (u8)(seed >> 24);
+                    seed = seed * 1664525u + 1013904223u;
+                    vLine[i] = (u8)(seed >> 24);
+                }
+                memset(ref, 0xCD, sizeof(ref));
+                memset(sse, 0xCD, sizeof(sse));
+                memset(avx, 0xCD, sizeof(avx));
+                blit_row_565_tbl(yLine, uLine, vLine, ref, x0, w, grayModes[gi], 0);
+                blit_row_565_sse2(yLine, uLine, vLine, sse, x0, w, grayModes[gi], 0);
+                blit_row_565_avx2(yLine, uLine, vLine, avx, x0, w, grayModes[gi], 0);
+                for (i = 0; i < 256; ++i) {
+                    ASSERT_EQ(ref[i], sse[i])
+                        << "sse gray=" << grayModes[gi] << " w=" << w
+                        << " x0=" << x0 << " col=" << i;
+                    ASSERT_EQ(ref[i], avx[i])
+                        << "avx gray=" << grayModes[gi] << " w=" << w
+                        << " x0=" << x0 << " col=" << i;
+                }
+            }
+        }
+    }
+}
+
 TEST(BinkBlit, Sse2Row16MatchesScalarOnRandomData) {
     unsigned int seed = 0xBEEF16u;
     int widths[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129};

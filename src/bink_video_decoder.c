@@ -725,17 +725,11 @@ static BINK_NOINLINE int bink_huff_slow(BINKBITSTREAM* bs, const BinkTree* tree)
     int have = bs->bitCount;
     int need = maxbits - have;
     uint32_t fresh = 0;
-    uint8_t* p = bs->buffer;
-    int rem = bs->bufferRemaining;
-    int j = 0;
     uint32_t window;
     int bits;
 
-    while (j * 8 < need && rem > 0 && p != NULL) {
-        fresh |= (uint32_t)*p++ << (8 * j);
-        j++;
-        rem--;
-    }
+    if (need > 0 && bs->bufferRemaining > 0 && bs->buffer != NULL)
+        fresh = *bs->buffer;
     window = (bs->bits & ((1u << have) - 1)) | (fresh << have);
     bits = tree->lut[window & 127].bits;
 
@@ -786,12 +780,12 @@ static inline int bink_huff_value(BINKBITSTREAM* bs, const BinkTree* tree) {
     int maxbits = tree->maxbits;
 
     if (!bs->error && bs->bitCount >= maxbits) {
-        uint32_t idx = bs->bits & ((1u << maxbits) - 1);
-        int bits = tree->lut[idx & 127].bits;
+        int idx = bs->bits & ((1u << maxbits) - 1);
+        int bits = tree->lut[idx].bits;
         bs->bits >>= bits;
         bs->bitCount -= bits;
         bs->totalBitsRead += bits;
-        return tree->lut[idx & 127].val;
+        return tree->lut[idx].val;
     }
     if (bs->error)
         return tree->lut[0].val;
@@ -1137,18 +1131,10 @@ static inline int get_huff(BINKBITSTREAM* bs, BinkBundle* b) {
 // (matches FFmpeg's read_dct_coeffs())
 // ============================================================================
 
-#define DCT_LOAD() (_dctBits = bs->bits, _dctCount = bs->bitCount, \
-                    _dctTotal = bs->totalBitsRead, _dctErr = bs->error)
-#define DCT_SYNC() (bs->bits = _dctBits, bs->bitCount = _dctCount, \
-                    bs->totalBitsRead = _dctTotal, bs->error = _dctErr)
-#define DCT_BIT() (_dctErr ? 0 : (_dctCount > 0 ? \
-    (_dctOld = (int)(_dctBits & 1), _dctBits >>= 1, _dctCount--, _dctTotal++, _dctOld) : \
-    (DCT_SYNC(), _dctOld = bink_bs_read_bit(bs), DCT_LOAD(), _dctOld)))
-#define DCT_BITS(n) (_dctErr || (n) <= 0 ? 0 : \
-    (_dctCount >= (n) ? \
-     (_dctW = _dctBits & ((1u << (n)) - 1), _dctBits >>= (n), _dctCount -= (n), \
-      _dctTotal += (n), _dctW) : \
-     (DCT_SYNC(), _dctW = bink_bs_read_bits(bs, (n)), DCT_LOAD(), _dctW)))
+#define DCT_LOAD() (_dctBits = bs->bits, _dctCount = bs->bitCount,                     _dctTotal = bs->totalBitsRead, _dctErr = bs->error)
+#define DCT_SYNC() (bs->bits = _dctBits, bs->bitCount = _dctCount,                     bs->totalBitsRead = _dctTotal, bs->error = _dctErr)
+#define DCT_BIT() (_dctErr ? 0 : (_dctCount > 0 ?     (_dctOld = (int)(_dctBits & 1), _dctBits >>= 1, _dctCount--, _dctTotal++, _dctOld) :     (DCT_SYNC(), _dctOld = bink_bs_read_bit(bs), DCT_LOAD(), _dctOld)))
+#define DCT_BITS(n) (_dctErr || (n) <= 0 ? 0 :     (_dctCount >= (n) ?      (_dctW = _dctBits & ((1u << (n)) - 1), _dctBits >>= (n), _dctCount -= (n),       _dctTotal += (n), _dctW) :      (DCT_SYNC(), _dctW = bink_bs_read_bits(bs, (n)), DCT_LOAD(), _dctW)))
 
 static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t block[64],
                             const uint8_t* scan, int* coef_count_,
@@ -1165,7 +1151,8 @@ static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t blo
     int _dctOld;
 
     if (bink_bs_bits_left(bs) < 4) {
-        BINK_LOG( "  [dct-reason] bits_left<4 pos=%d (orig: continue)\n",
+        BINK_LOG( "  [dct-reason] bits_left<4 pos=%d (orig: continue)
+",
                 bink_bs_bits_read(bs));
         BINK_FFLUSH();
     }
@@ -2002,6 +1989,33 @@ static __forceinline void copy_block8(uint8_t* dst, const uint8_t* src, int stri
     }
 }
 
+// copy_skip_run — copy `blocks` consecutive 8x8 SKIP blocks (blocks*8 px wide).
+// SKIP is about 90% of copy_block8 calls and runs along a block row. One wide
+// memcpy per row is faster than one 8-byte copy per block; bytes are identical.
+static __forceinline void copy_skip_run(uint8_t* dst, const uint8_t* src, int stride, int blocks) {
+    int row, width = blocks * 8;
+    for (row = 0; row < 8; row++)
+        memcpy(dst + row * stride, src + row * stride, (size_t)width);
+}
+
+// copy_skip_blocks — copy a long SKIP run (>= 9 blocks; the caller checked
+// the next 8 block-type bytes). Scans the run once and uses one wide copy
+// per row. Kept out of line to keep the decode loop's register use low.
+static BINK_NOINLINE int copy_skip_blocks(BinkBundle* bt, uint8_t* dst, const uint8_t* src, int stride, int bx, int bw) {
+    const uint8_t* p = bt->cur_ptr;
+    const uint8_t* end = bt->cur_dec < bt->data_end ? bt->cur_dec : bt->data_end;
+    int maxrun = bw - bx;
+    int avail = (int)(end - p);
+    int run = 1;
+    if (maxrun > avail)
+        maxrun = avail;
+    while (run < maxrun && p[run - 1] == BINK_SKIP)
+        run++;
+    copy_skip_run(dst, src, stride, run);
+    bt->cur_ptr += run - 1;
+    return run;
+}
+
 // ============================================================================
 // bink_decode_plane — decode one YUV plane
 // (matches FFmpeg's bink_decode_plane() for version > 'b')
@@ -2099,8 +2113,27 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
             int markBlk = blk, markBx = bx, markBy = by;
             switch (blk) {
             case BINK_SKIP:
-                if (prev)
-                    copy_block8(row_dst, row_prev, stride);
+                if (prev) {
+                    BinkBundle* bt = &dec->bundle[BINK_SRC_BLOCK_TYPES];
+                    const uint8_t* p = bt->cur_ptr;
+                    const uint8_t* end = bt->cur_dec < bt->data_end ? bt->cur_dec : bt->data_end;
+                    int run = 0;
+                    /* Only start the check at a run start. */
+                    if ((bx == 0 || p[-2] != BINK_SKIP) && p + 8 <= end) {
+                        uint64_t pat = 0x0101010101010101ULL * (uint64_t)(unsigned)BINK_SKIP;
+                        uint64_t w0;
+                        memcpy(&w0, p, 8);
+                        if (w0 == pat)
+                            run = copy_skip_blocks(bt, row_dst, row_prev, stride, bx, bw);
+                    }
+                    if (run) {
+                        bx += run - 1;
+                        row_dst += (run - 1) * 8;
+                        row_prev += (run - 1) * 8;
+                    } else {
+                        copy_block8(row_dst, row_prev, stride);
+                    }
+                }
                 break;
             case BINK_SCALED:
                 blk = get_value(dec, BINK_SRC_SUB_BLOCK_TYPES);
