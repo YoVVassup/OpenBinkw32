@@ -482,3 +482,39 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_alpha_real.bik")
             "-DFILE=${CMAKE_SOURCE_DIR}/tests/fixtures/bik_alpha_real.bik"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/check_bench_decode_fail.cmake")
 endif()
+
+# ============================================================================
+# Ordinal-import smoke test (MSVC lib.exe path) — links against an import
+# library built with NONAME (ordinal) entries from tests/ordinal_import.def.
+# ============================================================================
+if(EXISTS "${CMAKE_SOURCE_DIR}/tests/ordinal_import.def")
+    set(ORDINAL_LIB "${CMAKE_CURRENT_BINARY_DIR}/ordinal_import.lib")
+    add_custom_target(ordinal_import_lib
+        COMMAND ${CMAKE_AR} /DEF:${CMAKE_SOURCE_DIR}/tests/ordinal_import.def
+                /OUT:${ORDINAL_LIB} /MACHINE:X86
+        BYPRODUCTS "${ORDINAL_LIB}"
+        DEPENDS "${CMAKE_SOURCE_DIR}/tests/ordinal_import.def"
+        COMMENT "Building ordinal (NONAME) import library"
+        VERBATIM
+    )
+
+    add_executable(ordinal_import_test ordinal_import_main.c)
+    target_include_directories(ordinal_import_test PRIVATE ${CMAKE_SOURCE_DIR}/include)
+    target_compile_definitions(ordinal_import_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+    target_link_libraries(ordinal_import_test PRIVATE "${ORDINAL_LIB}" kernel32 user32)
+    add_dependencies(ordinal_import_test ordinal_import_lib openbinkw32)
+    bink_copy_asan_runtime(ordinal_import_test)
+
+    add_test(NAME ordinal_import_test COMMAND ordinal_import_test)
+
+    add_custom_command(TARGET ordinal_import_test POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:openbinkw32>
+            $<TARGET_FILE_DIR:ordinal_import_test>/binkw32.dll
+        COMMAND ${CMAKE_COMMAND}
+            "-DSRC=$<TARGET_PDB_FILE:openbinkw32>"
+            "-DDST=$<TARGET_FILE_DIR:ordinal_import_test>/binkw32.pdb"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/copy_if_exists.cmake
+        COMMENT "Copying binkw32.dll (+pdb) to ordinal-import test directory"
+    )
+endif()
