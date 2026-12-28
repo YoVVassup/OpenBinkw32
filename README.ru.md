@@ -198,8 +198,10 @@ cmake --build build --config Release --target cmp8 audio_diff
 CTest и проверяет, что обе дорожки декодируются с разными метаданными и PCM.
 `tests/fixtures/red_alert_movie.bik` — реальная 2-дорожечная запись `BIKi`
 (2843 кадра, дорожки 48000 Гц стерео и 24000 Гц моно). `audio_internal_multitrack` и
-`audio_api_multitrack` закрепляют обе дорожки, а `MultiTrackRealFixture`
-проверяет метаданные контейнера.
+`audio_api_multitrack` закрепляют обе дорожки, `MultiTrackRealFixture`
+проверяет метаданные контейнера, а `MultiTrackSeekMatchesSequential` сверяет
+видео и PCM обеих дорожек при переходах `BinkGoto` вперёд и назад с
+последовательным декодированием.
 
 ## Workflow
 

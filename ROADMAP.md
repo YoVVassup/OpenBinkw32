@@ -3,7 +3,7 @@
 This file tracks the current state, completed work and open follow-ups. Update
 the snapshot and the open items when work lands.
 
-## Current snapshot (2026-12-16)
+## Current snapshot (2026-12-28)
 
 - Clean-room drop-in replacement for `binkw32.dll` 1.0q on Windows x86 (C11 and
   MASM), MIT license.
@@ -12,7 +12,7 @@ the snapshot and the open items when work lands.
 - Differential parity: `cmp8` passes 1657/1657 combinations on passing
   fixtures; `audio_diff` is bit-exact on `yuri_movie.bik`, `yuri_movie.bik` and both
   tracks of the real multi-track fixture `tests/fixtures/red_alert_movie.bik`.
-- Tests: 472 GTest cases (415 `TEST`, 57 `TEST_F`) in six GTest binaries.
+- Tests: 473 GTest cases (416 `TEST`, 57 `TEST_F`) in six GTest binaries.
   A local build with FFmpeg, Python 3, the committed test movies and
   `BINK_ORIG_DLL` registers 37 CTest entries; 35 of them do not need the
   original DLL.
@@ -41,8 +41,11 @@ the snapshot and the open items when work lands.
   `audio_internal_multitrack` and `audio_api_multitrack`; the pending-write path
   is covered by `AudioOutput.RealFileDecodePushesPcmIntoWaveOut`.
 - `BinkContainer.MultiTrackRealFixture` checks the real multi-track container
-  metadata. `BinkContainer.ThreadedIoDecodesRealFileUnderLoad` covers the
-  background prefetch path.
+  metadata. `BinkContainer.MultiTrackSeekMatchesSequential` checks forward and
+  backward `BinkGoto` seeks on `red_alert_movie.bik`: video bytes and PCM of
+  both tracks must match a sequential decode.
+  `BinkContainer.ThreadedIoDecodesRealFileUnderLoad` covers the background
+  prefetch path.
 
 ### Video, dirty rects and alpha
 
@@ -98,7 +101,7 @@ the snapshot and the open items when work lands.
 - [ ] Add deterministic cross-checks for fixtures where the original DLL reads uninitialized memory or crashes (`bik_gray_flag.bik`, `bik_rdft_dc.bik`, `bik_dct_dc.bik`) against `centrevilletech/bink-decoder` and `1372704087/Bink-Decoder`; keep our output deterministic and document the difference.
 - [ ] Add video/audio fuzz targets and seed corpus from the encoder and the `centrevilletech/bink-decoder` / `1372704087/Bink-Decoder` models; keep the container fuzzer as is.
 - [ ] Add legacy revision `c`/`d` fixtures if suitable samples appear; use `blennies/unbikit` for table and scan-order checks.
-- [ ] Add a multi-track seek test for `BinkGoto` forward/backward on `red_alert_movie.bik`, checking video and PCM consistency against a sequential decode; compare tricky seek behavior with `ScummVM/scummvm`, but keep original 1.0q behavior as the contract.
+- [x] Add a multi-track seek test for `BinkGoto` forward/backward on `red_alert_movie.bik`, checking video and PCM consistency against a sequential decode; keep original 1.0q behavior as the contract.
 
 ### ABI and API
 

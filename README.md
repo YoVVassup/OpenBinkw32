@@ -199,8 +199,9 @@ files. `tools/compare/make_multitrack_fixture.py` builds a 2-track fixture from
 checks that both tracks decode with different metadata and PCM.
 `tests/fixtures/red_alert_movie.bik` is a real 2-track `BIKi` recording
 (2843 frames, 48000 Hz stereo and 24000 Hz mono tracks). `audio_internal_multitrack` and
-`audio_api_multitrack` pin both tracks, and `MultiTrackRealFixture` checks the
-container metadata.
+`audio_api_multitrack` pin both tracks, `MultiTrackRealFixture` checks the
+container metadata, and `MultiTrackSeekMatchesSequential` checks forward and
+backward `BinkGoto` seeks against sequential video and both PCM tracks.
 
 ## Workflows
 

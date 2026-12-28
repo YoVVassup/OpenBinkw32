@@ -3739,3 +3739,120 @@ TEST(BinkContainer, MultiTrackRealFixture) {
     BinkDoFrame(b);
     BinkClose(b);
 }
+
+// red_alert_movie.bik has a single keyframe at frame 0, so forward and
+// backward seeks both replay from frame 0. After BinkGoto + BinkDoFrame the
+// video surface and the PCM of both audio tracks must match a sequential
+// decode of the same frame.
+TEST(BinkContainer, MultiTrackSeekMatchesSequential) {
+    const char* path = BINK_TEST_FIXTURE_DIR "/red_alert_movie.bik";
+    if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
+        GTEST_SKIP() << "multi-track fixture not present: " << path;
+
+    // Forward and backward targets, 1-based like the original BinkGoto.
+    const int targets[] = {5, 12, 20, 9, 14, 3, 18, 7};
+    const int kFrames = 22;
+    bool needed[kFrames] = {};
+    for (int target : targets) needed[target - 1] = true;
+
+    HBINK bSeq = BinkOpen(path, BINKNOTHREADEDIO);
+    ASSERT_NE(bSeq, (HBINK)NULL);
+    ASSERT_EQ(bSeq->NumTracks, 2u);
+    BINKSUMMARY summary;
+    memset(&summary, 0, sizeof(summary));
+    BinkGetSummary(bSeq, &summary);
+    const int w = summary.Width, h = summary.Height;
+    ASSERT_GT(w, 0);
+    ASSERT_GT(h, 0);
+    ASSERT_GE(bSeq->NumFrames, (u32)kFrames);
+    const int pitch = (w * 2 + 15) & ~15;
+    std::vector<u8> pixels((size_t)pitch * h);
+    std::vector<u8> pcm(1u << 20);
+
+    void* t0 = BinkOpenTrack(bSeq, 0);
+    void* t1 = BinkOpenTrack(bSeq, 1);
+    ASSERT_NE(t0, (void*)NULL);
+    ASSERT_NE(t1, (void*)NULL);
+
+    struct Snap {
+        std::vector<u8> pixels;
+        std::vector<u8> pcm[2];
+    };
+    std::vector<Snap> seq(kFrames);
+    size_t totalPcm[2] = {0, 0};
+    for (int i = 0; i < kFrames; i++) {
+        ASSERT_EQ(BinkDoFrame(bSeq), 0) << "frame " << i;
+        EXPECT_EQ(bSeq->LastDecoded, i);
+        memset(pixels.data(), 0xAB, pixels.size());
+        s32 r = BinkCopyToBuffer(bSeq, pixels.data(), pitch, h, 0, 0, BINKSURFACE565);
+        ASSERT_TRUE(r == 0 || r == 1) << "CopyToBuffer returned " << r;
+        if (needed[i]) seq[i].pixels = pixels;
+        void* tracks[2] = { t0, t1 };
+        for (int t = 0; t < 2; t++) {
+            s32 n = BinkGetTrackData(tracks[t], pcm.data());
+            ASSERT_GE(n, 0) << "frame " << i << " track " << t;
+            seq[i].pcm[t].assign(pcm.data(), pcm.data() + n);
+            totalPcm[t] += (size_t)n;
+        }
+        if (i + 1 < kFrames) BinkNextFrame(bSeq);
+    }
+    BinkCloseTrack(t1);
+    BinkCloseTrack(t0);
+    BinkClose(bSeq);
+    ASSERT_GT(totalPcm[0], 0u) << "baseline track 0 decoded no PCM";
+    ASSERT_GT(totalPcm[1], 0u) << "baseline track 1 decoded no PCM";
+
+    HBINK bSeek = BinkOpen(path, BINKNOTHREADEDIO);
+    ASSERT_NE(bSeek, (HBINK)NULL);
+    void* s0 = BinkOpenTrack(bSeek, 0);
+    void* s1 = BinkOpenTrack(bSeek, 1);
+    ASSERT_NE(s0, (void*)NULL);
+    ASSERT_NE(s1, (void*)NULL);
+
+    auto checkBytes = [](const char* what, const u8* got, size_t gotLen,
+                         const std::vector<u8>& want, int target) {
+        if (gotLen != want.size()) {
+            ADD_FAILURE() << what << " size mismatch at target " << target
+                          << ": got " << gotLen << ", want " << want.size();
+            return;
+        }
+        if (want.empty() || memcmp(got, want.data(), want.size()) == 0) return;
+        size_t at = 0;
+        while (at < want.size() && got[at] == want[at]) at++;
+        ADD_FAILURE() << what << " mismatch at target " << target
+                      << " bytes=" << want.size() << " first_diff=" << at
+                      << " got=" << (int)got[at]
+                      << " want=" << (int)want[at];
+    };
+
+    int nonEmptyPcm[2] = {0, 0};
+    for (int target : targets) {
+        const int frame = target - 1;
+        ASSERT_EQ(BinkGoto(bSeek, target, 0), 0) << "target " << target;
+        EXPECT_EQ(bSeek->FrameNum, (u32)frame) << "target " << target;
+        ASSERT_EQ(BinkDoFrame(bSeek), 0) << "target " << target;
+        EXPECT_EQ(bSeek->LastDecoded, frame) << "target " << target;
+
+        memset(pixels.data(), 0xAB, pixels.size());
+        s32 r = BinkCopyToBuffer(bSeek, pixels.data(), pitch, h, 0, 0, BINKSURFACE565);
+        ASSERT_TRUE(r == 0 || r == 1) << "CopyToBuffer returned " << r;
+        ASSERT_FALSE(seq[frame].pixels.empty()) << "target " << target;
+        checkBytes("video", pixels.data(), pixels.size(),
+                   seq[frame].pixels, target);
+
+        void* tracks[2] = { s0, s1 };
+        for (int t = 0; t < 2; t++) {
+            s32 n = BinkGetTrackData(tracks[t], pcm.data());
+            ASSERT_GE(n, 0) << "track " << t << " target " << target;
+            if (n > 0) nonEmptyPcm[t]++;
+            checkBytes(t == 0 ? "track 0 PCM" : "track 1 PCM", pcm.data(),
+                       (size_t)n, seq[frame].pcm[t], target);
+        }
+    }
+    EXPECT_GT(nonEmptyPcm[0], 0) << "no non-empty track 0 PCM was checked";
+    EXPECT_GT(nonEmptyPcm[1], 0) << "no non-empty track 1 PCM was checked";
+
+    BinkCloseTrack(s1);
+    BinkCloseTrack(s0);
+    BinkClose(bSeek);
+}
