@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <string.h>
 #include <thread>
+#include <atomic>
 #include "../include/bink_bitstream.h"
 
 // ============================================================================
@@ -627,6 +628,111 @@ TEST(Bitstream, IoPrefetchYieldsWhenAnotherUserIsParked) {
                                    "user's stays";
 
     io.lockCount = 0;   // the "parked user" was just us; let close() pass
+    io.close(&io);
+    DeleteFileA(path);
+}
+
+// read_block copies from the ring without the IO lock, while prefetch updates
+// unread/bufRemaining under the lock. If those updates are lost, read_block
+// skips ahead or hits a short read and latches eofFlag. This test runs both
+// paths together and requires every byte to be exact with no EOF latch.
+TEST(Bitstream, IoReadBlockAndPrefetchDoNotLoseRingUpdates) {
+    char path[MAX_PATH];
+    MakeTempFilePath(path, "bink_io_race.bik");
+    const DWORD N = 4u << 20;
+    std::vector<uint8_t> src(N);
+    for (DWORD i = 0; i < N; i++)
+        src[i] = (uint8_t)(i * 3 + 17);
+    ASSERT_TRUE(WriteFileBytes(path, src.data(), N));
+
+    uint8_t ring[65536];
+    uint8_t want[8192];
+    BINKIO_STATE io;
+    ASSERT_EQ(bink_io_init(&io, path, 0), 1);
+    ASSERT_EQ(io.setup(&io, ring, sizeof(ring), N, 0),
+              (int)(intptr_t)((char*)&io + 96));
+
+    std::atomic<bool> stop(false);
+    std::thread bg([&]() {
+        while (!stop.load())
+            io.prefetch(&io);
+    });
+    for (int i = 0; i < 1000 && io.unread < 32768u; i++)
+        Sleep(1);
+
+    bool dataOk = true;
+    DWORD badOffset = 0;
+    for (DWORD off = 0; off < N; off += sizeof(want)) {
+        DWORD len = N - off;
+        if (len > sizeof(want)) len = sizeof(want);
+        DWORD got = io.read_block(&io, 0, (int8_t*)(intptr_t)off, want, len);
+        if (got != len || memcmp(want, src.data() + off, len) != 0) {
+            dataOk = false;
+            badOffset = off;
+            break;
+        }
+    }
+
+    stop.store(true);
+    bg.join();
+
+    EXPECT_TRUE(dataOk) << "ring read mismatch at offset " << badOffset;
+    EXPECT_EQ(io.eofFlag, 0u) << "valid file must not latch EOF";
+    EXPECT_EQ((int)io.lock, 0) << "IO lock counter must return to zero";
+    EXPECT_EQ(io.lockCount, 0u) << "IO lock count must return to zero";
+
+    io.close(&io);
+    DeleteFileA(path);
+}
+
+TEST(Bitstream, IoReadBlockHardSeeksRaceWithPrefetch) {
+    char path[MAX_PATH];
+    MakeTempFilePath(path, "bink_io_seekrace.bik");
+    const DWORD N = 1u << 20;
+    std::vector<uint8_t> src(N);
+    for (DWORD i = 0; i < N; i++)
+        src[i] = (uint8_t)(i * 7 + 3);
+    ASSERT_TRUE(WriteFileBytes(path, src.data(), N));
+
+    uint8_t ring[8192];
+    uint8_t want[4096];
+    BINKIO_STATE io;
+    ASSERT_EQ(bink_io_init(&io, path, 0), 1);
+    ASSERT_EQ(io.setup(&io, ring, sizeof(ring), N, 0),
+              (int)(intptr_t)((char*)&io + 96));
+
+    std::atomic<bool> stop(false);
+    std::thread bg([&]() {
+        while (!stop.load())
+            io.prefetch(&io);
+    });
+
+    unsigned int seed = 0x12345u;
+    bool dataOk = true;
+    DWORD badOffset = 0, badGot = 0;
+    for (int t = 0; t < 5000; t++) {
+        seed = seed * 1664525u + 1013904223u;
+        DWORD off = (seed >> 8) % (N - 256u);
+        seed = seed * 1664525u + 1013904223u;
+        DWORD len = (seed % 256u) + 1u;
+        DWORD got = io.read_block(&io, 0, (int8_t*)(intptr_t)off, want, len);
+        if (got != len || memcmp(want, src.data() + off, len) != 0) {
+            dataOk = false;
+            badOffset = off;
+            badGot = got;
+            break;
+        }
+    }
+
+    stop.store(true);
+    bg.join();
+
+    EXPECT_TRUE(dataOk) << "seek read mismatch at offset " << badOffset
+                        << " got=" << badGot;
+    EXPECT_EQ(io.eofFlag, 0u) << "valid file must not latch EOF";
+    EXPECT_EQ((int)io.lock, 0) << "IO lock counter must return to zero";
+    EXPECT_EQ(io.lockCount, 0u) << "IO lock count must return to zero";
+
     io.close(&io);
     DeleteFileA(path);
 }

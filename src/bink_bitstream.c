@@ -22,6 +22,7 @@
 #include "bink_log.h"
 #include <stdio.h>
 #include <string.h>
+#include <intrin.h>
 
 #ifndef BINK_NOINLINE
 #if defined(_MSC_VER)
@@ -40,25 +41,27 @@ extern void __stdcall BinkService(void* bink);
 // I/O vtable functions
 // ============================================================================
 
-// The Windows SDK declares no 8-bit InterlockedIncrement/Decrement (only the
-// LONG/LONGLONG forms plus InterlockedExchange8), so the byte counter runs
-// as an exchange-CAS loop instead of the missing intrinsic.
+// The Windows SDK declares no 8-bit InterlockedIncrement/Decrement, so use a
+// compare-exchange loop. The exchange must write only on success; a blind
+// exchange can overwrite a concurrent opposite update and corrupt the count.
 static BINK_NOINLINE int8_t bink_lock_inc(volatile int8_t* lock) {
-    int8_t old, next;
-    do {
-        old = *lock;
-        next = (int8_t)(old + 1);
-    } while (InterlockedExchange8(lock, next) != old);
-    return next;
+    int8_t old = *lock;
+    for (;;) {
+        int8_t prev = _InterlockedCompareExchange8((volatile char*)lock,
+            (char)(old + 1), (char)old);
+        if (prev == old) return (int8_t)(old + 1);
+        old = prev;
+    }
 }
 
 static BINK_NOINLINE int8_t bink_lock_dec(volatile int8_t* lock) {
-    int8_t old, next;
-    do {
-        old = *lock;
-        next = (int8_t)(old - 1);
-    } while (InterlockedExchange8(lock, next) != old);
-    return next;
+    int8_t old = *lock;
+    for (;;) {
+        int8_t prev = _InterlockedCompareExchange8((volatile char*)lock,
+            (char)(old - 1), (char)old);
+        if (prev == old) return (int8_t)(old - 1);
+        old = prev;
+    }
 }
 
 // Orig pattern in every IO entry point: spin while a background prefetch is
@@ -187,22 +190,22 @@ static DWORD WINAPI bink_io_read_block(void* state, int reserved,
                 memmove(dst, src, n);
                 dst += n;
                 io->bufReadPtr += n;
-                io->unread -= n;
-                io->bufRemaining += n;
+                InterlockedExchangeAdd((volatile LONG*)&io->unread, -(LONG)n);
+                InterlockedExchangeAdd((volatile LONG*)&io->bufRemaining, (LONG)n);
             } else {
                 memmove(dst, src, toEnd);
                 dst += toEnd;
                 io->bufReadPtr = io->bufStart;
                 n -= toEnd;
-                io->unread -= toEnd;
-                io->bufRemaining += toEnd;
+                InterlockedExchangeAdd((volatile LONG*)&io->unread, -(LONG)toEnd);
+                InterlockedExchangeAdd((volatile LONG*)&io->bufRemaining, (LONG)toEnd);
                 if (n) {
                     src = (uint8_t*)(intptr_t)io->bufReadPtr;
                     memmove(dst, src, n);
                     dst += n;
                     io->bufReadPtr += n;
-                    io->unread -= n;
-                    io->bufRemaining += n;
+                    InterlockedExchangeAdd((volatile LONG*)&io->unread, -(LONG)n);
+                    InterlockedExchangeAdd((volatile LONG*)&io->bufRemaining, (LONG)n);
                 }
             }
         }
@@ -326,8 +329,8 @@ static DWORD WINAPI bink_io_prefetch(void* state) {
             io->bufPtr += n;
             if (io->bufPtr >= io->bufEnd)
                 io->bufPtr = io->bufStart;
-            io->bufRemaining -= n;
-            io->unread += n;
+            InterlockedExchangeAdd((volatile LONG*)&io->bufRemaining, -(LONG)n);
+            InterlockedExchangeAdd((volatile LONG*)&io->unread, (LONG)n);
             if (io->unread > io->peakUnread)
                 io->peakUnread = io->unread;
             if (io->speed) bink_io_throttle(io, n, t0);
