@@ -121,8 +121,8 @@ the snapshot and the open items when work lands.
 
 ### Fuzzing and CI
 
-- [ ] Keep `cmp8`, `audio_diff`, ASan, Dr. Memory, libFuzzer and fuzz-smoke as gates for decoder, audio and blit changes.
-- [ ] Add periodic cross-decoder checks against deterministic FFmpeg-based decoders where the original DLL is nondeterministic.
+- [x] Keep `cmp8`, `audio_diff`, ASan, Dr. Memory, libFuzzer and fuzz-smoke as gates for decoder, audio and blit changes (ci.yml + oracle.yml).
+- [x] Add periodic cross-decoder checks against deterministic FFmpeg-based decoders where the original DLL is nondeterministic (audio_vs_ffmpeg_* in CI, oracle.yml weekly).
 
 ## Open follow-ups
 
