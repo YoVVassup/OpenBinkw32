@@ -106,7 +106,7 @@ the snapshot and the open items when work lands.
 ### ABI and API
 
 - [x] Compare the 1.5J `binkw32.def` from `1dot13/source` (85 ordinal exports) with our `src/exports.def` (83 exports) and document the version differences in `docs/abi.md`.
-- [x] Add an ordinal-import test for the `llvm-dlltool` / MSVC paths described in `1dot13/source` and keep the by-name checks (`ordinal_import_test` builds a NONAME import lib with MSVC `lib.exe` and links a smoke program; `tests/test_exports.cpp` keeps the by-name checks).
+- [x] Add an ordinal-import test for the MSVC path described in `1dot13/source` and keep the by-name checks (`ordinal_import_test` builds a NONAME import lib with MSVC `lib.exe` and links a smoke program; `tests/test_exports.cpp` keeps the by-name checks). The `llvm-dlltool` path is not tested because the tool is unavailable in this environment.
 - [ ] Add tests for `BinkCopyToBuffer` in `BINKSURFACE555/565/655` with non-zero `dx`/`dy`, pitch and dirty rect; check `BinkBuffer*` and DirectDraw/GDI fallback against `SheatNoisette/BlinxWrap` and `fuckyourfactor/Libs-binkw32.dll`.
 - [ ] Add alpha/chroma-swap coverage for `BIKh`/`BIKi` and multi-track audio checks using `StrataSource/libbinkdec`, `xoreos/xoreos` and `ScummVM/scummvm` as references; keep `CMR2Decomp/bink-sdk-1.0p` layout checks in `tests/test_exports.cpp`.
 
