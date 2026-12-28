@@ -44,22 +44,22 @@ extern void __stdcall BinkService(void* bink);
 // The Windows SDK declares no 8-bit InterlockedIncrement/Decrement, so use a
 // compare-exchange loop. The exchange must write only on success; a blind
 // exchange can overwrite a concurrent opposite update and corrupt the count.
-static BINK_NOINLINE int8_t bink_lock_inc(volatile int8_t* lock) {
+static BINK_NOINLINE void bink_lock_inc(volatile int8_t* lock) {
     int8_t old = *lock;
     for (;;) {
         int8_t prev = _InterlockedCompareExchange8((volatile char*)lock,
             (char)(old + 1), (char)old);
-        if (prev == old) return (int8_t)(old + 1);
+        if (prev == old) return;
         old = prev;
     }
 }
 
-static BINK_NOINLINE int8_t bink_lock_dec(volatile int8_t* lock) {
+static BINK_NOINLINE void bink_lock_dec(volatile int8_t* lock) {
     int8_t old = *lock;
     for (;;) {
         int8_t prev = _InterlockedCompareExchange8((volatile char*)lock,
             (char)(old - 1), (char)old);
-        if (prev == old) return (int8_t)(old - 1);
+        if (prev == old) return;
         old = prev;
     }
 }

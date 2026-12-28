@@ -657,8 +657,6 @@ TEST(Bitstream, IoReadBlockAndPrefetchDoNotLoseRingUpdates) {
         while (!stop.load())
             io.prefetch(&io);
     });
-    for (int i = 0; i < 1000 && io.unread < 32768u; i++)
-        Sleep(1);
 
     bool dataOk = true;
     DWORD badOffset = 0;
