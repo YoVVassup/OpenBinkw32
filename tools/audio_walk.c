@@ -111,6 +111,13 @@ int audio_walk(const char* path, int maxFrames, int track,
         rc = 1;
         goto done;
     }
+    {
+        LARGE_INTEGER sz;
+        if (GetFileSizeEx(hFile, &sz)) {
+            if (sz.QuadPart > 0 && sz.QuadPart < (LONGLONG)b->FileSize)
+                b->FileSize = (u32)sz.QuadPart;
+        }
+    }
     for (i = 0; i < frames && rc == 0; i++) {
         u32 nextIdx;
         u32 absOffset;
@@ -119,6 +126,7 @@ int audio_walk(const char* path, int maxFrames, int track,
         absOffset = (b->FrameOffsets[i] & 0xFFFFFFFE) + b->HandleBaseOffset;
         nextIdx = (i + 1 < b->NumFrames) ? (b->FrameOffsets[i + 1] & 0xFFFFFFFE) : 0;
         frameEnd = (nextIdx != 0) ? (nextIdx + b->HandleBaseOffset) : b->FileSize;
+        if (frameEnd > b->FileSize) frameEnd = b->FileSize;
         u32 rem;
         u8* p;
         DWORD got = 0;

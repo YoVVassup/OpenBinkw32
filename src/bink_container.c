@@ -186,7 +186,8 @@ static int container_read_header(BINKSTRUCT* bink, const u8* mem, int fromMem, B
     if (fromMem) memcpy(&marker, mem, 4);
     else read_bytes(bink, &marker, 4);
 
-    if (marker != 0x664B4942 && marker != 0x674B4942 &&
+    if (marker != 0x624B4942 && marker != 0x634B4942 && marker != 0x644B4942 &&
+        marker != 0x654B4942 && marker != 0x664B4942 && marker != 0x674B4942 &&
         marker != 0x684B4942 && marker != 0x694B4942) {
 
         BinkSetError("Not a Bink file.");
@@ -239,7 +240,8 @@ static int container_read_header(BINKSTRUCT* bink, const u8* mem, int fromMem, B
     // selects the non-swapped U/V bitstream order (FFmpeg swap_planes =
     // version >= 'h').
     hdr->Flags &= ~0x18000u;
-    if (marker == 0x664B4942 || marker == 0x674B4942)
+    if (marker == 0x624B4942 || marker == 0x634B4942 || marker == 0x644B4942 ||
+        marker == 0x654B4942 || marker == 0x664B4942 || marker == 0x674B4942)
         hdr->Flags |= 0x18000;
     else if (marker == 0x684B4942)
         hdr->Flags |= 0x8000;
