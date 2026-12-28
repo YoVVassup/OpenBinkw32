@@ -55,6 +55,26 @@ jobs:
           print(f"PASS: {fps:.2f} fps >= {thr:.2f} fps threshold")
           PY
 
+      - name: Run benchmark matrix
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe="$BUILD_DIR/Release/bench_decode.exe"
+          dll="$BUILD_DIR/bin/Release/binkw32.dll"
+          bik="third-party/yuri_movie.bik"
+          {
+            "$exe" "$dll" "$bik" 60 0
+            "$exe" "$dll" "$bik" 60 9
+            "$exe" "$dll" "$bik" 60 10
+            "$exe" "$dll" "$bik" 60 11
+            "$exe" "$dll" "$bik" 60 10 --dx 7 --dy 5
+          } | tee bench-matrix.txt
+          count=$(grep -c '^RESULT ' bench-matrix.txt || true)
+          if [ "$count" -ne 5 ]; then
+            echo "ERROR: expected 5 matrix RESULT lines, got $count"
+            exit 1
+          fi
+
       - name: Run hot-path benchmark
         shell: bash
         run: |

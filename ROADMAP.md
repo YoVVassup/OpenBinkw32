@@ -90,6 +90,35 @@ the snapshot and the open items when work lands.
   `docs/audit_tasks.md`.
 - License is MIT; third-party provenance and terms are in `docs/clean-room.md`.
 
+## Planned improvements (2026-12-28)
+
+### Differential testing and corpus
+
+- [ ] Generate synthetic `BIKi` fixtures with the `raynorpat/libbink` encoder (`libbinkenc` / `bink_build`): all block types, intra/inter, motion, flat/two-tone/raw fallback, alpha, DCT/RDFT audio and multi-track audio; add them to `cmp8`, `audio_diff` and fuzz inputs.
+- [ ] Add deterministic cross-checks for fixtures where the original DLL reads uninitialized memory or crashes (`bik_gray_flag.bik`, `bik_rdft_dc.bik`, `bik_dct_dc.bik`) against `centrevilletech/bink-decoder` and `1372704087/Bink-Decoder`; keep our output deterministic and document the difference.
+- [ ] Add video/audio fuzz targets and seed corpus from the encoder and the `centrevilletech/bink-decoder` / `1372704087/Bink-Decoder` models; keep the container fuzzer as is.
+- [ ] Add legacy revision `c`/`d` fixtures if suitable samples appear; use `blennies/unbikit` for table and scan-order checks.
+- [ ] Add a multi-track seek test for `BinkGoto` forward/backward on `red_alert_movie.bik`, checking video and PCM consistency against a sequential decode; compare tricky seek behavior with `ScummVM/scummvm`, but keep original 1.0q behavior as the contract.
+
+### ABI and API
+
+- [ ] Compare the 1.5J `binkw32.def` from `1dot13/source` (85 ordinal exports) with our `src/exports.def` (83 exports) and document the version differences in `docs/abi.md`.
+- [ ] Add an ordinal-import test for the `llvm-dlltool` / MSVC paths described in `1dot13/source` and keep the by-name checks.
+- [ ] Add tests for `BinkCopyToBuffer` in `BINKSURFACE555/565/655` with non-zero `dx`/`dy`, pitch and dirty rect; check `BinkBuffer*` and DirectDraw/GDI fallback against `SheatNoisette/BlinxWrap` and `fuckyourfactor/Libs-binkw32.dll`.
+- [ ] Add alpha/chroma-swap coverage for `BIKh`/`BIKi` and multi-track audio checks using `StrataSource/libbinkdec`, `xoreos/xoreos` and `ScummVM/scummvm` as references; keep `CMR2Decomp/bink-sdk-1.0p` layout checks in `tests/test_exports.cpp`.
+
+### Performance
+
+- [x] Extend `bench_decode` with non-negative `--dx`/`--dy`, more surface types and a benchmark matrix in `perf.yml`; document the matrix in `docs/benchmarks.md`.
+- [ ] Add benchmark rows for dirty rect, alpha, multi-track audio and `BinkGoto`; compare median and p95 against the previous commit, not only a fixed fps threshold.
+- [ ] Optimize 16-bit blit (`555`/`565`/`655`) and non-zero offsets after profiling; guard every change with `cmp8`, golden frames and `BinkBlit.*` tests.
+- [ ] Optimize IDCT/deblocking and RDFT/DCT audio only after profiling; keep bit-exact `cmp8`, `audio_diff` and golden PCM results.
+
+### Fuzzing and CI
+
+- [ ] Keep `cmp8`, `audio_diff`, ASan, Dr. Memory, libFuzzer and fuzz-smoke as gates for decoder, audio and blit changes.
+- [ ] Add periodic cross-decoder checks against deterministic FFmpeg-based decoders where the original DLL is nondeterministic.
+
 ## Open follow-ups
 
 - **Oracle corpus:** add more real `.bik` files through the existing
@@ -132,3 +161,4 @@ the snapshot and the open items when work lands.
   dependencies to the native DLL.
 - Do not refactor hot parity code or remove odd-looking branches that mirror
   the original behavior without evidence from real files.
+- Do not add Bink 2 support; Bink 2 is out of scope for this project.

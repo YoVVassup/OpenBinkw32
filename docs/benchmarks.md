@@ -25,10 +25,29 @@ Arguments:
 - `dll` — DLL under test.
 - `file.bik` — input file.
 - `frames` — frame limit. Default: all frames.
-- `surface` — `10` = 565 (default), `3` = 32bpp, `1` = 24bpp,
-  `0` = decode only (no blit).
-- `--nothreadedio` — optional trailing flag; adds `BINKNOTHREADEDIO` so no
+- `surface` — `10` = 565 (default), `9` = 555, `11` = 655, `1`/`2` = 24bpp,
+  `3..6` = 32bpp, `7..14` = 16bpp formats, `0` = decode only (no blit).
+  Surface `15` (YV12) is not supported by this benchmark tool.
+- `--nothreadedio` — optional flag; adds `BINKNOTHREADEDIO` so no
   background IO thread runs and `BinkDoFrame` has no `Sleep(1)` pacing wait.
+- `--dx N`, `--dy N` — non-negative destination offsets passed to
+  `BinkCopyToBuffer`; the buffer is sized for the offset rows and columns.
+
+`BinkCopyToBuffer` returns `0` when it copies a frame. A non-zero return means
+the frame was skipped and no blit happened. The benchmark prints an error and
+exits non-zero in that case, so a skipped frame cannot pass as a valid result.
+
+The `video=` line includes `dx` and `dy`. To compare surfaces and offsets,
+run a matrix and compare `fps` and `median_ms` for the same file and frame
+count, for example:
+
+```bash
+for spec in "0 0 0" "9 0 0" "10 0 0" "11 0 0" "10 7 5"; do
+  set -- $spec
+  build/Release/bench_decode.exe build/bin/Release/binkw32.dll \
+    third-party/yuri_movie.bik 60 "$1" --dx "$2" --dy "$3"
+done
+```
 
 The last line is machine-readable:
 
@@ -699,8 +718,10 @@ profile above; the rest of `copy_block8` is short SKIP runs.
 A separate performance gate lives in `.github/workflows/perf.yml`. It runs on
 `workflow_dispatch` and on a weekly schedule. It builds `bench_decode`, runs it
 on `third-party/yuri_movie.bik` (252 frames, surface 10) and fails if the
-measured fps is below the documented threshold of 50 fps. The same workflow
-also runs `bench_hotpaths` on `third-party/yuri_movie.bik` and logs the
+measured fps is below the documented threshold of 50 fps. The workflow
+also runs a 5-row `bench_decode` matrix (surfaces `0`, `9`, `10`, `11`, and
+`10` with `dx=7, dy=5`) and fails if any row has no `RESULT` line. The same
+workflow runs `bench_hotpaths` on `third-party/yuri_movie.bik` and logs the
 hot-path numbers; it has no pass/fail threshold.
 
 ## Bitstream parsing optimization (2026-12-24)
