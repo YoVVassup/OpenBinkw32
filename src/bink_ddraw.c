@@ -46,6 +46,51 @@ typedef struct BINKBUFFER {
     void* memDC;            /* +0x9C */ void* oldBitmap;      /* +0xA0 */
 } BINKBUFFER;   /* size 0xA4 */
 
+#include <stddef.h>
+_Static_assert(sizeof(BINKBUFFER) == 0xA4, "BINKBUFFER size != 0xA4");
+_Static_assert(offsetof(BINKBUFFER, width) == 0x00, "width offset");
+_Static_assert(offsetof(BINKBUFFER, height) == 0x04, "height offset");
+_Static_assert(offsetof(BINKBUFFER, winWidth) == 0x08, "winWidth offset");
+_Static_assert(offsetof(BINKBUFFER, winHeight) == 0x0C, "winHeight offset");
+_Static_assert(offsetof(BINKBUFFER, scaleOpts) == 0x10, "scaleOpts offset");
+_Static_assert(offsetof(BINKBUFFER, lockPtr) == 0x14, "lockPtr offset");
+_Static_assert(offsetof(BINKBUFFER, lockPitch) == 0x18, "lockPitch offset");
+_Static_assert(offsetof(BINKBUFFER, borderX) == 0x1C, "borderX offset");
+_Static_assert(offsetof(BINKBUFFER, borderY) == 0x20, "borderY offset");
+_Static_assert(offsetof(BINKBUFFER, screenW) == 0x24, "screenW offset");
+_Static_assert(offsetof(BINKBUFFER, screenH) == 0x28, "screenH offset");
+_Static_assert(offsetof(BINKBUFFER, displayBits) == 0x2C, "displayBits offset");
+_Static_assert(offsetof(BINKBUFFER, borderR) == 0x30, "borderR offset");
+_Static_assert(offsetof(BINKBUFFER, borderB) == 0x34, "borderB offset");
+_Static_assert(offsetof(BINKBUFFER, scaleBits) == 0x38, "scaleBits offset");
+_Static_assert(offsetof(BINKBUFFER, scaledW) == 0x3C, "scaledW offset");
+_Static_assert(offsetof(BINKBUFFER, scaledH) == 0x40, "scaledH offset");
+_Static_assert(offsetof(BINKBUFFER, format) == 0x44, "format offset");
+_Static_assert(offsetof(BINKBUFFER, surface) == 0x48, "surface offset");
+_Static_assert(offsetof(BINKBUFFER, clipper) == 0x4C, "clipper offset");
+_Static_assert(offsetof(BINKBUFFER, screenX) == 0x50, "screenX offset");
+_Static_assert(offsetof(BINKBUFFER, screenY) == 0x54, "screenY offset");
+_Static_assert(offsetof(BINKBUFFER, clientX) == 0x58, "clientX offset");
+_Static_assert(offsetof(BINKBUFFER, clientY) == 0x5C, "clientY offset");
+_Static_assert(offsetof(BINKBUFFER, hwnd) == 0x60, "hwnd offset");
+_Static_assert(offsetof(BINKBUFFER, isOverlay) == 0x64, "isOverlay offset");
+_Static_assert(offsetof(BINKBUFFER, isBackbuffer) == 0x68, "isBackbuffer offset");
+_Static_assert(offsetof(BINKBUFFER, overlayVisible) == 0x6C, "overlayVisible offset");
+_Static_assert(offsetof(BINKBUFFER, swcursor) == 0x70, "swcursor offset");
+_Static_assert(offsetof(BINKBUFFER, hideCount) == 0x74, "hideCount offset");
+_Static_assert(offsetof(BINKBUFFER, rawSurface) == 0x78, "rawSurface offset");
+_Static_assert(offsetof(BINKBUFFER, mode) == 0x7C, "mode offset");
+_Static_assert(offsetof(BINKBUFFER, clamp) == 0x80, "clamp offset");
+_Static_assert(offsetof(BINKBUFFER, ddrawAcquired) == 0x84, "ddrawAcquired offset");
+_Static_assert(offsetof(BINKBUFFER, modeRefFlag) == 0x88, "modeRefFlag offset");
+_Static_assert(offsetof(BINKBUFFER, hbitmap) == 0x8C, "hbitmap offset");
+_Static_assert(offsetof(BINKBUFFER, pvBits) == 0x90, "pvBits offset");
+_Static_assert(offsetof(BINKBUFFER, dibPitch) == 0x94, "dibPitch offset");
+_Static_assert(offsetof(BINKBUFFER, bmi) == 0x98, "bmi offset");
+_Static_assert(offsetof(BINKBUFFER, memDC) == 0x9C, "memDC offset");
+_Static_assert(offsetof(BINKBUFFER, oldBitmap) == 0xA0, "oldBitmap offset");
+
+
 /* DirectDraw vtable byte offsets (no ddraw.h — raw fn-ptr casts). */
 #define DDVT_RELEASE            8
 #define DDVT_CREATECLIPPER      0x10
