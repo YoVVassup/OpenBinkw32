@@ -1,0 +1,8 @@
+LIBRARY bench_decode_fail
+EXPORTS
+    _BinkOpen@8
+    _BinkClose@4
+    _BinkDoFrame@4
+    _BinkNextFrame@4
+    _BinkCopyToBuffer@28
+    _BinkGetSummary@8

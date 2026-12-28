@@ -10,6 +10,10 @@ env:
   THRESHOLD_FPS: "50"
   THRESHOLD_DEBLOCK_US: "2500"
 
+concurrency:
+  group: perf-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   bench:
     name: bench-decode
@@ -55,6 +59,16 @@ jobs:
           print(f"PASS: {fps:.2f} fps >= {thr:.2f} fps threshold")
           PY
 
+      - name: Restore matrix baseline
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: bench-matrix-baseline.json
+          key: bench-matrix-baseline-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            bench-matrix-baseline-
+          fail-on-cache-miss: false
+
       - name: Run benchmark matrix
         shell: bash
         run: |
@@ -68,12 +82,100 @@ jobs:
             "$exe" "$dll" "$bik" 60 10
             "$exe" "$dll" "$bik" 60 11
             "$exe" "$dll" "$bik" 60 10 --dx 7 --dy 5
+            "$exe" "$dll" "$bik" 60 10 --dirty
+            "$exe" "$dll" "$bik" 60 10 --goto
+            "$exe" "$dll" "tests/fixtures/bik_alpha_multiframe.bik" 60 5 --alpha --nothreadedio
+            "$exe" "$dll" "tests/fixtures/red_alert_movie.bik" 60 10 --tracks
           } | tee bench-matrix.txt
-          count=$(grep -c '^RESULT ' bench-matrix.txt || true)
-          if [ "$count" -ne 5 ]; then
-            echo "ERROR: expected 5 matrix RESULT lines, got $count"
-            exit 1
-          fi
+          python - tools/bench/matrix_limits.json bench-matrix-baseline.json <<'PY'
+          import json
+          import os
+          import re
+          import sys
+
+          cfg = json.load(open(sys.argv[1], encoding="utf-8"))
+          baseline_path = sys.argv[2]
+          expected = {
+              (r["file"], r["surface"], r["dx"], r["dy"],
+               r["dirty"], r["alpha"], r["tracks"], r["goto"])
+              for r in cfg["rows"]
+          }
+          prev_doc = {}
+          if os.path.exists(baseline_path):
+              prev_doc = json.load(open(baseline_path, encoding="utf-8"))
+          prev = prev_doc.get("rows", {})
+
+          rows = []
+          video = {}
+          file_name = "?"
+          for line in open("bench-matrix.txt", encoding="utf-8", errors="replace"):
+              if line.startswith("file="):
+                  file_name = line.split()[0].split("=", 1)[1]
+              elif line.startswith("video="):
+                  video = dict(re.findall(r"(\w+)=([^\s]+)", line))
+              elif line.startswith("RESULT "):
+                  res = dict(re.findall(r"(\w+)=([^\s]+)", line))
+                  key = (file_name, int(video["surface"]), int(video["dx"]),
+                         int(video["dy"]), int(video["dirty"]), int(video["alpha"]),
+                         int(video["tracks"]), int(video["goto"]))
+                  rows.append((key, float(res["median_ms"]), float(res["p95_ms"])))
+          if len(rows) != len(expected):
+              print(f"ERROR: expected {len(expected)} matrix RESULT rows, got {len(rows)}")
+              sys.exit(1)
+          seen = set()
+          for key, _, _ in rows:
+              if key in seen or key not in expected:
+                  print(f"ERROR: unexpected or duplicate matrix row: {key}")
+                  sys.exit(1)
+              seen.add(key)
+
+          def key_str(key):
+              return "|".join(str(v) for v in key)
+
+          def limit(prev_value, tol):
+              return prev_value + max(prev_value * float(tol["percent"]) / 100.0,
+                                      float(tol["floor_ms"]))
+
+          if prev:
+              print(f"Baseline from run {prev_doc.get('run_id', '?')}")
+          else:
+              print("No previous baseline; recording this run")
+          failed = False
+          new_rows = {}
+          for key, med, p95 in rows:
+              label = (f"{key[0]} surface={key[1]} dx={key[2]} dy={key[3]} "
+                       f"dirty={key[4]} alpha={key[5]} tracks={key[6]} goto={key[7]}")
+              new_rows[key_str(key)] = {"median_ms": med, "p95_ms": p95}
+              old = prev.get(key_str(key))
+              if not old:
+                  print(f"PASS: {label} median_ms={med:.3f} p95_ms={p95:.3f} (new row)")
+                  continue
+              med_lim = limit(float(old["median_ms"]), cfg["median_tolerance"])
+              p95_lim = limit(float(old["p95_ms"]), cfg["p95_tolerance"])
+              med_ok = med <= med_lim
+              p95_ok = p95 <= p95_lim
+              ok = med_ok and p95_ok
+              print(f"{'PASS' if ok else 'FAIL'}: {label} median_ms={med:.3f} "
+                    f"(prev {float(old['median_ms']):.3f}, limit {med_lim:.3f}) "
+                    f"p95_ms={p95:.3f} (prev {float(old['p95_ms']):.3f}, "
+                    f"limit {p95_lim:.3f})")
+              failed = failed or not ok
+          with open(baseline_path, "w", encoding="utf-8") as f:
+              json.dump({"run_id": os.environ.get("GITHUB_RUN_ID", "local"),
+                         "rows": new_rows}, f, indent=2, sort_keys=True)
+          if failed:
+              print("ERROR: matrix regressed against the previous run")
+              sys.exit(1)
+          print(f"Baseline written to {baseline_path}")
+          PY
+
+      - name: Save matrix baseline
+        if: success()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: bench-matrix-baseline.json
+          key: bench-matrix-baseline-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Run hot-path benchmark
         shell: bash

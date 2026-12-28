@@ -110,7 +110,7 @@ the snapshot and the open items when work lands.
 ### Performance
 
 - [x] Extend `bench_decode` with non-negative `--dx`/`--dy`, more surface types and a benchmark matrix in `perf.yml`; document the matrix in `docs/benchmarks.md`.
-- [ ] Add benchmark rows for dirty rect, alpha, multi-track audio and `BinkGoto`; compare median and p95 against the previous commit, not only a fixed fps threshold.
+- [x] Add benchmark rows for dirty rect, alpha, multi-track audio and `BinkGoto`; compare median and p95 against the previous CI run with tolerances (a baseline cached by `perf.yml`).
 - [ ] Optimize 16-bit blit (`555`/`565`/`655`) and non-zero offsets after profiling; guard every change with `cmp8`, golden frames and `BinkBlit.*` tests.
 - [ ] Optimize IDCT/deblocking and RDFT/DCT audio only after profiling; keep bit-exact `cmp8`, `audio_diff` and golden PCM results.
 

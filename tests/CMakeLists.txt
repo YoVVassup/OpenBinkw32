@@ -460,3 +460,22 @@ add_custom_command(TARGET openbinkw32_simdtest POST_BUILD
         -P ${CMAKE_CURRENT_SOURCE_DIR}/copy_if_exists.cmake
     COMMENT "Copying binkw32.dll (+pdb) to SIMD parity test directory"
 )
+
+# =============================================================================
+# bench_decode copy-failure check — fake DLL whose BinkCopyToBuffer returns 1
+#
+# BinkCopyToBuffer returns non-zero when a frame is skipped and no blit
+# happens. bench_decode must print an error and exit non-zero in that case, so
+# the perf matrix step cannot accept a skipped frame as a valid result.
+# =============================================================================
+add_library(bench_decode_fail_dll SHARED bench_decode_fail_dll.c bench_decode_fail_dll.def)
+set_target_properties(bench_decode_fail_dll PROPERTIES OUTPUT_NAME bench_decode_fail)
+target_compile_options(bench_decode_fail_dll PRIVATE /W3 /WX-)
+if(EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/bik_alpha_real.bik")
+    add_test(NAME bench_decode_copy_failure
+        COMMAND ${CMAKE_COMMAND}
+            "-DEXE=$<TARGET_FILE:bench_decode>"
+            "-DDLL=$<TARGET_FILE:bench_decode_fail_dll>"
+            "-DFILE=${CMAKE_SOURCE_DIR}/tests/fixtures/bik_alpha_real.bik"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/check_bench_decode_fail.cmake")
+endif()

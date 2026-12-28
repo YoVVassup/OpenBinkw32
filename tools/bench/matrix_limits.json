@@ -1,0 +1,16 @@
+{
+  "note": "Relative limits for the perf.yml bench_decode matrix. Current median_ms and p95_ms are compared with the saved previous run. A row fails when a value rises by more than max(percent of previous, floor_ms).",
+  "median_tolerance": {"percent": 30.0, "floor_ms": 5.0},
+  "p95_tolerance": {"percent": 60.0, "floor_ms": 20.0},
+  "rows": [
+    {"file": "third-party/yuri_movie.bik", "surface": 0,  "dx": 0, "dy": 0, "dirty": 0, "alpha": 0, "tracks": 0, "goto": 0},
+    {"file": "third-party/yuri_movie.bik", "surface": 9,  "dx": 0, "dy": 0, "dirty": 0, "alpha": 0, "tracks": 0, "goto": 0},
+    {"file": "third-party/yuri_movie.bik", "surface": 10, "dx": 0, "dy": 0, "dirty": 0, "alpha": 0, "tracks": 0, "goto": 0},
+    {"file": "third-party/yuri_movie.bik", "surface": 11, "dx": 0, "dy": 0, "dirty": 0, "alpha": 0, "tracks": 0, "goto": 0},
+    {"file": "third-party/yuri_movie.bik", "surface": 10, "dx": 7, "dy": 5, "dirty": 0, "alpha": 0, "tracks": 0, "goto": 0},
+    {"file": "third-party/yuri_movie.bik", "surface": 10, "dx": 0, "dy": 0, "dirty": 1, "alpha": 0, "tracks": 0, "goto": 0},
+    {"file": "third-party/yuri_movie.bik", "surface": 10, "dx": 0, "dy": 0, "dirty": 0, "alpha": 0, "tracks": 0, "goto": 1},
+    {"file": "tests/fixtures/bik_alpha_multiframe.bik", "surface": 5, "dx": 0, "dy": 0, "dirty": 0, "alpha": 1, "tracks": 0, "goto": 0},
+    {"file": "tests/fixtures/red_alert_movie.bik", "surface": 10, "dx": 0, "dy": 0, "dirty": 0, "alpha": 0, "tracks": 1, "goto": 0}
+  ]
+}

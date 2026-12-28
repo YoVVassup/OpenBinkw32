@@ -8,6 +8,10 @@
 //   --nothreadedio  add BINKNOTHREADEDIO: no background IO thread and no
 //           Sleep(1) pacing wait, for measuring pure frame work
 //   --dx N, --dy N  non-negative destination offsets for BinkCopyToBuffer
+//   --dirty         call BinkGetRects after every decoded frame
+//   --alpha         add BINKALPHA to the BinkOpen flags
+//   --tracks        open every audio track and call BinkGetTrackData per frame
+//   --goto          call BinkGoto before each frame (targets 1, 4, 7, 10, ...)
 //
 // The loop runs at maximum speed: BinkWait is skipped, so the number is
 // decode + blit throughput, not playback rate. Run each DLL in its own
@@ -25,6 +29,15 @@ typedef int   (__stdcall *pfn_BinkDoFrame)(HBINK);
 typedef int   (__stdcall *pfn_BinkNextFrame)(HBINK);
 typedef int   (__stdcall *pfn_BinkCopyToBuffer)(HBINK, void*, int, int, int, int, int);
 typedef void  (__stdcall *pfn_BinkGetSummary)(HBINK, void*);
+typedef int   (__stdcall *pfn_BinkGetRects)(HBINK, int);
+typedef void* (__stdcall *pfn_BinkOpenTrack)(HBINK, int);
+typedef void  (__stdcall *pfn_BinkCloseTrack)(void*);
+typedef int   (__stdcall *pfn_BinkGetTrackData)(void*, void*);
+typedef int   (__stdcall *pfn_BinkGetTrackType)(HBINK, int);
+typedef int   (__stdcall *pfn_BinkGoto)(HBINK, int, int);
+
+#define MAX_BENCH_TRACKS 32
+#define TRACK_PCM_BYTES (4u << 20)
 
 static int cmp_ll(const void* a, const void* b) {
     long long x = *(const long long*)a, y = *(const long long*)b;
@@ -32,7 +45,7 @@ static int cmp_ll(const void* a, const void* b) {
 }
 
 static int usage(const char* prog) {
-    printf("usage: %s <dll> <file.bik> [frames] [surface] [--nothreadedio] [--dx N] [--dy N]\n", prog);
+    printf("usage: %s <dll> <file.bik> [frames] [surface] [--nothreadedio] [--dx N] [--dy N] [--dirty] [--alpha] [--tracks] [--goto]\n", prog);
     return 2;
 }
 
@@ -42,12 +55,21 @@ int main(int argc, char** argv) {
     int maxFrames = 0;
     int surface = 10;
     int noThreadedIo = 0;
+    int dirty = 0, alpha = 0, tracksMode = 0, gotoMode = 0;
     int dx = 0, dy = 0;
     int positional = 0;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--nothreadedio") == 0) {
             noThreadedIo = 1;
+        } else if (strcmp(argv[i], "--dirty") == 0) {
+            dirty = 1;
+        } else if (strcmp(argv[i], "--alpha") == 0) {
+            alpha = 1;
+        } else if (strcmp(argv[i], "--tracks") == 0) {
+            tracksMode = 1;
+        } else if (strcmp(argv[i], "--goto") == 0) {
+            gotoMode = 1;
         } else if (strcmp(argv[i], "--dx") == 0 || strcmp(argv[i], "--dy") == 0) {
             int isDx = (argv[i][3] == 'x');
             char* end = NULL;
@@ -95,6 +117,24 @@ int main(int argc, char** argv) {
         printf("ERROR: required Bink export not found\n");
         return 1;
     }
+    pfn_BinkGetRects BinkGetRects = (pfn_BinkGetRects)GetProcAddress(h, "_BinkGetRects@8");
+    pfn_BinkOpenTrack BinkOpenTrack = (pfn_BinkOpenTrack)GetProcAddress(h, "_BinkOpenTrack@8");
+    pfn_BinkCloseTrack BinkCloseTrack = (pfn_BinkCloseTrack)GetProcAddress(h, "_BinkCloseTrack@4");
+    pfn_BinkGetTrackData BinkGetTrackData = (pfn_BinkGetTrackData)GetProcAddress(h, "_BinkGetTrackData@8");
+    pfn_BinkGetTrackType BinkGetTrackType = (pfn_BinkGetTrackType)GetProcAddress(h, "_BinkGetTrackType@8");
+    pfn_BinkGoto BinkGoto = (pfn_BinkGoto)GetProcAddress(h, "_BinkGoto@12");
+    if (gotoMode && !BinkGoto) {
+        printf("ERROR: _BinkGoto@12 export not found\n");
+        return 1;
+    }
+    if (dirty && !BinkGetRects) {
+        printf("ERROR: _BinkGetRects@8 export not found\n");
+        return 1;
+    }
+    if (tracksMode && (!BinkOpenTrack || !BinkCloseTrack || !BinkGetTrackData || !BinkGetTrackType)) {
+        printf("ERROR: required audio track export not found\n");
+        return 1;
+    }
 
     FILE* fp = fopen(bikPath, "rb");
     if (!fp) {
@@ -108,8 +148,9 @@ int main(int argc, char** argv) {
     /* BINKNOSKIP forces every frame through BinkDoFrame; without it the
        original DLL skips frames when BinkWait is not called. Optional
        BINKNOTHREADEDIO avoids the background thread and the Sleep(1)
-       pacing wait in BinkDoFrame. */
-    HBINK bink = BinkOpen(bikPath, 0x00080000u | (noThreadedIo ? 0x08000000u : 0u));
+       pacing wait in BinkDoFrame. BINKALPHA enables the alpha plane. */
+    HBINK bink = BinkOpen(bikPath, 0x00080000u | (noThreadedIo ? 0x08000000u : 0u)
+                                   | (alpha ? 0x00100000u : 0u));
     if (!bink) {
         printf("ERROR: BinkOpen failed\n");
         return 1;
@@ -136,6 +177,9 @@ int main(int argc, char** argv) {
         buffer = VirtualAlloc(NULL, (SIZE_T)pitch * (SIZE_T)destHeight, MEM_COMMIT, PAGE_READWRITE);
     }
     long long* ticks = (long long*)malloc(sizeof(long long) * (size_t)maxFrames);
+    void* trackObj[MAX_BENCH_TRACKS];
+    int nTracks = 0;
+    void* pcmBuf = NULL;
     if ((blit && !buffer) || !ticks) {
         printf("ERROR: allocation failed\n");
         if (buffer) VirtualFree(buffer, 0, MEM_RELEASE);
@@ -143,17 +187,50 @@ int main(int argc, char** argv) {
         BinkClose(bink);
         return 1;
     }
+    if (tracksMode) {
+        for (int t = 0; t < MAX_BENCH_TRACKS && BinkGetTrackType(bink, t); t++) {
+            void* obj = BinkOpenTrack(bink, t);
+            if (obj) trackObj[nTracks++] = obj;
+        }
+        pcmBuf = malloc(TRACK_PCM_BYTES);
+        if (nTracks == 0 || !pcmBuf) {
+            printf("ERROR: %s\n", nTracks == 0 ? "no audio tracks" : "audio buffer allocation failed");
+            for (int k = 0; k < nTracks; k++) BinkCloseTrack(trackObj[k]);
+            free(pcmBuf);
+            if (buffer) VirtualFree(buffer, 0, MEM_RELEASE);
+            free(ticks);
+            BinkClose(bink);
+            return 1;
+        }
+    }
 
     LARGE_INTEGER freq, t0, t1, wall0, wall1;
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&wall0);
 
     int done = 0;
-    int copyFailed = 0;
+    int failed = 0;
     for (int i = 0; i < maxFrames; i++) {
         QueryPerformanceCounter(&t0);
+        if (gotoMode)
+            BinkGoto(bink, ((i % 4) * 3) + 1, 0);
         int r = BinkDoFrame(bink);
         if (r) break;
+        if (dirty && BinkGetRects(bink, 0) < 0) {
+            printf("ERROR: BinkGetRects failed at frame %d\n", i);
+            failed = 1;
+            break;
+        }
+        if (tracksMode) {
+            for (int k = 0; k < nTracks; k++) {
+                if (BinkGetTrackData(trackObj[k], pcmBuf) < 0) {
+                    printf("ERROR: BinkGetTrackData failed for track %d at frame %d\n", k, i);
+                    failed = 1;
+                    break;
+                }
+            }
+            if (failed) break;
+        }
         if (blit) {
             /* BinkCopyToBuffer returns 0 when it copies the frame and
                non-zero when the frame is skipped (no blit happened). */
@@ -161,7 +238,7 @@ int main(int argc, char** argv) {
             if (cr != 0) {
                 printf("ERROR: BinkCopyToBuffer returned %d at frame %d (surface=%d dx=%d dy=%d)\n",
                        cr, i, surface, dx, dy);
-                copyFailed = 1;
+                failed = 1;
                 break;
             }
         }
@@ -185,13 +262,16 @@ int main(int argc, char** argv) {
 
     printf("dll=%s\n", dllPath);
     printf("file=%s size=%ld bytes\n", bikPath, fileSize);
-    printf("video=%ux%u frames=%d surface=%d dx=%d dy=%d\n", w, hgt, done, surface, dx, dy);
+    printf("video=%ux%u frames=%d surface=%d dx=%d dy=%d dirty=%d alpha=%d tracks=%d goto=%d\n",
+           w, hgt, done, surface, dx, dy, dirty, alpha, tracksMode, gotoMode);
     printf("RESULT fps=%.2f wall_ms=%.1f file_MBps=%.2f out_MBps=%.2f median_ms=%.3f p95_ms=%.3f min_ms=%.3f\n",
            (double)done / seconds, seconds * 1000.0, fileMB / seconds, outMB / seconds,
            medMs, p95Ms, minMs);
 
+    for (int k = 0; k < nTracks; k++) BinkCloseTrack(trackObj[k]);
+    free(pcmBuf);
     if (buffer) VirtualFree(buffer, 0, MEM_RELEASE);
     free(ticks);
     BinkClose(bink);
-    return (done > 0 && !copyFailed) ? 0 : 1;
+    return (done > 0 && !failed) ? 0 : 1;
 }

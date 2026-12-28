@@ -32,12 +32,32 @@ Arguments:
   background IO thread runs and `BinkDoFrame` has no `Sleep(1)` pacing wait.
 - `--dx N`, `--dy N` — non-negative destination offsets passed to
   `BinkCopyToBuffer`; the buffer is sized for the offset rows and columns.
+- `--dirty` — call `BinkGetRects` after every decoded frame. Measures dirty
+  rect calculation together with the masked blit.
+- `--alpha` — add `BINKALPHA` to the `BinkOpen` flags. Use it with an alpha
+  file and an alpha surface, for example `bik_alpha_multiframe.bik` and
+  surface `5` (`BINKSURFACE32A`).
+
+  `bik_alpha_multiframe.bik` is a synthetic fixture, not a real multi-frame
+  recording: it is 60 copies of the one real alpha frame in
+  `bik_alpha_real.bik`, each marked as a keyframe.
+  `tools/compare/make_alpha_multiframe.py` builds it. No real multi-frame
+  Bink 1 file with an alpha plane was available to add. The unit test
+  `BinkContainer.AlphaMultiframeDecodesAllFrames` checks that all 60 frames
+  decode and give the same RGBA output as the real single frame.
+- `--tracks` — open every audio track and call `BinkGetTrackData` for each
+  track on every frame. Use it with a multi-track file, for example
+  `red_alert_movie.bik`.
+- `--goto` — call `BinkGoto` before each frame with targets `1, 4, 7, 10, ...`
+  (1-based, full seek with catch-up). Covers forward catch-up and backward
+  keyframe seeks.
 
 `BinkCopyToBuffer` returns `0` when it copies a frame. A non-zero return means
 the frame was skipped and no blit happened. The benchmark prints an error and
 exits non-zero in that case, so a skipped frame cannot pass as a valid result.
 
-The `video=` line includes `dx` and `dy`. To compare surfaces and offsets,
+The `video=` line includes `dx`, `dy`, `dirty`, `alpha`, `tracks` and `goto`.
+To compare surfaces, offsets and modes,
 run a matrix and compare `fps` and `median_ms` for the same file and frame
 count, for example:
 
@@ -719,8 +739,27 @@ A separate performance gate lives in `.github/workflows/perf.yml`. It runs on
 `workflow_dispatch` and on a weekly schedule. It builds `bench_decode`, runs it
 on `third-party/yuri_movie.bik` (252 frames, surface 10) and fails if the
 measured fps is below the documented threshold of 50 fps. The workflow
-also runs a 5-row `bench_decode` matrix (surfaces `0`, `9`, `10`, `11`, and
-`10` with `dx=7, dy=5`) and fails if any row has no `RESULT` line. The same
+also runs a 9-row `bench_decode` matrix: surfaces `0`, `9`, `10`, `11`, and
+`10` with `dx=7, dy=5` on `yuri_movie.bik`; `10` with `--dirty` and `10` with
+`--goto` on `yuri_movie.bik`; surface `5` with `--alpha --nothreadedio` on
+`bik_alpha_multiframe.bik`; and surface `10` with `--tracks` on
+`red_alert_movie.bik`. The alpha row uses `--nothreadedio` because
+on this small 128x128 file the background IO thread wait (`Sleep(1)`, about
+15 ms on Windows) would dominate the frame time. With `--nothreadedio` the
+row measures real decode and alpha blit time (about 0.2 ms/frame locally). It fails if any row
+has no `RESULT` line, or if a row is missing or unexpected. The matrix results
+are saved as `bench-matrix-baseline.json` with actions/cache, and the next run
+compares each row's `median_ms` and `p95_ms` with the saved previous run.
+A row fails when a value rises by more than its tolerance in
+`tools/bench/matrix_limits.json`: `percent` of the previous value or
+`floor_ms`, whichever is larger. The current defaults are 30% or 5 ms for
+`median_ms` and 60% or 20 ms for `p95_ms`. A new row without a previous value
+passes and is saved. The baseline is saved only when the matrix step passes,
+so a failed run does not hide a regression. Cache restore and save errors do
+not fail the job: a restore miss records a new baseline, and a save error
+leaves the previous baseline in place. Perf runs on the same branch are
+serialized so two runs cannot overwrite each other's baseline in the cache.
+Update the row list in the JSON file when the matrix rows change. The same
 workflow runs `bench_hotpaths` on `third-party/yuri_movie.bik` and logs the
 hot-path numbers; it has no pass/fail threshold.
 

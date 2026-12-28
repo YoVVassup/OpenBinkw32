@@ -10,6 +10,7 @@
 #include <string.h>
 #include <string>
 #include <thread>
+#include <vector>
 #include <dsound.h>
 #include "../include/binkw32.h"
 #include "../include/bink_video_decoder.h"
@@ -1714,6 +1715,56 @@ TEST(BinkContainer, RealAlphaFixturePublishesDecodedAlpha) {
     EXPECT_GT(zero, 0) << "expected transparent background";
 
     free(buf);
+    BinkClose(b);
+}
+
+// Synthetic multi-frame alpha fixture: 60 copies of the single real alpha
+// frame. Every frame must decode and blit to the same RGBA output as the
+// single-frame fixture, so the matrix row covers more than one frame.
+TEST(BinkContainer, AlphaMultiframeDecodesAllFrames) {
+    char singlePath[MAX_PATH], multiPath[MAX_PATH];
+    snprintf(singlePath, sizeof(singlePath), "%s/bik_alpha_real.bik", BINK_TEST_FIXTURE_DIR);
+    snprintf(multiPath, sizeof(multiPath), "%s/bik_alpha_multiframe.bik", BINK_TEST_FIXTURE_DIR);
+    FILE* fp = fopen(singlePath, "rb");
+    if (!fp) { GTEST_SKIP() << "fixture missing: " << singlePath; return; }
+    fclose(fp);
+    fp = fopen(multiPath, "rb");
+    if (!fp) { GTEST_SKIP() << "fixture missing: " << multiPath; return; }
+    fclose(fp);
+
+    const int pitch = 128 * 4;
+    std::vector<u8> expected((size_t)pitch * 128, 0);
+    {
+        HBINK b = BinkOpen(singlePath, BINKALPHA);
+        ASSERT_NE(b, (HBINK)NULL);
+        ASSERT_EQ(BinkDoFrame(b), 0);
+        {
+            u32* u = (u32*)b;
+            u8* map = (u8*)(uintptr_t)u[55];
+            if (map) memset(map, 1, u[57]);
+        }
+        ASSERT_EQ(BinkCopyToBuffer(b, expected.data(), pitch, 128, 0, 0, BINKSURFACE32A), 0);
+        BinkClose(b);
+    }
+
+    HBINK b = BinkOpen(multiPath, BINKALPHA);
+    ASSERT_NE(b, (HBINK)NULL);
+    ASSERT_EQ(b->NumFrames, 60u);
+    std::vector<u8> buf((size_t)pitch * 128, 0);
+    for (u32 i = 0; i < b->NumFrames; i++) {
+        ASSERT_EQ(BinkDoFrame(b), 0) << "frame " << i;
+        ASSERT_NE(b->APlane, (u8*)NULL) << "frame " << i;
+        {
+            u32* u = (u32*)b;
+            u8* map = (u8*)(uintptr_t)u[55];
+            if (map) memset(map, 1, u[57]);
+        }
+        ASSERT_EQ(BinkCopyToBuffer(b, buf.data(), pitch, 128, 0, 0, BINKSURFACE32A), 0)
+            << "frame " << i;
+        ASSERT_EQ(memcmp(buf.data(), expected.data(), expected.size()), 0)
+            << "frame " << i << " differs from the real single alpha frame";
+        BinkNextFrame(b);
+    }
     BinkClose(b);
 }
 
