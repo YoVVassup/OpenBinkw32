@@ -98,7 +98,8 @@ the snapshot and the open items when work lands.
 ### Differential testing and corpus
 
 - [ ] Generate synthetic `BIKi` fixtures with the `raynorpat/libbink` encoder (`libbinkenc` / `bink_build`): all block types, intra/inter, motion, flat/two-tone/raw fallback, alpha, DCT/RDFT audio and multi-track audio; add them to `cmp8`, `audio_diff` and fuzz inputs.
-- [x] Keep our output deterministic for fixtures where the original DLL reads uninitialized memory or crashes (`bik_gray_flag.bik`, `bik_rdft_dc.bik`, `bik_dct_dc.bik`): `GoldenFramesTest.DeterministicDecodeUninitializedMemoryFixtures` decodes each twice and asserts identical hashes. Only internal determinism is tested; see `docs/determinism.md` for why no external decoder comparison is performed.
+- [x] Keep our output deterministic for fixtures where the original DLL reads uninitialized memory or crashes (`bik_gray_flag.bik`, `bik_rdft_dc.bik`, `bik_dct_dc.bik`): `GoldenFramesTest.DeterministicDecodeUninitializedMemoryFixtures` decodes each twice and asserts identical hashes.
+- [ ] Cross-check those fixtures against `centrevilletech/bink-decoder` / `1372704087/Bink-Decoder` (not performed: referenced decoders unavailable in this environment); see `docs/determinism.md`.
 - [ ] Add video/audio fuzz targets and seed corpus from the encoder and the `centrevilletech/bink-decoder` / `1372704087/Bink-Decoder` models; keep the container fuzzer as is.
 - [ ] Add legacy revision `c`/`d` fixtures if suitable samples appear; use `blennies/unbikit` for table and scan-order checks.
 - [x] Add a multi-track seek test for `BinkGoto` forward/backward on `red_alert_movie.bik`, checking video and PCM consistency against a sequential decode; keep original 1.0q behavior as the contract.
@@ -107,7 +108,8 @@ the snapshot and the open items when work lands.
 
 - [x] Compare the 1.5J `binkw32.def` from `1dot13/source` (85 ordinal exports) with our `src/exports.def` (83 exports) and document the version differences in `docs/abi.md`.
 - [x] Add an ordinal-import test for the MSVC path described in `1dot13/source` and keep the by-name checks (`ordinal_import_test` builds a NONAME import lib with MSVC `lib.exe` and links a smoke program; `tests/test_exports.cpp` keeps the by-name checks). The `llvm-dlltool` path is not tested because the tool is unavailable in this environment.
-- [x] Add tests for `BinkCopyToBuffer` in `BINKSURFACE555/565/655` with non-zero `dx`/`dy`, pitch and dirty rect (`BinkBlit.SixteenBitSurfacesNonZeroOffsetAndPitch`, `BinkBlit.SixteenBitSurfacesPartialDirtyRect`). `BinkBuffer*` and DirectDraw/GDI fallback are not cross-checked (no display/runtime or referenced libs in this environment); see `docs/binkbuffer.md`.
+- [x] Add tests for `BinkCopyToBuffer` in `BINKSURFACE555/565/655` with non-zero `dx`/`dy`, pitch and dirty rect (`BinkBlit.SixteenBitSurfacesNonZeroOffsetAndPitch`, `BinkBlit.SixteenBitSurfacesPartialDirtyRect`).
+- [ ] Check `BinkBuffer*` and DirectDraw/GDI fallback against `SheatNoisette/BlinxWrap` and `fuckyourfactor/Libs-binkw32.dll` (not feasible in this environment: no display/runtime or referenced libs); see `docs/binkbuffer.md`.
 - [x] Add alpha/chroma-swap coverage for `BIKh`/`BIKi` and multi-track audio checks: `MarkerVersionSetsOldFrameFormatFlag` (BIKh sets `BINKOLDFRAMEFORMAT`, drives the chroma-swap/old-frame path) and `MultiTrackAudioBothTracksDecode` on `red_alert_movie.bik`; alpha paths already covered by `AlphaFlag*` tests. References: `StrataSource/libbinkdec`, `xoreos/xoreos`, `ScummVM/scummvm`, `CMR2Decomp/bink-sdk-1.0p`.
 
 ### Performance
