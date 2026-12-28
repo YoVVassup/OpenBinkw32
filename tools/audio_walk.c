@@ -47,7 +47,7 @@ int audio_walk(const char* path, int maxFrames, int track,
     BINKAUDIO au[AUDIO_WALK_MAX_TRACKS];
     int selected[AUDIO_WALK_MAX_TRACKS];
     int selectedCount = 0;
-    u32 nt, frames, t, i;
+    u32 nt, frames, t, i = 0;
     u8* frameBuf = NULL;
     u32 frameCap = 0;
     s16* pcm = NULL;
@@ -110,13 +110,6 @@ int audio_walk(const char* path, int maxFrames, int track,
         fprintf(stderr, "audio_walk: cannot open %s\n", path);
         rc = 1;
         goto done;
-    }
-    {
-        LARGE_INTEGER sz;
-        if (GetFileSizeEx(hFile, &sz)) {
-            if (sz.QuadPart > 0 && sz.QuadPart < (LONGLONG)b->FileSize)
-                b->FileSize = (u32)sz.QuadPart;
-        }
     }
     for (i = 0; i < frames && rc == 0; i++) {
         u32 nextIdx;
