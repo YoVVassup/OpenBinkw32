@@ -485,15 +485,23 @@ endif()
 
 # ============================================================================
 # Ordinal-import smoke test (MSVC lib.exe path) — links against an import
-# library built with NONAME (ordinal) entries from tests/ordinal_import.def.
+# library built with NONAME (ordinal) entries generated from src/exports.def.
+# The def is generated at configure time (strip leading underscore, add NONAME)
+# so it cannot drift from src/exports.def.
 # ============================================================================
-if(EXISTS "${CMAKE_SOURCE_DIR}/tests/ordinal_import.def")
+if(EXISTS "${CMAKE_SOURCE_DIR}/src/exports.def")
+    set(ORDINAL_DEF "${CMAKE_CURRENT_BINARY_DIR}/ordinal_import.def")
+    file(READ "${CMAKE_SOURCE_DIR}/src/exports.def" _ord_def)
+    string(APPEND _ord_def "\n")
+    string(REGEX REPLACE "    _([A-Za-z])" "    \\1" _ord_def "${_ord_def}")
+    string(REGEX REPLACE "@([0-9]+)\r?\n" "@\\1 NONAME\n" _ord_def "${_ord_def}")
+    file(WRITE "${ORDINAL_DEF}" "${_ord_def}")
+
     set(ORDINAL_LIB "${CMAKE_CURRENT_BINARY_DIR}/ordinal_import.lib")
     add_custom_target(ordinal_import_lib
-        COMMAND ${CMAKE_AR} /DEF:${CMAKE_SOURCE_DIR}/tests/ordinal_import.def
-                /OUT:${ORDINAL_LIB} /MACHINE:X86
+        COMMAND ${CMAKE_AR} /DEF:${ORDINAL_DEF} /OUT:${ORDINAL_LIB} /MACHINE:X86
         BYPRODUCTS "${ORDINAL_LIB}"
-        DEPENDS "${CMAKE_SOURCE_DIR}/tests/ordinal_import.def"
+        DEPENDS "${CMAKE_SOURCE_DIR}/src/exports.def"
         COMMENT "Building ordinal (NONAME) import library"
         VERBATIM
     )
