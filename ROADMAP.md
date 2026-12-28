@@ -97,7 +97,7 @@ the snapshot and the open items when work lands.
 
 ### Differential testing and corpus
 
-- [ ] Generate synthetic `BIKi` fixtures with the `raynorpat/libbink` encoder (`libbinkenc` / `bink_build`): created `synth_motion.bik`, `synth_flat.bik`, `synth_audio.bik` (in tests/fixtures), verified they decode. Full block-type/alpha/RDFT/multi-track coverage and wiring into cmp8/audio_diff/fuzz inputs remain; encoder lacks alpha/scaled/RDFT/multi-track and cmp8 needs the original DLL to pin hashes.
+- [ ] Generate synthetic `BIKi` fixtures with the `raynorpat/libbink` encoder (`libbinkenc` / `bink_build`): created `synth_motion.bik`, `synth_flat.bik`, `synth_audio.bik` (in tests/fixtures), verified they decode. They cannot be pinned against the original 1.0q DLL (original BinkDoFrame fails/crashes on them), so they stay fuzz/smoke inputs only; full block-type/alpha/RDFT/multi-track coverage and original-derived hashes remain blocked.
 - [x] Keep our output deterministic for fixtures where the original DLL reads uninitialized memory or crashes (`bik_gray_flag.bik`, `bik_rdft_dc.bik`, `bik_dct_dc.bik`): `GoldenFramesTest.DeterministicDecodeUninitializedMemoryFixtures` decodes each twice and asserts identical hashes.
 - [ ] Cross-check those fixtures against `centrevilletech/bink-decoder` (Rust) / `1372704087/Bink-Decoder`; blocked on a Rust toolchain and a C++ build of the latter in this environment. Sources cloned under /tmp for reference. See `docs/determinism.md`.
 - [x] Video/audio fuzz targets exist (`tools/fuzz/decode_only.c`, `audio_decode_fuzz.c`, `audio_only.c`); container fuzzer kept as is. Seed corpus from the encoder / referenced decoders is not available in this environment.
