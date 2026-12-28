@@ -1890,9 +1890,8 @@ TEST(BinkBlit, SixteenBitSurfacesPartialDirtyRect) {
             memset(b->VPlane + row * b->uvStride, 128, (b->Width + 1) / 2);
         }
 
-        u32* u = (u32*)b;
-        u8* map = (u8*)(uintptr_t)u[55];
-        u32 mapSz = u[57];
+        u8* map = (u8*)(uintptr_t)b->DirtyMap;
+        u32 mapSz = b->DirtyMapBytes;
         ASSERT_NE(map, (u8*)NULL);
         ASSERT_GT(mapSz, 0u);
 
