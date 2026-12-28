@@ -97,9 +97,9 @@ the snapshot and the open items when work lands.
 
 ### Differential testing and corpus
 
-- [ ] Generate synthetic `BIKi` fixtures with the `raynorpat/libbink` encoder (`libbinkenc` / `bink_build`): all block types, intra/inter, motion, flat/two-tone/raw fallback, alpha, DCT/RDFT audio and multi-track audio; add them to `cmp8`, `audio_diff` and fuzz inputs. (Blocked: encoder not available in this environment.)
+- [ ] Generate synthetic `BIKi` fixtures with the `raynorpat/libbink` encoder (`libbinkenc` / `bink_build`): created `synth_motion.bik`, `synth_flat.bik`, `synth_audio.bik` (in tests/fixtures), verified they decode. Full block-type/alpha/RDFT/multi-track coverage and wiring into cmp8/audio_diff/fuzz inputs remain; encoder lacks alpha/scaled/RDFT/multi-track and cmp8 needs the original DLL to pin hashes.
 - [x] Keep our output deterministic for fixtures where the original DLL reads uninitialized memory or crashes (`bik_gray_flag.bik`, `bik_rdft_dc.bik`, `bik_dct_dc.bik`): `GoldenFramesTest.DeterministicDecodeUninitializedMemoryFixtures` decodes each twice and asserts identical hashes.
-- [ ] Cross-check those fixtures against `centrevilletech/bink-decoder` / `1372704087/Bink-Decoder` (blocked: referenced decoders unavailable in this environment); see `docs/determinism.md`.
+- [ ] Cross-check those fixtures against `centrevilletech/bink-decoder` (Rust) / `1372704087/Bink-Decoder`; blocked on a Rust toolchain and a C++ build of the latter in this environment. Sources cloned under /tmp for reference. See `docs/determinism.md`.
 - [x] Video/audio fuzz targets exist (`tools/fuzz/decode_only.c`, `audio_decode_fuzz.c`, `audio_only.c`); container fuzzer kept as is. Seed corpus from the encoder / referenced decoders is not available in this environment.
 - [ ] Add legacy revision `c`/`d` fixtures if suitable samples appear; use `blennies/unbikit` for table and scan-order checks. (Blocked: no suitable samples in this environment.)
 - [x] Add a multi-track seek test for `BinkGoto` forward/backward on `red_alert_movie.bik`, checking video and PCM consistency against a sequential decode; keep original 1.0q behavior as the contract.
