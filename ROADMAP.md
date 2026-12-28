@@ -108,7 +108,7 @@ the snapshot and the open items when work lands.
 - [x] Compare the 1.5J `binkw32.def` from `1dot13/source` (85 ordinal exports) with our `src/exports.def` (83 exports) and document the version differences in `docs/abi.md`.
 - [x] Add an ordinal-import test for the MSVC path described in `1dot13/source` and keep the by-name checks (`ordinal_import_test` builds a NONAME import lib with MSVC `lib.exe` and links a smoke program; `tests/test_exports.cpp` keeps the by-name checks). The `llvm-dlltool` path is not tested because the tool is unavailable in this environment.
 - [ ] Add tests for `BinkCopyToBuffer` in `BINKSURFACE555/565/655` with non-zero `dx`/`dy`, pitch and dirty rect; check `BinkBuffer*` and DirectDraw/GDI fallback against `SheatNoisette/BlinxWrap` and `fuckyourfactor/Libs-binkw32.dll`.
-- [x] Add alpha/chroma-swap coverage for `BIKh`/`BIKi` and multi-track audio checks: `BikhMarkerSetsOldFrameFormatFlag` / `BikIMarkerDoesNotSetOldFrameFormatFlag` (BIKh sets `BINKOLDFRAMEFORMAT`, drives the chroma-swap/old-frame path) and `MultiTrackAudioBothTracksDecode` on `red_alert_movie.bik`; alpha paths already covered by `AlphaFlag*` tests. References: `StrataSource/libbinkdec`, `xoreos/xoreos`, `ScummVM/scummvm`, `CMR2Decomp/bink-sdk-1.0p`.
+- [x] Add alpha/chroma-swap coverage for `BIKh`/`BIKi` and multi-track audio checks: `MarkerVersionSetsOldFrameFormatFlag` (BIKh sets `BINKOLDFRAMEFORMAT`, drives the chroma-swap/old-frame path) and `MultiTrackAudioBothTracksDecode` on `red_alert_movie.bik`; alpha paths already covered by `AlphaFlag*` tests. References: `StrataSource/libbinkdec`, `xoreos/xoreos`, `ScummVM/scummvm`, `CMR2Decomp/bink-sdk-1.0p`.
 
 ### Performance
 

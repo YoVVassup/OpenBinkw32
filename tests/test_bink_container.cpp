@@ -3856,28 +3856,22 @@ TEST(BinkContainer, MultiTrackSeekMatchesSequential) {
     BinkCloseTrack(s0);
     BinkClose(bSeek);
 }
-TEST(BinkContainer, BikhMarkerSetsOldFrameFormatFlag) {
-    char path[MAX_PATH];
-    GetTempPathA(MAX_PATH, path);
-    strcat_s(path, "test_bikh.bik");
-    CreateBikWithTrack(path, 16, 16, 2, 0x8000, 0, 30, 1, 0, 0x68);
-    HBINK b = BinkOpen(path, 0);
-    DeleteFileA(path);
-    ASSERT_NE(b, (HBINK)NULL);
-    EXPECT_TRUE((b->BinkType & 0x8000u) != 0u) << "BIKh should set BINKOLDFRAMEFORMAT";
-    BinkClose(b);
-}
-
-TEST(BinkContainer, BikIMarkerDoesNotSetOldFrameFormatFlag) {
-    char path[MAX_PATH];
-    GetTempPathA(MAX_PATH, path);
-    strcat_s(path, "test_biki.bik");
-    CreateBikWithTrack(path, 16, 16, 2, 0x8000, 0, 30, 1, 0, 0x69);
-    HBINK b = BinkOpen(path, 0);
-    DeleteFileA(path);
-    ASSERT_NE(b, (HBINK)NULL);
-    EXPECT_EQ(b->BinkType & 0x8000u, 0u) << "BIKi should not set BINKOLDFRAMEFORMAT from marker";
-    BinkClose(b);
+TEST(BinkContainer, MarkerVersionSetsOldFrameFormatFlag) {
+    // BIKh sets BINKOLDFRAMEFORMAT (0x8000) from the marker; BIKi does not.
+    for (int ver : {0x68, 0x69}) {
+        char path[MAX_PATH];
+        GetTempPathA(MAX_PATH, path);
+        strcat_s(path, ver == 0x68 ? "test_bikh.bik" : "test_biki.bik");
+        CreateBikWithTrack(path, 16, 16, 2, 0x8000, 0, 30, 1, 0, (u8)ver);
+        HBINK b = BinkOpen(path, 0);
+        DeleteFileA(path);
+        ASSERT_NE(b, (HBINK)NULL);
+        if (ver == 0x68)
+            EXPECT_TRUE((b->BinkType & 0x8000u) != 0u) << "BIKh";
+        else
+            EXPECT_EQ(b->BinkType & 0x8000u, 0u) << "BIKi";
+        BinkClose(b);
+    }
 }
 
 TEST(BinkContainer, MultiTrackAudioBothTracksDecode) {

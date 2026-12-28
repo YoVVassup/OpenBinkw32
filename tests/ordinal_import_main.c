@@ -25,7 +25,7 @@ int main(void) {
         BinkClose(b);
         return 1;
     }
-    // _BinkGetError / _radmalloc smoke (different ordinals).
+    // radmalloc (different ordinal) must succeed.
     if (radmalloc(16) == NULL) {
         fprintf(stderr, "radmalloc returned NULL\n");
         return 1;

@@ -104,10 +104,12 @@ int main(int argc, char** argv) {
             s32 n = BinkGetTrackData(tracks[t], pcm);
             if (n < 0) { fprintf(stderr, "GetTrackData %d\n", n); rc = 1; break; }
             if ((size_t)n > pcmCap) { fprintf(stderr, "pcm too big\n"); rc = 1; break; }
-            refPcm[i][t] = (u8*)malloc(n > 0 ? n : 1);
-            memcpy(refPcm[i][t], pcm, n);
-            refPcmLen[i][t] = (size_t)n;
             totalPcm[t] += (size_t)n;
+            if (needed[i]) {
+                refPcm[i][t] = (u8*)malloc(n > 0 ? n : 1);
+                memcpy(refPcm[i][t], pcm, n);
+                refPcmLen[i][t] = (size_t)n;
+            }
         }
         if (rc) break;
         if (i + 1 < KFRAMES) BinkNextFrame(bSeq);
