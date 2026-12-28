@@ -373,6 +373,19 @@ target_link_options(audio_correctness PRIVATE /SAFESEH:NO)
 add_executable(make_audio_fixtures tools/compare/make_audio_fixtures.c)
 target_compile_options(make_audio_fixtures PRIVATE /W3 /WX-)
 
+# Standalone seek check on a real multi-track .bik. Links the sources directly
+# (like audio_correctness) so it runs without the full GTest suite, and pins
+# the seek result by hash.
+add_executable(seek_correctness tools/compare/seek_correctness.c ${SOURCES})
+target_include_directories(seek_correctness PRIVATE include tools)
+target_compile_definitions(seek_correctness PRIVATE
+    _CRT_SECURE_NO_WARNINGS
+    BINK_STATIC_BUILD
+)
+target_compile_options(seek_correctness PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:/W3 /WX- >)
+target_link_libraries(seek_correctness PRIVATE kernel32 user32 winmm)
+target_link_options(seek_correctness PRIVATE /SAFESEH:NO)
+
 # Dumps our decoded frames as raw YV12 for differential comparison vs FFmpeg.
 add_executable(frame_dump tools/compare/frame_dump.c)
 target_link_libraries(frame_dump PRIVATE kernel32)

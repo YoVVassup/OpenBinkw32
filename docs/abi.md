@@ -154,3 +154,71 @@ either PCM or a compressed (DCT/RDFT) format. openbinkw32 decodes both.
 - `include/binkw32.h` — public C declarations.
 - `src/exports.def` — ordinal table.
 - `docs/MODULE_MAP.md` — source module overview.
+
+## Version comparison: Bink 1.0q (this project) vs. 1dot13/source (Bink 1.5J)
+
+The file `1dot13/source` (Jagged Alliance 2 v1.13) ships a `binkw32.def` that
+rebuilds the Bink import library for a newer Bink DLL. It declares 85 ordinal
+exports; openbinkw32 deliberately keeps the Bink 1.0q set of 83 exports. The
+two sets must not be mixed: ordinals and argument counts changed between
+versions, so importing by the 1.5J ordinals against our 1.0q DLL (or vice
+versa) resolves to the wrong functions.
+
+Counts: openbinkw32 = 83 exports (ordinals 1-83); 1dot13/source = 85 exports
+(ordinals 1-85). 67 exports are byte-identical in both (same decorated name and
+argument count); 14 share a name but changed argument count; 4 exist only in
+the 1.5J def; 2 exist only in the 1.0q def.
+
+### Exports present only in 1dot13/source (Bink 1.5J)
+
+| Export | Ordinal | Notes |
+|---|---:|---|
+| `_BinkCopyToBufferRect@44` | 19 | Blit a sub-rectangle; not present in 1.0q. |
+| `_BinkDX8SurfaceType@4` | 21 | Direct3D 8 surface type helper. |
+| `_BinkSetMixBins@16` | 49 | Audio mix-bin routing. |
+| `_BinkSetMixBinVolumes@20` | 48 | Per-mix-bin volume. |
+
+### Exports present only in openbinkw32 (Bink 1.0q)
+
+| Export | Ordinal | Notes |
+|---|---:|---|
+| `_ExpandBink@56` | 54 | Bundle/frame expansion helper used by 1.0q clients. |
+| `_ExpandBundleSizes@8` | 55 | Companion size query. |
+
+### Argument-count changes (same name, different stdcall byte count)
+
+| Export | 1.0q (ours) | 1.5J (reference) |
+|---|---|---|
+| `_BinkSetPan` | `@8` | `@12` |
+| `_BinkSetSoundTrack` | `@4` | `@8` |
+| `_BinkSetVolume` | `@8` | `@12` |
+| `_YUV_blit_16a1bpp_mask` | `@52` | `@60` |
+| `_YUV_blit_16a4bpp_mask` | `@52` | `@60` |
+| `_YUV_blit_16bpp_mask` | `@48` | `@56` |
+| `_YUV_blit_24bpp_mask` | `@48` | `@56` |
+| `_YUV_blit_24rbpp_mask` | `@48` | `@56` |
+| `_YUV_blit_32abpp_mask` | `@52` | `@60` |
+| `_YUV_blit_32bpp_mask` | `@48` | `@56` |
+| `_YUV_blit_32rabpp_mask` | `@52` | `@60` |
+| `_YUV_blit_32rbpp_mask` | `@48` | `@56` |
+| `_YUV_blit_UYVY_mask` | `@48` | `@56` |
+| `_YUV_blit_YUY2_mask` | `@48` | `@56` |
+
+### Ordinal shifts
+
+The 1.5J def inserts `_BinkCopyToBufferRect` at ordinal 19 and
+`_BinkDX8SurfaceType` at ordinal 21, shifting every later common export by
++2 (and further where the mix-bin exports are inserted). 49 of the 67 common
+exports therefore have different ordinal numbers between the two versions;
+only the first 18 ordinals are stable. Consumers that import by ordinal (the
+`llvm-dlltool` / MSVC path documented in `1dot13/source`) must use the ordinal
+table matching their target Bink version.
+
+### Policy
+
+openbinkw32 targets Bink 1.0q for Red Alert 2 / Yuri's Revenge compatibility
+and keeps the 1.0q ABI (83 exports, 1.0q ordinals and argument counts) as the
+contract. The 1.5J def is recorded here as a reference for the differences; it
+is not adopted. `tests/test_exports.cpp` pins the 1.0q names and ordinals and
+must keep passing. Do not add the 1.5J-only exports or change argument counts
+without an explicit version-bump decision and an update to that test.

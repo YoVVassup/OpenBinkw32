@@ -1821,3 +1821,103 @@ TEST(BinkDeblock, SimdMatchesScalarOnRandomPlanes) {
         }
     }
 }
+// ============================================================================
+// Tests for BinkCopyToBuffer on the three 16-bit surfaces (555/565/655) with
+// non-zero destination offsets, a non-trivial pitch and a partial dirty rect.
+// They exercise the offset arithmetic (x/y shift, pitch stride) and the masked
+// blit path, which only touches dirty cells.
+// ============================================================================
+
+TEST(BinkBlit, SixteenBitSurfacesNonZeroOffsetAndPitch) {
+    const int surfaces[] = { BINKSURFACE555, BINKSURFACE565, BINKSURFACE655 };
+    const int bpp = 2;
+    const int w = 16, hgt = 16;
+    const int dx = 3, dy = 2;
+    const int pitch = 64;
+
+    for (int si = 0; si < 3; si++) {
+        HBINK b = OpenFilled("test_16off.bik", 128, 128, 255);
+        ASSERT_NE(b, (HBINK)NULL);
+        ASSERT_TRUE(b->YPlane != NULL && b->UPlane != NULL && b->VPlane != NULL);
+        MarkAllDirty(b);
+
+        u8* buf = (u8*)calloc(1, (size_t)pitch * (hgt + dy + 2));
+        ASSERT_NE(buf, (u8*)NULL);
+        memset(buf, 0x5A, (size_t)pitch * (hgt + dy + 2));
+
+        s32 r = BinkCopyToBuffer(b, buf, pitch, hgt + dy + 2, dx, dy, surfaces[si]);
+        EXPECT_EQ(r, 0) << "surface " << surfaces[si];
+
+        u8* dst = buf + dy * pitch + dx * bpp;
+        int touched = 0;
+        for (int i = 0; i < w * bpp; i++) if (dst[i] != 0x5A) { touched = 1; break; }
+        EXPECT_TRUE(touched) << "surface " << surfaces[si] << " did not write at offset";
+
+        for (int i = 0; i < dy * pitch; i++)
+            EXPECT_EQ(buf[i], (u8)0x5A) << "surface " << surfaces[si];
+
+        for (int row = 0; row < hgt; row++) {
+            for (int i = 0; i < dx * bpp; i++)
+                EXPECT_EQ(buf[(dy + row) * pitch + i], (u8)0x5A)
+                    << "surface " << surfaces[si] << " row " << row;
+        }
+
+        free(buf);
+        BinkClose(b);
+    }
+}
+
+TEST(BinkBlit, SixteenBitSurfacesPartialDirtyRect) {
+    const int surfaces[] = { BINKSURFACE555, BINKSURFACE565, BINKSURFACE655 };
+    const int w = 32, hgt = 32;
+    const int pitch = w * 2;
+
+    for (int si = 0; si < 3; si++) {
+        char path[MAX_PATH];
+        GetTempPathA(MAX_PATH, path);
+        strcat_s(path, "test_16dirty.bik");
+        CreateMinimalBik(path, w, hgt);
+        HBINK b = BinkOpen(path, 0);
+        DeleteFileA(path);
+        ASSERT_NE(b, (HBINK)NULL);
+        BinkDoFrame(b);
+        MarkAllDirty(b);
+        ASSERT_TRUE(b->YPlane != NULL && b->UPlane != NULL && b->VPlane != NULL);
+        for (u32 row = 0; row < b->Height; row++)
+            memset(b->YPlane + row * b->yStride, 128, b->Width);
+        for (u32 row = 0; row * 2 + 1 < b->Height; row++) {
+            memset(b->UPlane + row * b->uvStride, 128, (b->Width + 1) / 2);
+            memset(b->VPlane + row * b->uvStride, 128, (b->Width + 1) / 2);
+        }
+
+        u32* u = (u32*)b;
+        u8* map = (u8*)(uintptr_t)u[55];
+        u32 mapSz = u[57];
+        ASSERT_NE(map, (u8*)NULL);
+        ASSERT_GT(mapSz, 0u);
+
+        memset(map, 1, mapSz);
+        u8* allBuf = (u8*)calloc(1, (size_t)pitch * hgt);
+        ASSERT_NE(allBuf, (u8*)NULL);
+        memset(allBuf, 0, (size_t)pitch * hgt);
+        EXPECT_EQ(BinkCopyToBuffer(b, allBuf, pitch, hgt, 0, 0, surfaces[si]), 0)
+            << "surface " << surfaces[si];
+
+        // Only the first cell dirty: masked path blits that cell only, so the
+        // rest of the surface stays at the initial (zero) value.
+        memset(map, 0, mapSz);
+        if (mapSz > 0) map[0] = 1;
+        u8* partBuf = (u8*)calloc(1, (size_t)pitch * hgt);
+        ASSERT_NE(partBuf, (u8*)NULL);
+        memset(partBuf, 0, (size_t)pitch * hgt);
+        EXPECT_EQ(BinkCopyToBuffer(b, partBuf, pitch, hgt, 0, 0, surfaces[si]), 0)
+            << "surface " << surfaces[si];
+
+        EXPECT_NE(memcmp(allBuf, partBuf, (size_t)pitch * hgt), 0)
+            << "surface " << surfaces[si] << " partial dirty did not change output";
+
+        free(allBuf);
+        free(partBuf);
+        BinkClose(b);
+    }
+}

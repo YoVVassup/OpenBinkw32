@@ -426,6 +426,9 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/tests/fixtures/red_alert_movie.bik")
         "${CMAKE_SOURCE_DIR}/tests/fixtures/red_alert_movie.bik" 35D6A97D D7B6B8A2)
     add_test(NAME audio_api_multitrack COMMAND audio_correctness --api
         "${CMAKE_SOURCE_DIR}/tests/fixtures/red_alert_movie.bik" 1E8FF047 A0D396A2)
+    add_test(NAME seek_multitrack
+        COMMAND $<TARGET_FILE:seek_correctness>
+            "${CMAKE_SOURCE_DIR}/tests/fixtures/red_alert_movie.bik" 2C569A5B)
 endif()
 
 set_source_files_properties(
