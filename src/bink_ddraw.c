@@ -46,7 +46,6 @@ typedef struct BINKBUFFER {
     void* memDC;            /* +0x9C */ void* oldBitmap;      /* +0xA0 */
 } BINKBUFFER;   /* size 0xA4 */
 
-#include <stddef.h>
 _Static_assert(sizeof(BINKBUFFER) == 0xA4, "BINKBUFFER size != 0xA4");
 _Static_assert(offsetof(BINKBUFFER, width) == 0x00, "width offset");
 _Static_assert(offsetof(BINKBUFFER, height) == 0x04, "height offset");
