@@ -529,7 +529,7 @@ static BINK_NOINLINE int bink_do_frame_native_decode(HBINK bink, BINKVIDEODECODE
                     // fields since the +0x110 embed). seekPos is kept
                     // relative to the io base (+120) so a BinkSetFileOffset
                     // override still lands on absOffset.
-                    DWORD got = bink->io.read_block(&bink->io, (int)bink->FrameNum,
+                    bink->io.read_block(&bink->io, (int)bink->FrameNum,
                         (int8_t*)(intptr_t)(u32)(absOffset - bink->io.baseOffset),
                         frameBuf, frameSize);
                     // orig performs frame reads ahead of DoFrame
@@ -539,7 +539,6 @@ static BINK_NOINLINE int bink_do_frame_native_decode(HBINK bink, BINKVIDEODECODE
                     // truncated frame must never reach the decoder (no
                     // map clear, no audio decode, no LastDecoded) and
                     // DoFrame reports the read error as return 1.
-                    if (got < frameSize) bink->io.eofFlag = 1;
                     if (bink->io.eofFlag) bink->ReadError = 1;
                     if (bink->ReadError) {
                         bink_free(frameBuf);

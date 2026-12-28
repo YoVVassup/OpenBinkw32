@@ -298,12 +298,9 @@ void bink_stage_frame(HBINK bink, u32 k, int force) {
         // gets 0, latches eofFlag, and the next DoFrame entry reports it.
         // The staging block is sized for the largest real frame at open
         // (bink_open), so the write always fits.
-        {
-            DWORD got = bink->io.read_block(&bink->io, (int)k,
-                (int8_t*)(intptr_t)(u32)(abs0 - bink->io.baseOffset),
-                (void*)(uintptr_t)u[65], sz);
-            if (got < sz) bink->io.eofFlag = 1;   // also set inside read_block
-        }
+        bink->io.read_block(&bink->io, (int)k,
+            (int8_t*)(intptr_t)(u32)(abs0 - bink->io.baseOffset),
+            (void*)(uintptr_t)u[65], sz);
         bink->stagedFrame = (s32)k;
     }
 }
