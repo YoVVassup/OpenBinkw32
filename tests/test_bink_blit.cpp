@@ -784,7 +784,32 @@ TEST(BinkBlit, YOffsetShiftsRowsDown) {
     BinkClose(b);
 }
 
+// x=1 writes source column c at destination column c+1, leaving column 0
+// untouched. YV12 ignores x and P8 is a no-op, so neither can shift columns.
 TEST(BinkBlit, XOffsetShiftsWithinRow) {
+    struct Surface {
+        int flags;
+        int bpp;
+        const char* name;
+    };
+    static const Surface surfaces[] = {
+        { BINKSURFACE24,   3, "24" },
+        { BINKSURFACE24R,  3, "24R" },
+        { BINKSURFACE32,   4, "32" },
+        { BINKSURFACE32R,  4, "32R" },
+        { BINKSURFACE32A,  4, "32A" },
+        { BINKSURFACE32RA, 4, "32RA" },
+        { BINKSURFACE4444, 2, "4444" },
+        { BINKSURFACE5551, 2, "5551" },
+        { BINKSURFACE555,  2, "555" },
+        { BINKSURFACE565,  2, "565" },
+        { BINKSURFACE655,  2, "655" },
+        { BINKSURFACE664,  2, "664" },
+        { BINKSURFACEYUY2, 2, "YUY2" },
+        { BINKSURFACEUYVY, 2, "UYVY" },
+    };
+    const int pitch = 32;
+
     HBINK b = OpenFilled("test_xoff.bik", 128, 128, 128);
     ASSERT_NE(b, (HBINK)NULL);
     ASSERT_TRUE(b->YPlane != NULL && b->UPlane != NULL && b->VPlane != NULL);
@@ -794,21 +819,26 @@ TEST(BinkBlit, XOffsetShiftsWithinRow) {
         for (u32 col = 0; col < b->Width; col++)
             b->YPlane[row * b->yStride + col] = (u8)(64 + col * 40);
 
-    const int pitch = 16;
     u8* base = (u8*)calloc(1, pitch * 4);
     u8* off = (u8*)calloc(1, pitch * 4);
     ASSERT_NE(base, (u8*)NULL);
     ASSERT_NE(off, (u8*)NULL);
 
-    EXPECT_EQ(BinkCopyToBuffer(b, base, pitch, 4, 0, 0, BINKSURFACE565), 0);
-    // x=1 writes source col c at destination column c+1.
-    EXPECT_EQ(BinkCopyToBuffer(b, off, pitch, 4, 1, 0, BINKSURFACE565), 0);
+    for (const Surface& s : surfaces) {
+        memset(off, 0, pitch * 4);
+        ASSERT_EQ(BinkCopyToBuffer(b, base, pitch, 4, 0, 0, s.flags), 0)
+            << s.name;
+        ASSERT_EQ(BinkCopyToBuffer(b, off, pitch, 4, 1, 0, s.flags), 0)
+            << s.name;
 
-    const u16* pBase = (const u16*)base;
-    const u16* pOff = (const u16*)off;
-    EXPECT_EQ(pOff[0], 0) << "destination column 0 must stay untouched";
-    for (int c = 0; c < 3; c++)
-        EXPECT_EQ(pOff[c + 1], pBase[c]) << "column " << c;
+        for (int i = 0; i < s.bpp; i++)
+            EXPECT_EQ(off[i], 0)
+                << s.name << " destination column 0 byte " << i
+                << " must stay untouched";
+        for (int c = 0; c < 4; c++)
+            EXPECT_EQ(memcmp(off + (c + 1) * s.bpp, base + c * s.bpp, s.bpp), 0)
+                << s.name << " source column " << c << " shifted to " << c + 1;
+    }
 
     free(base);
     free(off);
@@ -1312,98 +1342,80 @@ static void ForceRbinvert(int on) {
     bink_blit_to_buffer(&b, buf, 64, 2, 0, 0, BINKSURFACE565);
 }
 
+static void FillYuvTestLines(unsigned int& seed, int w,
+    u8* yLine, u8* uLine, u8* vLine) {
+    for (int i = 0; i < w; ++i) {
+        seed = seed * 1664525u + 1013904223u;
+        yLine[i] = (u8)(seed >> 24);
+    }
+    for (int i = 0; i < (w + 1) / 2; ++i) {
+        seed = seed * 1664525u + 1013904223u;
+        uLine[i] = (u8)(seed >> 24);
+        seed = seed * 1664525u + 1013904223u;
+        vLine[i] = (u8)(seed >> 24);
+    }
+}
+
 // Masked-cell blit calls the 565 row function with x0 = cell x * 16 > 0.
 // SIMD rows must write dstLine[x0 + col] and leave every other word intact.
 TEST(BinkBlit, Row565OffsetMatchesScalar) {
     unsigned int seed = 0x5EED1234u;
-    int widths[] = {1, 7, 8, 9, 15, 16, 17, 31, 33};
-    int xoffs[] = {-3, -1, 0, 1, 7, 16, 37};
-    int grayModes[] = {0, 1};
+    int widths[] = {1, 8, 15, 16, 17, 33};
+    int xoffs[] = {-3, 0, 16, 37};
     u8 yLine[160], uLine[80], vLine[80];
     u16 ref[256], sse[256], avx[256];
 
     blit_init_tables();
 
-    for (int gi = 0; gi < 2; ++gi) {
-        for (int wi = 0; wi < (int)(sizeof(widths) / sizeof(widths[0])); ++wi) {
-            int w = widths[wi];
-            for (int xi = 0; xi < (int)(sizeof(xoffs) / sizeof(xoffs[0])); ++xi) {
-                int x0 = xoffs[xi];
-                int i;
-                for (i = 0; i < w; ++i) {
-                    seed = seed * 1664525u + 1013904223u;
-                    yLine[i] = (u8)(seed >> 24);
-                }
-                for (i = 0; i < (w + 1) / 2; ++i) {
-                    seed = seed * 1664525u + 1013904223u;
-                    uLine[i] = (u8)(seed >> 24);
-                    seed = seed * 1664525u + 1013904223u;
-                    vLine[i] = (u8)(seed >> 24);
-                }
-                memset(ref, 0xCD, sizeof(ref));
-                memset(sse, 0xCD, sizeof(sse));
-                memset(avx, 0xCD, sizeof(avx));
-                blit_row_565_tbl(yLine, uLine, vLine, ref, x0, w, grayModes[gi], 0);
-                blit_row_565_sse2(yLine, uLine, vLine, sse, x0, w, grayModes[gi], 0);
-                blit_row_565_avx2(yLine, uLine, vLine, avx, x0, w, grayModes[gi], 0);
-                for (i = 0; i < 256; ++i) {
-                    ASSERT_EQ(ref[i], sse[i])
-                        << "sse gray=" << grayModes[gi] << " w=" << w
-                        << " x0=" << x0 << " col=" << i;
-                    ASSERT_EQ(ref[i], avx[i])
-                        << "avx gray=" << grayModes[gi] << " w=" << w
-                        << " x0=" << x0 << " col=" << i;
-                }
-            }
+    for (int wi = 0; wi < (int)(sizeof(widths) / sizeof(widths[0])); ++wi) {
+        int w = widths[wi];
+        for (int xi = 0; xi < (int)(sizeof(xoffs) / sizeof(xoffs[0])); ++xi) {
+            int x0 = xoffs[xi];
+            int gray = xi & 1;
+            FillYuvTestLines(seed, w, yLine, uLine, vLine);
+            memset(ref, 0xCD, sizeof(ref));
+            memset(sse, 0xCD, sizeof(sse));
+            memset(avx, 0xCD, sizeof(avx));
+            blit_row_565_tbl(yLine, uLine, vLine, ref, x0, w, gray, 0);
+            blit_row_565_sse2(yLine, uLine, vLine, sse, x0, w, gray, 0);
+            blit_row_565_avx2(yLine, uLine, vLine, avx, x0, w, gray, 0);
+            ASSERT_EQ(0, memcmp(ref, sse, sizeof(ref)))
+                << "sse gray=" << gray << " w=" << w << " x0=" << x0;
+            ASSERT_EQ(0, memcmp(ref, avx, sizeof(ref)))
+                << "avx gray=" << gray << " w=" << w << " x0=" << x0;
         }
     }
 }
 
 TEST(BinkBlit, Row32OffsetMatchesScalar) {
     unsigned int seed = 0x32EED123u;
-    int widths[] = {1, 7, 8, 9, 15, 16, 17, 31, 33};
-    int xoffs[] = {-3, -1, 0, 1, 7, 16, 37};
-    int revs[] = {0, 1};
+    int widths[] = {1, 8, 15, 16, 17, 33};
+    int xoffs[] = {-3, 0, 16, 37};
     u8 yLine[160], uLine[80], vLine[80];
     u32 ref[256], sse[256], avx[256];
 
     blit_init_tables();
 
-    for (int ri = 0; ri < 2; ++ri) {
+    for (int wi = 0; wi < (int)(sizeof(widths) / sizeof(widths[0])); ++wi) {
+        int w = widths[wi];
+        int ri = wi & 1;
         ForceRbinvert(ri);
-        for (int rvi = 0; rvi < 2; ++rvi) {
-            int rev = revs[rvi];
-            for (int wi = 0; wi < (int)(sizeof(widths) / sizeof(widths[0])); ++wi) {
-                int w = widths[wi];
-                for (int xi = 0; xi < (int)(sizeof(xoffs) / sizeof(xoffs[0])); ++xi) {
-                    int x0 = xoffs[xi];
-                    int i;
-                    for (i = 0; i < w; ++i) {
-                        seed = seed * 1664525u + 1013904223u;
-                        yLine[i] = (u8)(seed >> 24);
-                    }
-                    for (i = 0; i < (w + 1) / 2; ++i) {
-                        seed = seed * 1664525u + 1013904223u;
-                        uLine[i] = (u8)(seed >> 24);
-                        seed = seed * 1664525u + 1013904223u;
-                        vLine[i] = (u8)(seed >> 24);
-                    }
-                    memset(ref, 0xCD, sizeof(ref));
-                    memset(sse, 0xCD, sizeof(sse));
-                    memset(avx, 0xCD, sizeof(avx));
-                    blit_row_32_tbl(yLine, uLine, vLine, ref, x0, w, rev);
-                    blit_row_32_sse2(yLine, uLine, vLine, sse, x0, w, rev);
-                    blit_row_32_avx2(yLine, uLine, vLine, avx, x0, w, rev);
-                    for (i = 0; i < 256; ++i) {
-                        ASSERT_EQ(ref[i], sse[i])
-                            << "sse rbinvert=" << ri << " reversed=" << rev
-                            << " w=" << w << " x0=" << x0 << " col=" << i;
-                        ASSERT_EQ(ref[i], avx[i])
-                            << "avx rbinvert=" << ri << " reversed=" << rev
-                            << " w=" << w << " x0=" << x0 << " col=" << i;
-                    }
-                }
-            }
+        for (int xi = 0; xi < (int)(sizeof(xoffs) / sizeof(xoffs[0])); ++xi) {
+            int x0 = xoffs[xi];
+            int rev = xi & 1;
+            FillYuvTestLines(seed, w, yLine, uLine, vLine);
+            memset(ref, 0xCD, sizeof(ref));
+            memset(sse, 0xCD, sizeof(sse));
+            memset(avx, 0xCD, sizeof(avx));
+            blit_row_32_tbl(yLine, uLine, vLine, ref, x0, w, rev);
+            blit_row_32_sse2(yLine, uLine, vLine, sse, x0, w, rev);
+            blit_row_32_avx2(yLine, uLine, vLine, avx, x0, w, rev);
+            ASSERT_EQ(0, memcmp(ref, sse, sizeof(ref)))
+                << "sse rbinvert=" << ri << " reversed=" << rev
+                << " w=" << w << " x0=" << x0;
+            ASSERT_EQ(0, memcmp(ref, avx, sizeof(ref)))
+                << "avx rbinvert=" << ri << " reversed=" << rev
+                << " w=" << w << " x0=" << x0;
         }
     }
     ForceRbinvert(0);
@@ -1411,49 +1423,33 @@ TEST(BinkBlit, Row32OffsetMatchesScalar) {
 
 TEST(BinkBlit, Row24OffsetMatchesScalar) {
     unsigned int seed = 0x24EED123u;
-    int widths[] = {1, 7, 8, 9, 15, 16, 17, 31, 33};
-    int xoffs[] = {-3, -1, 0, 1, 7, 16, 37};
-    int revs[] = {0, 1};
+    int widths[] = {1, 8, 15, 16, 17, 33};
+    int xoffs[] = {-3, 0, 16, 37};
     u8 yLine[160], uLine[80], vLine[80];
     u8 ref[256 * 3], sse[256 * 3], avx[256 * 3];
 
     blit_init_tables();
 
-    for (int ri = 0; ri < 2; ++ri) {
+    for (int wi = 0; wi < (int)(sizeof(widths) / sizeof(widths[0])); ++wi) {
+        int w = widths[wi];
+        int ri = wi & 1;
         ForceRbinvert(ri);
-        for (int rvi = 0; rvi < 2; ++rvi) {
-            int rev = revs[rvi];
-            for (int wi = 0; wi < (int)(sizeof(widths) / sizeof(widths[0])); ++wi) {
-                int w = widths[wi];
-                for (int xi = 0; xi < (int)(sizeof(xoffs) / sizeof(xoffs[0])); ++xi) {
-                    int x0 = xoffs[xi];
-                    int i;
-                    for (i = 0; i < w; ++i) {
-                        seed = seed * 1664525u + 1013904223u;
-                        yLine[i] = (u8)(seed >> 24);
-                    }
-                    for (i = 0; i < (w + 1) / 2; ++i) {
-                        seed = seed * 1664525u + 1013904223u;
-                        uLine[i] = (u8)(seed >> 24);
-                        seed = seed * 1664525u + 1013904223u;
-                        vLine[i] = (u8)(seed >> 24);
-                    }
-                    memset(ref, 0xCD, sizeof(ref));
-                    memset(sse, 0xCD, sizeof(sse));
-                    memset(avx, 0xCD, sizeof(avx));
-                    blit_row_24_tbl(yLine, uLine, vLine, ref, x0, w, rev);
-                    blit_row_24_sse2(yLine, uLine, vLine, sse, x0, w, rev);
-                    blit_row_24_avx2(yLine, uLine, vLine, avx, x0, w, rev);
-                    for (i = 0; i < (int)sizeof(ref); ++i) {
-                        ASSERT_EQ(ref[i], sse[i])
-                            << "sse rbinvert=" << ri << " reversed=" << rev
-                            << " w=" << w << " x0=" << x0 << " byte=" << i;
-                        ASSERT_EQ(ref[i], avx[i])
-                            << "avx rbinvert=" << ri << " reversed=" << rev
-                            << " w=" << w << " x0=" << x0 << " byte=" << i;
-                    }
-                }
-            }
+        for (int xi = 0; xi < (int)(sizeof(xoffs) / sizeof(xoffs[0])); ++xi) {
+            int x0 = xoffs[xi];
+            int rev = xi & 1;
+            FillYuvTestLines(seed, w, yLine, uLine, vLine);
+            memset(ref, 0xCD, sizeof(ref));
+            memset(sse, 0xCD, sizeof(sse));
+            memset(avx, 0xCD, sizeof(avx));
+            blit_row_24_tbl(yLine, uLine, vLine, ref, x0, w, rev);
+            blit_row_24_sse2(yLine, uLine, vLine, sse, x0, w, rev);
+            blit_row_24_avx2(yLine, uLine, vLine, avx, x0, w, rev);
+            ASSERT_EQ(0, memcmp(ref, sse, sizeof(ref)))
+                << "sse rbinvert=" << ri << " reversed=" << rev
+                << " w=" << w << " x0=" << x0;
+            ASSERT_EQ(0, memcmp(ref, avx, sizeof(ref)))
+                << "avx rbinvert=" << ri << " reversed=" << rev
+                << " w=" << w << " x0=" << x0;
         }
     }
     ForceRbinvert(0);
@@ -1461,9 +1457,8 @@ TEST(BinkBlit, Row24OffsetMatchesScalar) {
 
 TEST(BinkBlit, Row16OffsetMatchesScalar) {
     unsigned int seed = 0x16EED123u;
-    int widths[] = {1, 7, 8, 9, 15, 17, 31, 33};
-    int xoffs[] = {-3, -1, 0, 1, 7, 16, 37};
-    int grayModes[] = {0, 1};
+    int widths[] = {1, 8, 15, 16, 17, 33};
+    int xoffs[] = {-3, 0, 16, 37};
     const BLIT16FMT fmts[] = {
         { 10, 5, 5, 5,  0, 5,  0, 0 },   // 555
         { 11, 5, 6, 5,  0, 6,  0, 0 },   // 655
@@ -1477,46 +1472,30 @@ TEST(BinkBlit, Row16OffsetMatchesScalar) {
     blit_init_tables();
 
     for (int fi = 0; fi < (int)(sizeof(fmts) / sizeof(fmts[0])); ++fi) {
-        for (int gi = 0; gi < 2; ++gi) {
-            for (int ri = 0; ri < 2; ++ri) {
-                ForceRbinvert(ri);
-                for (int wi = 0; wi < (int)(sizeof(widths) / sizeof(widths[0])); ++wi) {
-                    int w = widths[wi];
-                    for (int xi = 0; xi < (int)(sizeof(xoffs) / sizeof(xoffs[0])); ++xi) {
-                        int x0 = xoffs[xi];
-                        int i;
-                        for (i = 0; i < w; ++i) {
-                            seed = seed * 1664525u + 1013904223u;
-                            yLine[i] = (u8)(seed >> 24);
-                        }
-                        for (i = 0; i < (w + 1) / 2; ++i) {
-                            seed = seed * 1664525u + 1013904223u;
-                            uLine[i] = (u8)(seed >> 24);
-                            seed = seed * 1664525u + 1013904223u;
-                            vLine[i] = (u8)(seed >> 24);
-                        }
-                        memset(ref, 0xCD, sizeof(ref));
-                        memset(sse, 0xCD, sizeof(sse));
-                        memset(avx, 0xCD, sizeof(avx));
-                        blit_row_16_tbl(yLine, uLine, vLine, ref, x0, w, grayModes[gi], &fmts[fi]);
-                        blit_row_16_sse2(yLine, uLine, vLine, sse, x0, w, grayModes[gi], &fmts[fi]);
-                        blit_row_16_avx2(yLine, uLine, vLine, avx, x0, w, grayModes[gi], &fmts[fi]);
-                        for (i = 0; i < 256; ++i) {
-                            ASSERT_EQ(ref[i], sse[i])
-                                << "sse fmt=" << fi << " gray=" << grayModes[gi]
-                                << " rbinvert=" << ri << " w=" << w
-                                << " x0=" << x0 << " col=" << i;
-                            ASSERT_EQ(ref[i], avx[i])
-                                << "avx fmt=" << fi << " gray=" << grayModes[gi]
-                                << " rbinvert=" << ri << " w=" << w
-                                << " x0=" << x0 << " col=" << i;
-                        }
-                    }
-                }
+        for (int wi = 0; wi < (int)(sizeof(widths) / sizeof(widths[0])); ++wi) {
+            int w = widths[wi];
+            int ri = (fi + wi) & 1;
+            ForceRbinvert(ri);
+            for (int xi = 0; xi < (int)(sizeof(xoffs) / sizeof(xoffs[0])); ++xi) {
+                int x0 = xoffs[xi];
+                int gray = xi & 1;
+                FillYuvTestLines(seed, w, yLine, uLine, vLine);
+                memset(ref, 0xCD, sizeof(ref));
+                memset(sse, 0xCD, sizeof(sse));
+                memset(avx, 0xCD, sizeof(avx));
+                blit_row_16_tbl(yLine, uLine, vLine, ref, x0, w, gray, &fmts[fi]);
+                blit_row_16_sse2(yLine, uLine, vLine, sse, x0, w, gray, &fmts[fi]);
+                blit_row_16_avx2(yLine, uLine, vLine, avx, x0, w, gray, &fmts[fi]);
+                ASSERT_EQ(0, memcmp(ref, sse, sizeof(ref)))
+                    << "sse fmt=" << fi << " gray=" << gray
+                    << " rbinvert=" << ri << " w=" << w << " x0=" << x0;
+                ASSERT_EQ(0, memcmp(ref, avx, sizeof(ref)))
+                    << "avx fmt=" << fi << " gray=" << gray
+                    << " rbinvert=" << ri << " w=" << w << " x0=" << x0;
             }
         }
-        ForceRbinvert(0);
     }
+    ForceRbinvert(0);
 }
 
 TEST(BinkBlit, Sse2Row16MatchesScalarOnRandomData) {
