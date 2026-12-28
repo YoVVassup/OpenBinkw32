@@ -112,10 +112,13 @@ int audio_walk(const char* path, int maxFrames, int track,
         goto done;
     }
     for (i = 0; i < frames && rc == 0; i++) {
-        u32 absOffset = (b->FrameOffsets[i] & 0xFFFFFFFE) + b->HandleBaseOffset;
-        u32 frameEnd = (i + 1 < b->NumFrames)
-            ? ((b->FrameOffsets[i + 1] & 0xFFFFFFFE) + b->HandleBaseOffset)
-            : b->FileSize;
+        u32 nextIdx;
+        u32 absOffset;
+        u32 frameEnd;
+        if ((b->FrameOffsets[i] & 0xFFFFFFFE) == 0) continue;
+        absOffset = (b->FrameOffsets[i] & 0xFFFFFFFE) + b->HandleBaseOffset;
+        nextIdx = (i + 1 < b->NumFrames) ? (b->FrameOffsets[i + 1] & 0xFFFFFFFE) : 0;
+        frameEnd = (nextIdx != 0) ? (nextIdx + b->HandleBaseOffset) : b->FileSize;
         u32 rem;
         u8* p;
         DWORD got = 0;
