@@ -137,3 +137,21 @@ TEST_F(GoldenFramesTest, ColorFixtureFirst60Frames565) {
 TEST_F(GoldenFramesTest, ColorFixtureFirst60Frames32) {
     ExpectGolden("ra2.bik", BINKSURFACE32, 4, 60, 0x374E829E3C7CE845ULL);
 }
+
+// Determinism: decoding the same fixture twice must yield the identical hash.
+// These fixtures (gray flag, DCT/RDFT dc) are the ones where the original DLL
+// reads uninitialized memory; our output must stay deterministic across runs.
+TEST_F(GoldenFramesTest, DeterministicDecodeUninitializedMemoryFixtures) {
+    const char* fixtures[] = { "bik_gray_flag.bik", "bik_dct_dc.bik", "bik_rdft_dc.bik" };
+    for (const char* name : fixtures) {
+        char path[512];
+        snprintf(path, sizeof(path), "%s/%s", BINK_TEST_FIXTURE_DIR, name);
+        unsigned long long h1 = 0, h2 = 0;
+        int rc1 = RunGolden(path, BINKSURFACE565, 2, 10, &h1);
+        if (rc1 == -1) { GTEST_SKIP() << "fixture missing: " << path; }
+        ASSERT_EQ(rc1, 0) << name;
+        int rc2 = RunGolden(path, BINKSURFACE565, 2, 10, &h2);
+        ASSERT_EQ(rc2, 0) << name;
+        EXPECT_EQ(h1, h2) << name;
+    }
+}
