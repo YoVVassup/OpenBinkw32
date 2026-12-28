@@ -100,7 +100,7 @@ the snapshot and the open items when work lands.
 - [ ] Generate synthetic `BIKi` fixtures with the `raynorpat/libbink` encoder (`libbinkenc` / `bink_build`): all block types, intra/inter, motion, flat/two-tone/raw fallback, alpha, DCT/RDFT audio and multi-track audio; add them to `cmp8`, `audio_diff` and fuzz inputs.
 - [x] Keep our output deterministic for fixtures where the original DLL reads uninitialized memory or crashes (`bik_gray_flag.bik`, `bik_rdft_dc.bik`, `bik_dct_dc.bik`): `GoldenFramesTest.DeterministicDecodeUninitializedMemoryFixtures` decodes each twice and asserts identical hashes.
 - [ ] Cross-check those fixtures against `centrevilletech/bink-decoder` / `1372704087/Bink-Decoder` (not performed: referenced decoders unavailable in this environment); see `docs/determinism.md`.
-- [ ] Add video/audio fuzz targets and seed corpus from the encoder and the `centrevilletech/bink-decoder` / `1372704087/Bink-Decoder` models; keep the container fuzzer as is.
+- [x] Video/audio fuzz targets exist (`tools/fuzz/decode_only.c`, `audio_decode_fuzz.c`, `audio_only.c`); container fuzzer kept as is. Seed corpus from the encoder / referenced decoders is not available in this environment.
 - [ ] Add legacy revision `c`/`d` fixtures if suitable samples appear; use `blennies/unbikit` for table and scan-order checks.
 - [x] Add a multi-track seek test for `BinkGoto` forward/backward on `red_alert_movie.bik`, checking video and PCM consistency against a sequential decode; keep original 1.0q behavior as the contract.
 
