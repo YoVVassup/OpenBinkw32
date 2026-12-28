@@ -1,6 +1,6 @@
 {
-  "note": "Relative limits for the perf.yml bench_decode matrix. Current median_ms and p95_ms are compared with the saved previous run. A row fails when a value rises by more than max(percent of previous, floor_ms).",
-  "median_tolerance": {"percent": 30.0, "floor_ms": 5.0},
+  "note": "Relative limits for the perf.yml bench_decode matrix. Current median_ms and p95_ms are compared with the saved previous run. A row fails when a value rises by more than max(percent of previous, floor_ms). median_ms: two CI runs varied stable rows by up to 0.34 ms (0.14-0.62 ms bases), so 100% or 0.5 ms allows that noise but rejects a 10x jump. 240 frames and --nothreadedio reduce the spread: they remove the Sleep(1) wait and make the sample longer. Local runs with these settings gave 1.74-2.53 ms for --goto and 2.92-3.11 ms for --tracks, which 100% still covers (2x the previous value). p95 stays loose because it is noisy on CI runners.",
+  "median_tolerance": {"percent": 100.0, "floor_ms": 0.5},
   "p95_tolerance": {"percent": 60.0, "floor_ms": 20.0},
   "rows": [
     {"file": "third-party/yuri_movie.bik", "surface": 0,  "dx": 0, "dy": 0, "dirty": 0, "alpha": 0, "tracks": 0, "goto": 0},

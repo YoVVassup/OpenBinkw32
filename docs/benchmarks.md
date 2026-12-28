@@ -741,23 +741,32 @@ on `third-party/yuri_movie.bik` (252 frames, surface 10) and fails if the
 measured fps is below the documented threshold of 50 fps. The workflow
 also runs a 9-row `bench_decode` matrix: surfaces `0`, `9`, `10`, `11`, and
 `10` with `dx=7, dy=5` on `yuri_movie.bik`; `10` with `--dirty` and `10` with
-`--goto` on `yuri_movie.bik`; surface `5` with `--alpha --nothreadedio` on
-`bik_alpha_multiframe.bik`; and surface `10` with `--tracks` on
-`red_alert_movie.bik`. The alpha row uses `--nothreadedio` because
-on this small 128x128 file the background IO thread wait (`Sleep(1)`, about
-15 ms on Windows) would dominate the frame time. With `--nothreadedio` the
-row measures real decode and alpha blit time (about 0.2 ms/frame locally). It fails if any row
-has no `RESULT` line, or if a row is missing or unexpected. The matrix results
+`--goto --nothreadedio` with 240 frames on `yuri_movie.bik`; surface `5` with
+`--alpha --nothreadedio` on `bik_alpha_multiframe.bik`; and surface `10` with
+`--tracks --nothreadedio` with 240 frames on `red_alert_movie.bik`. The alpha,
+`--goto` and `--tracks` rows use `--nothreadedio` because the background IO
+thread wait (`Sleep(1)`, about 15 ms on Windows) made their medians jump
+between CI runs (45.8 vs 9.0 ms for `--goto`, 15.5 vs 3.0 ms for `--tracks`).
+The `--goto` and `--tracks` rows also use 240 frames instead of 60 to make
+their medians steadier. Together, 240 frames and `--nothreadedio` reduce the
+spread: they remove the `Sleep(1)` wait and make the sample longer. Local runs
+with these settings gave 1.74-2.53 ms for `--goto` and 2.92-3.11 ms for
+`--tracks`; the 100% `median_ms` tolerance covers that spread.
+Those two rows still need a new CI run to confirm their spread on the runner.
+It fails if any row has no `RESULT` line, or if a row is missing or unexpected.
+The matrix results
 are saved as `bench-matrix-baseline.json` with actions/cache, and the next run
 compares each row's `median_ms` and `p95_ms` with the saved previous run.
 A row fails when a value rises by more than its tolerance in
 `tools/bench/matrix_limits.json`: `percent` of the previous value or
-`floor_ms`, whichever is larger. The current defaults are 30% or 5 ms for
-`median_ms` and 60% or 20 ms for `p95_ms`. A new row without a previous value
+`floor_ms`, whichever is larger. The current defaults are 100% or 0.5 ms for
+`median_ms` and 60% or 20 ms for `p95_ms`. The `median_ms` floor is sized from
+two CI runs: rows based at 0.14-0.62 ms varied by up to 0.34 ms, so 0.5 ms
+covers that noise while a 10x jump still fails. A new row without a previous value
 passes and is saved. The baseline is saved only when the matrix step passes,
-so a failed run does not hide a regression. Cache restore and save errors do
-not fail the job: a restore miss records a new baseline, and a save error
-leaves the previous baseline in place. Perf runs on the same branch are
+so a failed run does not hide a regression. A restore miss or restore error does
+not fail the job: the matrix records a new baseline. A save error does fail the
+job, so a lost baseline is visible instead of only a warning. Perf runs on the same branch are
 serialized so two runs cannot overwrite each other's baseline in the cache.
 Update the row list in the JSON file when the matrix rows change. The same
 workflow runs `bench_hotpaths` on `third-party/yuri_movie.bik` and logs the
