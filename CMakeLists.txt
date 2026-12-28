@@ -248,6 +248,8 @@ add_dependencies(bink_leak_check openbinkw32)
 # BINK_ORIG_DLL. Built unconditionally so `cmake --build` always provides it.
 add_executable(cmp8 tools/compare/cmp8.c)
 target_link_libraries(cmp8 PRIVATE kernel32)
+add_executable(dump_u tools/compare/dump_u.c)
+target_link_libraries(dump_u PRIVATE kernel32)
 
 # Decode-throughput benchmark: same loop for ours, the orig 1.0q DLL, or any
 # other binkw32 build. Usage: bench_decode <dll> <file.bik> [frames] [surface].
