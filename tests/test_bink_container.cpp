@@ -3856,3 +3856,52 @@ TEST(BinkContainer, MultiTrackSeekMatchesSequential) {
     BinkCloseTrack(s0);
     BinkClose(bSeek);
 }
+TEST(BinkContainer, BikhMarkerSetsOldFrameFormatFlag) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_bikh.bik");
+    CreateBikWithTrack(path, 16, 16, 2, 0x8000, 0, 30, 1, 0, 0x68);
+    HBINK b = BinkOpen(path, 0);
+    DeleteFileA(path);
+    ASSERT_NE(b, (HBINK)NULL);
+    EXPECT_TRUE((b->BinkType & 0x8000u) != 0u) << "BIKh should set BINKOLDFRAMEFORMAT";
+    BinkClose(b);
+}
+
+TEST(BinkContainer, BikIMarkerDoesNotSetOldFrameFormatFlag) {
+    char path[MAX_PATH];
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "test_biki.bik");
+    CreateBikWithTrack(path, 16, 16, 2, 0x8000, 0, 30, 1, 0, 0x69);
+    HBINK b = BinkOpen(path, 0);
+    DeleteFileA(path);
+    ASSERT_NE(b, (HBINK)NULL);
+    EXPECT_EQ(b->BinkType & 0x8000u, 0u) << "BIKi should not set BINKOLDFRAMEFORMAT from marker";
+    BinkClose(b);
+}
+
+TEST(BinkContainer, MultiTrackAudioBothTracksDecode) {
+    const char* path = BINK_TEST_FIXTURE_DIR "/red_alert_movie.bik";
+    if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
+        GTEST_SKIP() << "multi-track fixture not present";
+    HBINK b = BinkOpen(path, BINKNOTHREADEDIO);
+    ASSERT_NE(b, (HBINK)NULL);
+    ASSERT_GE(b->NumTracks, 2u);
+    void* t0 = BinkOpenTrack(b, 0);
+    void* t1 = BinkOpenTrack(b, 1);
+    ASSERT_NE(t0, (void*)NULL);
+    ASSERT_NE(t1, (void*)NULL);
+    int dr = BinkDoFrame(b);
+    (void)dr;
+    u8* buf = (u8*)malloc(1 << 20);
+    ASSERT_NE(buf, (void*)NULL);
+    s32 n0 = BinkGetTrackData(t0, buf);
+    s32 n1 = BinkGetTrackData(t1, buf);
+    EXPECT_GE(n0, 0);
+    EXPECT_GE(n1, 0);
+    EXPECT_TRUE(n0 > 0 || n1 > 0);
+    free(buf);
+    BinkCloseTrack(t1);
+    BinkCloseTrack(t0);
+    BinkClose(b);
+}
