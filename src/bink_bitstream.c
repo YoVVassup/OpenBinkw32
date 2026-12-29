@@ -410,35 +410,43 @@ int bink_io_init(BINKIO_STATE* io, const char* filename, uint32_t flags) {
 // Bitstream reader
 // ============================================================================
 
+// Refill the accumulator when bitCount <= 0. Returns 0 after setting error
+// when no bytes are left (matches the reference reader).
+static int bink_bs_refill(BINKBITSTREAM* bs) {
+    if (bs->bufferRemaining < 0 || !bs->buffer) {
+        bs->error = 1;
+        return 0;
+    }
+    if (bs->bufferRemaining >= 4) {
+        uint32_t val;
+        memcpy(&val, bs->buffer, 4);
+        bs->bits = val;
+        bs->bitCount = 32;
+        bs->buffer += 4;
+        bs->bufferRemaining -= 4;
+        return 1;
+    }
+    if (bs->bufferRemaining > 0) {
+        int i;
+        bs->bits = 0;
+        for (i = 0; i < 4 && bs->bufferRemaining > 0; i++) {
+            bs->bits |= (uint32_t)(*bs->buffer) << (i * 8);
+            bs->buffer++;
+            bs->bufferRemaining--;
+            bs->bitCount += 8;
+        }
+        return 1;
+    }
+    bs->error = 1;
+    return 0;
+}
+
 int bink_bs_read_bit(BINKBITSTREAM* bs) {
     if (bs->error) return 0;
 
     if (bs->bitCount <= 0) {
-        // Refill accumulator from buffer
-        if (bs->bufferRemaining < 0 || !bs->buffer) {
-            bs->error = 1;
+        if (!bink_bs_refill(bs))
             return 0;
-        }
-        if (bs->bufferRemaining >= 4) {
-            uint32_t val;
-            memcpy(&val, bs->buffer, 4);
-            bs->bits = val;
-            bs->bitCount = 32;
-            bs->buffer += 4;
-            bs->bufferRemaining -= 4;
-        } else if (bs->bufferRemaining > 0) {
-            // Read byte by byte
-            bs->bits = 0;
-            for (int i = 0; i < 4 && bs->bufferRemaining > 0; i++) {
-                bs->bits |= (uint32_t)(*bs->buffer) << (i * 8);
-                bs->buffer++;
-                bs->bufferRemaining--;
-                bs->bitCount += 8;
-            }
-        } else {
-            bs->error = 1;
-            return 0;
-        }
     }
 
     {
@@ -454,16 +462,32 @@ uint32_t bink_bs_read_bits(BINKBITSTREAM* bs, int count) {
     uint32_t result = 0;
     if (count <= 0) return 0;
     // Fast path: read directly from accumulator when enough bits available
-    if (bs->bitCount >= count && !bs->error) {
+    if (count < 32 && bs->bitCount >= count && !bs->error) {
         result = bs->bits & ((1u << count) - 1);
         bs->bits >>= count;
         bs->bitCount -= count;
         bs->totalBitsRead += count;
         return result;
     }
-    // Slow path: read bit by bit (handles refill)
-    for (int i = 0; i < count; i++) {
-        result |= (uint32_t)bink_bs_read_bit(bs) << i;
+    // Slow path: consume whole accumulator chunks and refill 4 bytes at a
+    // time (same bit order and error behavior as calling read_bit per bit).
+    int shift = 0;
+    while (count > 0 && !bs->error) {
+        int take;
+        uint32_t mask;
+        if (bs->bitCount <= 0 && !bink_bs_refill(bs))
+            break;
+        take = count < bs->bitCount ? count : bs->bitCount;
+        mask = take >= 32 ? 0xFFFFFFFFu : ((1u << take) - 1u);
+        result |= (bs->bits & mask) << shift;
+        if (take >= 32)
+            bs->bits = 0;
+        else
+            bs->bits >>= take;
+        bs->bitCount -= take;
+        bs->totalBitsRead += take;
+        shift += take;
+        count -= take;
     }
     return result;
 }

@@ -615,23 +615,54 @@ static BINK_NOINLINE void merge_lists(BINKBITSTREAM* bs, uint8_t* dst, uint8_t* 
 // Inline fast-path bit reads (identical to bink_bs_read_bit/_bits when the
 // accumulator has enough bits); refill/error delegated to the originals.
 static inline int bs_getbit(BINKBITSTREAM* bs) {
-    if (!bs->error && bs->bitCount > 0) {
-        int bit = bs->bits & 1;
-        bs->bits >>= 1;
-        bs->bitCount--;
-        bs->totalBitsRead++;
-        return bit;
+    if (!bs->error) {
+        if (bs->bitCount > 0) {
+            int bit = bs->bits & 1;
+            bs->bits >>= 1;
+            bs->bitCount--;
+            bs->totalBitsRead++;
+            return bit;
+        }
+        // Mid-buffer refill in one 32-bit load (same bits as read_bit).
+        if (bs->bufferRemaining >= 4 && bs->buffer) {
+            uint32_t val;
+            memcpy(&val, bs->buffer, 4);
+            bs->bits = val >> 1;
+            bs->bitCount = 31;
+            bs->buffer += 4;
+            bs->bufferRemaining -= 4;
+            bs->totalBitsRead++;
+            return (int)(val & 1);
+        }
     }
     return bink_bs_read_bit(bs);
 }
 
 static inline uint32_t bs_getbits(BINKBITSTREAM* bs, int count) {
-    if (count > 0 && count < 32 && !bs->error && bs->bitCount >= count) {
-        uint32_t r = bs->bits & ((1u << count) - 1);
-        bs->bits >>= count;
-        bs->bitCount -= count;
-        bs->totalBitsRead += count;
-        return r;
+    if (count > 0 && count < 32 && !bs->error) {
+        if (bs->bitCount >= count) {
+            uint32_t r = bs->bits & ((1u << count) - 1);
+            bs->bits >>= count;
+            bs->bitCount -= count;
+            bs->totalBitsRead += count;
+            return r;
+        }
+        // Mid-buffer refill: consume the rest from a fresh 32-bit load.
+        if (bs->bufferRemaining >= 4 && bs->buffer && bs->bitCount >= 0) {
+            uint32_t val, low, res;
+            int have = bs->bitCount;
+            int need;
+            memcpy(&val, bs->buffer, 4);
+            need = count - have;
+            low = have > 0 ? (bs->bits & ((1u << have) - 1)) : 0;
+            res = low | ((val & ((1u << need) - 1)) << have);
+            bs->bits = val >> need;
+            bs->bitCount = 32 - need;
+            bs->buffer += 4;
+            bs->bufferRemaining -= 4;
+            bs->totalBitsRead += count;
+            return res;
+        }
     }
     return bink_bs_read_bits(bs, count);
 }
@@ -647,7 +678,7 @@ static int read_tree(BINKBITSTREAM* bs, BinkTree* tree) {
     uint8_t* out = tmp2;
     int i, t, len;
 
-    if (bink_bs_bits_left(bs) < 4) {
+    if (g_binkLog && bink_bs_bits_left(bs) < 4) {
         BINK_LOG( "  [tree-reason] bits_left<4 pos=%d (orig: continue as literal)\n",
                 bink_bs_bits_read(bs));
         BINK_FFLUSH();
@@ -801,6 +832,75 @@ int bink_huff_value_wrapper(BINKBITSTREAM* bs, const BinkTree* tree) {
 
 #define GET_HUFF(bs, tree) bink_huff_value((bs), &(tree))
 
+// Local bit accumulator for Huffman-heavy reader loops. It mirrors the
+// bitstream fields 1:1 and syncs back before slow/tail/error calls and at exit.
+typedef struct {
+    uint32_t bits;
+    int bitCount;
+    int totalBits;
+    int error;
+} BinkHuffAcc;
+
+static __forceinline void huff_acc_load(BinkHuffAcc* a, const BINKBITSTREAM* bs) {
+    a->bits = bs->bits;
+    a->bitCount = bs->bitCount;
+    a->totalBits = bs->totalBitsRead;
+    a->error = bs->error;
+}
+
+static __forceinline void huff_acc_store(const BinkHuffAcc* a, BINKBITSTREAM* bs) {
+    bs->bits = a->bits;
+    bs->bitCount = a->bitCount;
+    bs->totalBitsRead = a->totalBits;
+    bs->error = a->error;
+}
+
+// Inlined fast path of bink_huff_value(), including the 4-byte refill used by
+// bink_huff_slow() when a code crosses the accumulator end. Partial-buffer
+// tails and errors sync back to bink_huff_value() (exact reference state).
+static __forceinline int huff_acc_value(BinkHuffAcc* a, BINKBITSTREAM* bs, const BinkTree* tree) {
+    int maxbits = tree->maxbits;
+    if (!a->error) {
+        if (a->bitCount >= maxbits) {
+            int idx = (int)(a->bits & ((1u << maxbits) - 1));
+            int nbits = tree->lut[idx].bits;
+            a->bits >>= nbits;
+            a->bitCount -= nbits;
+            a->totalBits += nbits;
+            return tree->lut[idx].val;
+        }
+        if (a->bitCount >= 0 && bs->bufferRemaining >= 4 && bs->buffer) {
+            uint32_t val, window;
+            int have = a->bitCount;
+            int idx, nbits, need;
+            memcpy(&val, bs->buffer, 4);
+            window = (have > 0 ? (a->bits & ((1u << have) - 1u)) : 0) |
+                     ((uint32_t)(uint8_t)val << have);
+            idx = (int)(window & 127);
+            nbits = tree->lut[idx].bits;
+            need = nbits - have;
+            if (need <= 0) {
+                a->bits >>= nbits;
+                a->bitCount -= nbits;
+                a->totalBits += nbits;
+                return tree->lut[idx].val;
+            }
+            bs->buffer += 4;
+            bs->bufferRemaining -= 4;
+            a->bits = val >> need;
+            a->bitCount = 32 - need;
+            a->totalBits += nbits;
+            return tree->lut[idx].val;
+        }
+    }
+    huff_acc_store(a, bs);
+    {
+        int v = bink_huff_value(bs, tree);
+        huff_acc_load(a, bs);
+        return v;
+    }
+}
+
 // ============================================================================
 // CHECK_READ_VAL macro — check if bundle has data, read count
 // (orig sub_100044A0: gate *a1 == a1[1] i.e. cur_ptr == cur_dec;
@@ -867,7 +967,7 @@ int read_block_types(BINKBITSTREAM* bs, BinkBundle* b) {
             t, bink_bs_bits_read(bs));
         BINK_FFLUSH();
     }
-    if (bink_bs_bits_left(bs) < 1) {
+    if (g_binkLog && bink_bs_bits_left(bs) < 1) {
         BINK_LOG( "  [bt-reason] B bits_left<1 t=%d pos=%d (continue)\n", t, bink_bs_bits_read(bs));
         BINK_FFLUSH();
     }
@@ -878,15 +978,18 @@ int read_block_types(BINKBITSTREAM* bs, BinkBundle* b) {
         // Bound the loop to the allocated block-types buffer: a run longer
         // than the remaining room must not write past data+t (ASan/UB). Valid
         // inputs never trigger this; only hostile/mutated ones do.
+        BinkHuffAcc acc;
+        huff_acc_load(&acc, bs);
         while (count > 0) {
-            v = GET_HUFF(bs, b->tree);
+            v = huff_acc_value(&acc, bs, &b->tree);
             if (v < 12) {
                 last = v;
                 *dst++ = (uint8_t)v;
                 count--;
             } else {
                 int run = bink_rlelens[v - 12];
-                if (t - (int)(dst - b->data) < run) {
+                if (g_binkLog && t - (int)(dst - b->data) < run) {
+                    huff_acc_store(&acc, bs);
                     BINK_LOG( "  [bt-reason] RLE overflow v=%d run=%d remaining=%d pos=%d (orig: no check, continue)\n",
                         v, run, t - (int)(dst - b->data), bink_bs_bits_read(bs));
                     BINK_FFLUSH();
@@ -896,6 +999,7 @@ int read_block_types(BINKBITSTREAM* bs, BinkBundle* b) {
                 count -= run;
             }
         }
+        huff_acc_store(&acc, bs);
     }
     return 0;
 }
@@ -919,7 +1023,7 @@ static int read_colors(BINKBITSTREAM* bs, BinkBundle* b, BINKVIDEODECODER* dec) 
         BINK_LOG( "  [clr-reason] A t=%d dec_end>data_end pos=%d bc=%d rem=%d err=%d (orig: continue)\n",
                 t, bink_bs_bits_read(bs), bs->bitCount, bs->bufferRemaining, bs->error); BINK_FFLUSH();
     }
-    if (bink_bs_bits_left(bs) < 1) {
+    if (g_binkLog && bink_bs_bits_left(bs) < 1) {
         BINK_LOG( "  [clr-reason] B t=%d pos=%d bc=%d rem=%d err=%d (orig: continue)\n",
                 t, bink_bs_bits_read(bs), bs->bitCount, bs->bufferRemaining, bs->error); BINK_FFLUSH();
     }
@@ -937,7 +1041,7 @@ static int read_colors(BINKBITSTREAM* bs, BinkBundle* b, BINKVIDEODECODER* dec) 
     } else {
         int _loggedC = 0;
         while (b->cur_dec < dec_end) {
-            if (!_loggedC && bink_bs_bits_left(bs) < 2) {
+            if (g_binkLog && !_loggedC && bink_bs_bits_left(bs) < 2) {
                 _loggedC = 1;
                 BINK_LOG( "  [clr-reason] C t=%d done=%d pos=%d bc=%d rem=%d err=%d (orig: continue)\n",
                         t, (int)(b->cur_dec - (dec_end - t)), bink_bs_bits_read(bs),
@@ -974,7 +1078,7 @@ static int read_motion_values(BINKBITSTREAM* bs, BinkBundle* b) {
         BINK_LOG( "  [x-reason] A dec_end>data_end t=%d pos=%d (orig: continue)\n", t, bink_bs_bits_read(bs));
         BINK_FFLUSH();
     }
-    if (bink_bs_bits_left(bs) < 1) {
+    if (g_binkLog && bink_bs_bits_left(bs) < 1) {
         BINK_LOG( "  [x-reason] B bits_left<1 t=%d pos=%d (continue)\n", t, bink_bs_bits_read(bs));
         BINK_FFLUSH();
     }
@@ -987,14 +1091,31 @@ static int read_motion_values(BINKBITSTREAM* bs, BinkBundle* b) {
         memset(b->cur_dec, (uint8_t)v, t);
         b->cur_dec += t;
     } else {
-        while (b->cur_dec < dec_end) {
-            v = GET_HUFF(bs, b->tree);
-            if (v) {
-                sign = -bs_getbit(bs);
-                v = (v ^ sign) - sign;
+        uint8_t* dst = b->cur_dec;
+        BinkHuffAcc acc;
+        huff_acc_load(&acc, bs);
+        while (dst < dec_end) {
+            int bit, nz, neg;
+            v = huff_acc_value(&acc, bs, &b->tree);
+            if (!acc.error && acc.bitCount >= 1) {
+                // Read the sign bit only for nonzero values, branchlessly.
+                bit = (int)(acc.bits & 1u);
+                nz = (v != 0);
+                neg = -(nz & bit);
+                v = (v ^ neg) - neg;
+                acc.bits >>= nz;
+                acc.bitCount -= nz;
+                acc.totalBits += nz;
+            } else if (v) {
+                huff_acc_store(&acc, bs);
+                bit = bs_getbit(bs);
+                v = bit ? -v : v;
+                huff_acc_load(&acc, bs);
             }
-            *b->cur_dec++ = (uint8_t)v;
+            *dst++ = (uint8_t)v;
         }
+        huff_acc_store(&acc, bs);
+        b->cur_dec = dst;
     }
     return 0;
 }
@@ -1018,7 +1139,7 @@ static BINK_NOINLINE int read_runs(BINKBITSTREAM* bs, BinkBundle* b) {
                   (const void*)b->data, (const void*)b->data_end);
         BINK_FFLUSH();
     }
-    if (bink_bs_bits_left(bs) < 1) {
+    if (g_binkLog && bink_bs_bits_left(bs) < 1) {
         BINK_LOG( "  [run-reason] B bits_left<1 t=%d pos=%d (continue)\n", t, bink_bs_bits_read(bs));
         BINK_FFLUSH();
     }
@@ -1051,7 +1172,7 @@ static BINK_NOINLINE int read_patterns(BINKBITSTREAM* bs, BinkBundle* b) {
         BINK_LOG( "  [pat-reason] A dec_end>data_end t=%d pos=%d (orig: continue)\n", t, bink_bs_bits_read(bs));
         BINK_FFLUSH();
     }
-    if (bink_bs_bits_left(bs) < 2) {
+    if (g_binkLog && bink_bs_bits_left(bs) < 2) {
         BINK_LOG( "  [pat-reason] B bits_left<2 t=%d pos=%d (continue)\n", t, bink_bs_bits_read(bs));
         BINK_FFLUSH();
     }
@@ -1140,13 +1261,14 @@ static inline int get_huff(BINKBITSTREAM* bs, BinkBundle* b) {
 
 #define DCT_LOAD() (_dctBits = bs->bits, _dctCount = bs->bitCount,                     _dctTotal = bs->totalBitsRead, _dctErr = bs->error)
 #define DCT_SYNC() (bs->bits = _dctBits, bs->bitCount = _dctCount,                     bs->totalBitsRead = _dctTotal, bs->error = _dctErr)
-#define DCT_BIT() (_dctErr ? 0 : (_dctCount > 0 ?     (_dctOld = (int)(_dctBits & 1), _dctBits >>= 1, _dctCount--, _dctTotal++, _dctOld) :     (DCT_SYNC(), _dctOld = bink_bs_read_bit(bs), DCT_LOAD(), _dctOld)))
-#define DCT_BITS(n) (_dctErr || (n) <= 0 ? 0 :     (_dctCount >= (n) ?      (_dctW = _dctBits & ((1u << (n)) - 1), _dctBits >>= (n), _dctCount -= (n),       _dctTotal += (n), _dctW) :      (DCT_SYNC(), _dctW = bink_bs_read_bits(bs, (n)), DCT_LOAD(), _dctW)))
+#define DCT_BIT() (_dctErr ? 0 : (_dctCount > 0 ?     (_dctOld = (int)(_dctBits & 1), _dctBits >>= 1, _dctCount--, _dctTotal++, _dctOld) :     (bs->bufferRemaining >= 4 && bs->buffer ?      (memcpy(&_dctBits, bs->buffer, 4), bs->buffer += 4, bs->bufferRemaining -= 4,       _dctOld = (int)(_dctBits & 1), _dctBits >>= 1, _dctCount = 31, _dctTotal++, _dctOld) :      (DCT_SYNC(), _dctOld = bink_bs_read_bit(bs), DCT_LOAD(), _dctOld))))
+#define DCT_BITS(n) (_dctErr || (n) <= 0 ? 0 :     (_dctCount >= (n) ?      (_dctW = _dctBits & ((1u << (n)) - 1), _dctBits >>= (n), _dctCount -= (n),       _dctTotal += (n), _dctW) :      (_dctCount == 0 && bs->bufferRemaining >= 4 && bs->buffer ?       (memcpy(&_dctBits, bs->buffer, 4), bs->buffer += 4, bs->bufferRemaining -= 4,        _dctW = _dctBits & ((1u << (n)) - 1), _dctBits >>= (n), _dctCount = 32 - (n),        _dctTotal += (n), _dctW) :       (DCT_SYNC(), _dctW = bink_bs_read_bits(bs, (n)), DCT_LOAD(), _dctW))))
 
 static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t block[64],
                             const uint8_t* scan, int* coef_count_,
-                            int coef_idx[64], int q) {
-    uint8_t list[128];
+                            int coef_idx[65], int q) {
+    uint8_t listbuf[130];
+    uint8_t* list = listbuf + 1;  /* index -1 is padded for the branchless flag path */
     int i, t, bits, ccoef, mode, sign, v;
     int list_start = 64, list_end = 64, list_pos;
     int coef_count = 0;
@@ -1157,7 +1279,7 @@ static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t blo
     uint32_t _dctW;
     int _dctOld;
 
-    if (bink_bs_bits_left(bs) < 4) {
+    if (g_binkLog && bink_bs_bits_left(bs) < 4) {
         BINK_LOG( "  [dct-reason] bits_left<4 pos=%d (orig: continue)\n",
                 bink_bs_bits_read(bs));
         BINK_FFLUSH();
@@ -1170,7 +1292,33 @@ static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t blo
     list[list_end++] = (uint8_t)((2  << 2) | 3);
     list[list_end++] = (uint8_t)((3  << 2) | 3);
 
+    #define DCT_COEF_DECODE(raw, flag, tval) do { \
+        uint32_t _r = (raw); \
+        int _mag = (int)(((_r >> 1) & (uint32_t)valMask) | (uint32_t)oneBit); \
+        int _sgn = -(int)((_r >> (bits + 1)) & 1u); \
+        (flag) = (int)(_r & 1u); \
+        (tval) = (_mag ^ _sgn) - _sgn; \
+    } while (0)
+    #define DCT_COEF_COMMIT(flag, tval, cidx) do { \
+        list[list_start - 1] = (uint8_t)(((cidx) << 2) | 3); \
+        list_start -= (flag); \
+        { int32_t* _bp = &block[scan[cidx]]; int32_t _old = *_bp; \
+          *_bp = (flag) ? _old : (tval); } \
+        coef_idx[coef_count] = (cidx); \
+        coef_count += (flag) ^ 1; \
+    } while (0)
+    #define DCT_LEAF_DECODE(raw, tval) do { \
+        uint32_t _r = (raw); \
+        int _mag = (int)((_r & (uint32_t)valMask) | (uint32_t)oneBit); \
+        int _sgn = -(int)((_r >> bits) & 1u); \
+        (tval) = (_mag ^ _sgn) - _sgn; \
+    } while (0)
+
     for (bits = DCT_BITS(4) - 1; bits >= 0; bits--) {
+        const int valMask = (1 << bits) - 1;
+        const int oneBit = 1 << bits;
+        const uint32_t coefMask = (1u << (bits + 2)) - 1u;
+        const uint32_t leafMask = coefMask >> 1;
         list_pos = list_start;
         while (list_pos < list_end) {
             v = list[list_pos];
@@ -1182,25 +1330,73 @@ static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t blo
             mode  = v & 3;
             switch (mode) {  // NOLINT(bugprone-switch-missing-default-case) -- unhandled modes are no-ops
             case 0:
-                list[list_pos] = (uint8_t)(((ccoef + 4) << 2) | 1);
-                /* fall through */
             case 2:
                 if (mode == 2) {
                     list[list_pos++] = 0;
+                } else {
+                    list[list_pos] = (uint8_t)(((ccoef + 4) << 2) | 1);
                 }
-                for (i = 0; i < 4; i++, ccoef++) {
-                    if (DCT_BIT()) {  // NOLINT(bugprone-assignment-in-if-condition)
-                        list[--list_start] = (uint8_t)((ccoef << 2) | 3);
-                    } else {
-                        if (!bits) {
-                            t = 1 - (DCT_BIT() << 1);
-                        } else {
-                            t = DCT_BITS(bits) | 1 << bits;
-                            sign = -DCT_BIT();
-                            t = (t ^ sign) - sign;
+                {
+                    // The flag bit, value bits and sign bit form one window in
+                    // the accumulator (W = bits + 2). Decode and consume it
+                    // branchlessly; if the window crosses the accumulator end,
+                    // refill from one buffer word exactly like the reference
+                    // reads; partial-buffer tails and errors use the old path.
+                    const int W = bits + 2;
+                    for (i = 0; i < 4; i++, ccoef++) {
+                        int flag, consume;
+                        if (!_dctErr && _dctCount >= W) {
+                            uint32_t raw = _dctBits & coefMask;
+                            DCT_COEF_DECODE(raw, flag, t);
+                            consume = 1 + ((flag ^ 1) * (bits + 1));
+                            _dctBits >>= consume;
+                            _dctCount -= consume;
+                            _dctTotal += consume;
+                            DCT_COEF_COMMIT(flag, t, ccoef);
+                            continue;
                         }
-                        block[scan[ccoef]] = t;
-                        coef_idx[coef_count++] = ccoef;
+                        if (!_dctErr && _dctCount >= 0 && bs->bufferRemaining >= 4 && bs->buffer) {
+                            uint32_t val;
+                            memcpy(&val, bs->buffer, 4);
+                            if (_dctCount == 0) {
+                                uint32_t raw = val & coefMask;
+                                DCT_COEF_DECODE(raw, flag, t);
+                                consume = 1 + ((flag ^ 1) * (bits + 1));
+                                bs->buffer += 4;
+                                bs->bufferRemaining -= 4;
+                                _dctBits = val >> consume;
+                                _dctCount = 32 - consume;
+                                _dctTotal += consume;
+                            } else {
+                                int c = _dctCount;
+                                int need = W - c;
+                                uint32_t raw = (_dctBits & ((1u << c) - 1u)) |
+                                               ((val & ((1u << need) - 1u)) << c);
+                                int adv;
+                                DCT_COEF_DECODE(raw, flag, t);
+                                _dctBits = flag ? (_dctBits >> 1) : (val >> need);
+                                _dctCount = flag ? (c - 1) : (32 - need);
+                                adv = flag ? 0 : 4;
+                                bs->buffer += adv;
+                                bs->bufferRemaining -= adv;
+                                _dctTotal += flag ? 1 : W;
+                            }
+                            DCT_COEF_COMMIT(flag, t, ccoef);
+                            continue;
+                        }
+                        if (DCT_BIT()) {  // NOLINT(bugprone-assignment-in-if-condition)
+                            list[--list_start] = (uint8_t)((ccoef << 2) | 3);
+                        } else {
+                            if (!bits) {
+                                t = 1 - (DCT_BIT() << 1);
+                            } else {
+                                t = DCT_BITS(bits) | 1 << bits;
+                                sign = -DCT_BIT();
+                                t = (t ^ sign) - sign;
+                            }
+                            block[scan[ccoef]] = t;
+                            coef_idx[coef_count++] = ccoef;
+                        }
                     }
                 }
                 break;
@@ -1212,20 +1408,49 @@ static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t blo
                 }
                 break;
             case 3:
-                if (!bits) {
-                    t = 1 - (DCT_BIT() << 1);
-                } else {
-                    t = DCT_BITS(bits) | 1 << bits;
-                    sign = -DCT_BIT();
-                    t = (t ^ sign) - sign;
+                {
+                    // Leaf value: bits magnitude bits plus the sign bit.
+                    const int W = bits + 1;
+                    if (!_dctErr && _dctCount >= W) {
+                        uint32_t raw = _dctBits & leafMask;
+                        DCT_LEAF_DECODE(raw, t);
+                        _dctBits >>= W;
+                        _dctCount -= W;
+                        _dctTotal += W;
+                    } else if (!_dctErr && _dctCount >= 0 && bs->bufferRemaining >= 4 && bs->buffer) {
+                        int c = _dctCount;
+                        int need = W - c;
+                        uint32_t val, raw;
+                        memcpy(&val, bs->buffer, 4);
+                        raw = (c > 0 ? (_dctBits & ((1u << c) - 1u)) : 0) |
+                              ((val & ((1u << need) - 1u)) << c);
+                        DCT_LEAF_DECODE(raw, t);
+                        bs->buffer += 4;
+                        bs->bufferRemaining -= 4;
+                        _dctBits = val >> need;
+                        _dctCount = 32 - need;
+                        _dctTotal += W;
+                    } else {
+                        if (!bits) {
+                            t = 1 - (DCT_BIT() << 1);
+                        } else {
+                            t = DCT_BITS(bits) | 1 << bits;
+                            sign = -DCT_BIT();
+                            t = (t ^ sign) - sign;
+                        }
+                    }
+                    block[scan[ccoef]] = t;
+                    coef_idx[coef_count++] = ccoef;
+                    list[list_pos++] = 0;
                 }
-                block[scan[ccoef]] = t;
-                coef_idx[coef_count++] = ccoef;
-                list[list_pos++] = 0;
                 break;
             }
         }
     }
+
+    #undef DCT_COEF_DECODE
+    #undef DCT_COEF_COMMIT
+    #undef DCT_LEAF_DECODE
 
     if (q == -1) {
         quant_idx = DCT_BITS(4);
@@ -1856,14 +2081,14 @@ static int decode_sub_block(BINKVIDEODECODER* dec, BINKBITSTREAM* bs,
     const uint8_t* scan;
     int16_t block[64];
     int32_t dctblock[64];
-    int coef_count, coef_idx[64], quant_idx;
+    int coef_count, coef_idx[65], quant_idx;
 
     memset(block, 0, sizeof(block));
     memset(dctblock, 0, sizeof(dctblock));
 
     switch (blk) {
     case BINK_RUN:
-    if (bink_bs_bits_left(bs) < 4) {
+    if (g_binkLog && bink_bs_bits_left(bs) < 4) {
         BINK_LOG( "  [subrun-reason] bits_left<4 pos=%d (orig: continue)\n",
                 bink_bs_bits_read(bs));
         BINK_FFLUSH();
@@ -1936,6 +2161,32 @@ static int decode_sub_block(BINKVIDEODECODER* dec, BINKBITSTREAM* bs,
 // scale_block — scale 8x8 block to 16x16 destination
 // (simplified version of FFmpeg's binkdsp.scale_block)
 // ============================================================================
+
+static __forceinline void fill_8x8(uint8_t* dst, int stride, uint8_t v) {
+#if defined(_M_IX86) || defined(_M_X64)
+    __m128i fv = _mm_set1_epi8((char)v);
+    int i;
+    for (i = 0; i < 8; i++)
+        _mm_storel_epi64((__m128i*)(dst + i * stride), fv);
+#else
+    int i;
+    for (i = 0; i < 8; i++)
+        memset(dst + i * stride, v, 8);
+#endif
+}
+
+static __forceinline void fill_16x16(uint8_t* dst, int stride, uint8_t v) {
+#if defined(_M_IX86) || defined(_M_X64)
+    __m128i fv = _mm_set1_epi8((char)v);
+    int i;
+    for (i = 0; i < 16; i++)
+        _mm_storeu_si128((__m128i*)(dst + i * stride), fv);
+#else
+    int i;
+    for (i = 0; i < 16; i++)
+        memset(dst + i * stride, v, 16);
+#endif
+}
 
 static BINK_NOINLINE void scale_block(const uint8_t* ublock, uint8_t* dst, int stride) {
     int j;
@@ -2015,6 +2266,16 @@ static BINK_NOINLINE int copy_skip_blocks(BinkBundle* bt, uint8_t* dst, const ui
     int run = 1;
     if (maxrun > avail)
         maxrun = avail;
+    /* Scan 8 bytes at a time while every byte is BINK_SKIP (0); BINK_SKIP is
+       zero, so any nonzero word ends the run. The byte tail finds the exact
+       end inside the last partial word. */
+    while (run + 8 <= maxrun) {
+        uint64_t w;
+        memcpy(&w, p + run - 1, 8);
+        if (w != 0)
+            break;
+        run += 8;
+    }
     while (run < maxrun && p[run - 1] == BINK_SKIP)
         run++;
     copy_skip_run(dst, src, stride, run);
@@ -2036,7 +2297,7 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
     int16_t block[64];
     uint8_t ublock[64];
     int32_t dctblock[64];
-    int coordmap[64], quant_idx, coef_count, coef_idx[64];
+    int coordmap[64], quant_idx, coef_count, coef_idx[65];
     int width = planeW;
     int height = planeH;
     int bw = isChroma ? ((dec->width + 15) >> 4) : ((dec->width + 7) >> 3);
@@ -2060,34 +2321,43 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
     for (i = 0; i < 64; i++)
         coordmap[i] = (i & 7) + (i >> 3) * stride;
 
+    const uint8_t* planeBase = prev ? prev : dst;
+    int planeRows = isChroma ? ((dec->height + 15) >> 4) * 8 : ((planeH + 7) & ~7);
+    size_t planeBytes = (size_t)stride * (size_t)planeRows;
+    size_t sevenStride = (size_t)7 * (size_t)stride;
+
+    uint8_t* const dirtyMap = dec->dirtyMap;
+    const int dirtyStride = dec->dirtyStride;
+    const int dirtyRows = dec->dirtyRows;
+
     for (by = 0; by < bh; by++) {
         {
-        int _b0 = bink_bs_bits_read(bs);
+        int _b0 = g_binkLog ? bink_bs_bits_read(bs) : 0;
         if ((ret = read_block_types(bs, &dec->bundle[BINK_SRC_BLOCK_TYPES])) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
             BINK_LOG( "  row %d BT FAIL pos=%d bits_left=%d\n", by, _b0, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
-        int _b1 = bink_bs_bits_read(bs);
+        int _b1 = g_binkLog ? bink_bs_bits_read(bs) : 0;
         if ((ret = read_block_types(bs, &dec->bundle[BINK_SRC_SUB_BLOCK_TYPES])) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
             BINK_LOG( "  row %d SBT FAIL pos=%d bits_left=%d\n", by, _b1, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
-        int _b2 = bink_bs_bits_read(bs);
+        int _b2 = g_binkLog ? bink_bs_bits_read(bs) : 0;
         if ((ret = read_colors(bs, &dec->bundle[BINK_SRC_COLORS], dec)) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
             BINK_LOG( "  row %d CLR FAIL pos=%d bits_left=%d\n", by, _b2, bink_bs_bits_left(bs)); BINK_FFLUSH();
             return ret; }
-        int _b3 = bink_bs_bits_read(bs);
+        int _b3 = g_binkLog ? bink_bs_bits_read(bs) : 0;
         if ((ret = read_patterns(bs, &dec->bundle[BINK_SRC_PATTERN])) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
             BINK_LOG( "  row %d PAT FAIL pos=%d bits_left=%d\n", by, _b3, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
-        int _b4 = bink_bs_bits_read(bs);
+        int _b4 = g_binkLog ? bink_bs_bits_read(bs) : 0;
         if ((ret = read_motion_values(bs, &dec->bundle[BINK_SRC_X_OFF])) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
             BINK_LOG( "  row %d X_OFF FAIL pos=%d bits_left=%d\n", by, _b4, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
-        int _b5 = bink_bs_bits_read(bs);
+        int _b5 = g_binkLog ? bink_bs_bits_read(bs) : 0;
         if ((ret = read_motion_values(bs, &dec->bundle[BINK_SRC_Y_OFF])) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
             BINK_LOG( "  row %d Y_OFF FAIL pos=%d bits_left=%d\n", by, _b5, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
-        int _b6 = bink_bs_bits_read(bs);
+        int _b6 = g_binkLog ? bink_bs_bits_read(bs) : 0;
         if ((ret = read_dcs(bs, &dec->bundle[BINK_SRC_INTRA_DC], DC_START_BITS, 0)) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
             BINK_LOG( "  row %d IDC FAIL pos=%d bits_left=%d\n", by, _b6, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
-        int _b7 = bink_bs_bits_read(bs);
+        int _b7 = g_binkLog ? bink_bs_bits_read(bs) : 0;
         if ((ret = read_dcs(bs, &dec->bundle[BINK_SRC_INTER_DC], DC_START_BITS, 1)) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
             BINK_LOG( "  row %d IEDC FAIL pos=%d bits_left=%d\n", by, _b7, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
-        int _b8 = bink_bs_bits_read(bs);
+        int _b8 = g_binkLog ? bink_bs_bits_read(bs) : 0;
         if ((ret = read_runs(bs, &dec->bundle[BINK_SRC_RUN])) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
             BINK_LOG( "  row %d RUN FAIL pos=%d bits_left=%d\n", by, _b8, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
         }
@@ -2102,7 +2372,7 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
         uint8_t* row_prev = (prev ? prev : dst) + 8 * by * stride;
 
         for (bx = 0; bx < bw; bx++, row_dst += 8, row_prev += 8) {
-            int _bp0 = bink_bs_bits_read(bs);
+            int _bp0 = g_binkLog ? bink_bs_bits_read(bs) : 0;
             int _bx0 = bx, _t0;
             blk = get_value(dec, BINK_SRC_BLOCK_TYPES);
             _t0 = blk;
@@ -2143,11 +2413,10 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                 break;
             case BINK_SCALED:
                 blk = get_value(dec, BINK_SRC_SUB_BLOCK_TYPES);
-                memset(ublock, 0, sizeof(ublock));
 
                 switch (blk) {
                 case 3: // BINK_RUN
-                    if (bink_bs_bits_left(bs) < 4) {
+                    if (g_binkLog && bink_bs_bits_left(bs) < 4) {
                         BINK_LOG( "  [sca-run-reason] bits_left<4 pos=%d (orig: continue)\n",
                                 bink_bs_bits_read(bs));
                         BINK_FFLUSH();
@@ -2182,8 +2451,7 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                     break;
                 case 6: // BINK_FILL
                     v = get_value(dec, BINK_SRC_COLORS);
-                    for (i = 0; i < 16; i++)
-                        memset(row_dst + i * stride, v, 16);
+                    fill_16x16(row_dst, stride, (uint8_t)v);
                     break;
                 case 8: // BINK_PATTERN
                     for (i = 0; i < 2; i++)
@@ -2200,6 +2468,8 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                             ublock[i + j * 8] = get_value(dec, BINK_SRC_COLORS);
                     break;
                 default:
+                    /* Unhandled sub-block types scale a zero block. */
+                    memset(ublock, 0, sizeof(ublock));
                     break;
                 }
                 if (blk < 10 && blk != 6 && blk != 4 && blk != 7)
@@ -2213,12 +2483,10 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                     int _xo = get_value(dec, BINK_SRC_X_OFF);
                     int _yo = get_value(dec, BINK_SRC_Y_OFF);
                     uint8_t* ref = row_prev + _xo + _yo * stride;
-                    uint8_t* planeBase = prev ? prev : dst;
-                    size_t planeBytes = (size_t)stride * (size_t)(isChroma ? ((dec->height + 15) >> 4) * 8 : ((planeH + 7) & ~7));
                     // Bounds-check ref so a hostile offset cannot read past the
                     // plane (orig does not, but ASan/UB require it).
                     if (ref >= planeBase && (size_t)(ref - planeBase) +
-                        (size_t)7 * stride + 8 <= planeBytes)
+                        sevenStride + 8 <= planeBytes)
                         copy_block8(row_dst, ref, stride);
                 }
                 break;
@@ -2258,10 +2526,8 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                     int _xo = get_value(dec, BINK_SRC_X_OFF);
                     int _yo = get_value(dec, BINK_SRC_Y_OFF);
                     uint8_t* ref = row_prev + _xo + _yo * stride;
-                    uint8_t* planeBase = prev ? prev : dst;
-                    size_t planeBytes = (size_t)stride * (size_t)(isChroma ? ((dec->height + 15) >> 4) * 8 : ((planeH + 7) & ~7));
                     if (ref >= planeBase && (size_t)(ref - planeBase) +
-                        (size_t)7 * stride + 8 <= planeBytes)
+                        sevenStride + 8 <= planeBytes)
                         copy_block8(row_dst, ref, stride);
                 }
                 memset(block, 0, sizeof(block));
@@ -2283,18 +2549,15 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                 break;
             case BINK_FILL:
                 v = get_value(dec, BINK_SRC_COLORS);
-                for (i = 0; i < 8; i++)
-                    memset(row_dst + i * stride, v, 8);
+                fill_8x8(row_dst, stride, (uint8_t)v);
                 break;
             case BINK_INTER: {
                 if (prev) {
                     int _xo = get_value(dec, BINK_SRC_X_OFF);
                     int _yo = get_value(dec, BINK_SRC_Y_OFF);
                     uint8_t* ref = row_prev + _xo + _yo * stride;
-                    uint8_t* planeBase = prev ? prev : dst;
-                    size_t planeBytes = (size_t)stride * (size_t)(isChroma ? ((dec->height + 15) >> 4) * 8 : ((planeH + 7) & ~7));
                     if (ref >= planeBase && (size_t)(ref - planeBase) +
-                        (size_t)7 * stride + 8 <= planeBytes)
+                        sevenStride + 8 <= planeBytes)
                         copy_block8(row_dst, ref, stride);
                 }
                 memset(dctblock, 0, sizeof(dctblock));
@@ -2314,11 +2577,19 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                         row_dst[i * stride + j] = (uint8_t)(col[v & 1]);
                 }
                 break;
-            case BINK_RAW:
+            case BINK_RAW: {
+                const uint8_t* raw = dec->bundle[BINK_SRC_COLORS].cur_ptr;
+#if defined(_M_IX86) || defined(_M_X64)
                 for (i = 0; i < 8; i++)
-                    memcpy(row_dst + i * stride, dec->bundle[BINK_SRC_COLORS].cur_ptr + i * 8, 8);
+                    _mm_storel_epi64((__m128i*)(row_dst + i * stride),
+                                     _mm_loadl_epi64((const __m128i*)(raw + i * 8)));
+#else
+                for (i = 0; i < 8; i++)
+                    memcpy(row_dst + i * stride, raw + i * 8, 8);
+#endif
                 dec->bundle[BINK_SRC_COLORS].cur_ptr += 64;
                 break;
+            }
             default:
                 // blk > 9 (orig `cmp ecx,9 / ja 10002F66`): pure skip —
                 // pointer advances only, no pixel write, no mark.
@@ -2339,15 +2610,15 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
             // dual-marks (bx, bx+1) on each of the two rows -> 4 cells.
             // Unknown types (blk > 9) hit orig's `cmp ecx,9 / ja 10002F66`
             // default: no pixel write, no map store -> unmarked.
-            if (markBlk != BINK_SKIP && markBlk <= BINK_RAW && dec->dirtyMap) {
+            if (markBlk != BINK_SKIP && markBlk <= BINK_RAW && dirtyMap) {
                 int cx = isChroma ? markBx : (markBx >> 1);
                 int cy = isChroma ? markBy : (markBy >> 1);
                 int span = (isChroma && markBlk == BINK_SCALED) ? 2 : 1;
                 for (int dy = 0; dy < span; dy++) {
                     for (int dx = 0; dx < span; dx++) {
                         int nx = cx + dx, ny = cy + dy;
-                        if (nx < dec->dirtyStride && ny < dec->dirtyRows)
-                            dec->dirtyMap[ny * dec->dirtyStride + nx] = 1;
+                        if (nx < dirtyStride && ny < dirtyRows)
+                            dirtyMap[ny * dirtyStride + nx] = 1;
                     }
                 }
             }

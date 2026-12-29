@@ -985,3 +985,210 @@ Microbenchmark notes:
   tree number: `0` (maxbits 4) and `13` (maxbits 7).
 - These are kernel-level numbers on synthetic data, not full-frame results.
   Use them to compare kernel variants and to watch for regressions.
+
+## Step 1 decode hot-path optimization (2026-12-29)
+
+The step 0 profile puts the decode-only cost in three places: `read_dct_coeffs`
+(12.8% on yuri, 30.9% on ra2, 38.4% on red_alert), the `bink_decode_plane`
+body (15.1-19.3%), and the skip-run `memcpy` (30.1% on yuri, 16.7% on ra2,
+8.3% on red_alert). Huffman fast-path work is inlined into the readers
+(`read_colors` is 6.2% on yuri); `bink_huff_slow` is 1.1-3.3%.
+
+Step 1 started with `read_dct_coeffs` and `bink_decode_plane`. Temporary
+counters in `read_dct_coeffs` (not kept) showed why the DCT reader is
+expensive on ra2/red_alert: on red_alert each call walks about 27 list entries,
+reads about 64 bits (20 of them 4-coefficient flag bits), writes about 12
+coefficients, and takes about 1000-1200 TSC cycles. Only about 2 of those bit
+reads per call hit the out-of-line sync path, and most of the cost is the
+data-dependent tree branches (mode switch, presence bits, 4-coefficient flags).
+
+Kept changes:
+
+- `bink_bs_read_bits` slow path consumes whole chunks of the accumulator and
+  refills 4 bytes at a time instead of calling `bink_bs_read_bit` per bit.
+  Bit order, `totalBitsRead` and the error flag are unchanged. The refill code
+  is now one helper shared by `bink_bs_read_bit` and `bink_bs_read_bits`.
+  Also `count == 32` with a full accumulator now goes through the bulk path
+  instead of the old `1u << 32` fast path, which was undefined behavior on the
+  fast path (`bs_getbit`/`bs_getbits`/DCT never ask for 32 bits).
+- `DCT_BIT`/`DCT_BITS` inline the common mid-buffer refill: when the local
+  accumulator is empty and the buffer has at least 4 bytes, they load one
+  32-bit word and pull 1 or n bits from it. The old sync/call/load round trip
+  is kept for partial buffers (tail) and errors.
+- `bs_getbit`/`bs_getbits` (used by the bundle readers) also refill from a
+  32-bit word when the accumulator cannot satisfy the read and the buffer has
+  4 bytes left. This removes a call per bundle header and per slow flag read.
+- `bink_decode_plane`: `FILL` 8x8 and SCALED `FILL` 16x16 use SSE2 broadcast
+  stores; RAW copies 8-byte rows with SSE2 loads/stores; the `ublock` memset is
+  skipped for sub-block types that overwrite all 64 bytes (kept for the default
+  scale-a-zero-block case); `planeBase`/`planeBytes`/`7*stride` are computed
+  once per plane instead of per MOTION/RESIDUE/INTER block; logging-only
+  `bink_bs_bits_read` calls are gated on `g_binkLog`; dirty-map fields are
+  hoisted out of the block loop.
+- Restructured the `read_dct_coeffs` tree traversal:
+  - The 4-coefficient flag loop (modes 0/2) now reads the flag bit, value bits
+    and sign bit as one window in the accumulator and decodes/consumes it
+    without a branch on the flag. When the window crosses the accumulator end,
+    it refills from one 4-byte buffer word and applies the same state change as
+    the reference `read_bit`/`read_bits` sequence (including the `flag == 1`
+    case that consumes only one bit). Partial-buffer tails and errors keep the
+    old branchy path.
+  - Leaf values (mode 3) use the same combined magnitude+sign window decode
+    with inline boundary refill.
+  - `list` is now a padded buffer (`listbuf + 1`) so the branchless flag path
+    can write an inactive slot at `list_start - 1`; `coef_idx` arrays are 65
+    entries so the branchless speculative write stays in bounds.
+- Local-accumulator Huffman fast path in `read_motion_values` and
+  `read_block_types`: `BinkHuffAcc` mirrors `bits`/`bitCount`/`totalBits`/
+  `error` in locals and decodes through `tree->lut`; crossing the accumulator
+  end refills from one 4-byte buffer word with the same state change as
+  `bink_huff_slow`, and partial-buffer tails/errors sync back to
+  `bink_huff_value`. `read_motion_values` also reads the sign bit only for
+  nonzero values without a branch (`v == 0` consumes no bit).
+- Logging-only `bink_bs_bits_left` checks in `read_tree`, `read_block_types`,
+  `read_colors`, `read_motion_values`, `read_runs`, `read_patterns`,
+  `read_dct_coeffs`, the RUN sub-block path in `bink_decode_plane` and the
+  SCALED RUN path are gated on `g_binkLog`.
+
+Rejected attempts (all bit-exact, none kept):
+
+- Combined magnitude+sign read in `read_dct_coeffs` (`DCT_BITS(bits+1)`
+  instead of `DCT_BITS(bits)` + sign bit): DCT cycles got worse by 6.5-8%
+  (red_alert 1014 -> 1096, ra2 1221 -> 1302, yuri 1048 -> 1116 per call).
+- Replacing the 4-way `mode` switch in `read_dct_coeffs` with an if/else
+  chain: full decode got 3-5% slower (red_alert +5.3%, ra2 +4.7%, yuri +3.0%).
+- Refilling the DCT accumulator to 16 bits inside every `DCT_BIT`/`DCT_BITS`
+  call: no gain and slightly slower on ra2/yuri, because the extra check on
+  every bit read costs more than the saved tail calls.
+- Inlined Huffman fast path in `read_colors` and `read_patterns` (local
+  `BinkHuffAcc` with inline 4-byte refill, plus local `colLastVal`): neutral
+  and it duplicated the refill logic, so it was dropped. Pinned A/B against the
+  prior step 1 DLL: yuri 1000 surface 0 (20 pairs) -0.13%, yuri 252 surface 10
+  (16 pairs) -0.50%, red_alert 480 surface 0 (16 pairs) -0.47%, ra2 939
+  surface 0 (16 pairs) +0.10%. Isolated on yuri 1000 surface 0 (14 pairs):
+  logging gates alone +0.23%, Huffman path alone -0.10%. In the yuri profile
+  `read_colors` (5.66%) is latency-bound on the serial chain of two LUT loads
+  per output byte; call and memory savings hide behind that chain. The
+  logging-only `bink_bs_bits_left` gates were kept.
+- Local-accumulator Huffman fast path in `read_runs` (using the same
+  `BinkHuffAcc` helper as `read_motion_values`/`read_block_types`): neutral,
+  dropped. Pinned A/B against the prior step 1 DLL: yuri 1000 surface 0 +0.11%
+  (14 pairs), then -0.41% (20 pairs); red_alert 480 surface 0 -0.85% (14
+  pairs), then -0.12% (24 pairs); ra2 939 surface 0 -0.21% (14 pairs); the
+  signs changed between runs, so this is noise on a below-0.25% reader.
+  `read_channel_coeffs` (audio) and `read_dcs` do not decode Huffman symbols
+  (`read_channel_coeffs` reads fixed-width fields with `bink_bs_read_bits`,
+  `read_dcs` with `bs_getbits`/`bs_getbit`), so there is no Huffman fast path
+  to apply there.
+- Local cached Huffman accumulator in the `read_colors` loop: neutral
+  (yuri -0.5%, red_alert -0.2%, ra2 +0.1%).
+- A 64-bit accumulator across the whole bitstream was already rejected in the
+  `Bitstream parsing optimization (2026-12-24)` section (+8% wall on yuri).
+  Two-level Huffman LUT is not needed here: the combined LUT already covers
+  all codes because every tree has `maxbits <= 7`.
+
+Final A/B against the baseline DLL (commit `2e1d6dd`), `bench_decode`,
+`--nothreadedio`, deblocking off, AVX2, pinned to one CPU at high priority,
+interleaved base/new pairs, median of paired `median_ms`:
+
+| Fixture | Frames | Surface | Pairs | Baseline median_ms | New median_ms | dMedian |
+|---|---:|---:|---:|---:|---:|---:|
+| `third-party/yuri_movie.bik` | 1000 | 0 | 12 | 1.976 | 1.917 | -2.91% |
+| `tests/fixtures/red_alert_movie.bik` | 480 | 0 | 12 | 1.783 | 1.700 | -4.37% |
+| `tests/fixtures/ra2.bik` | 939 | 0 | 12 | 0.520 | 0.501 | -3.65% |
+| `third-party/yuri_movie.bik` | 252 | 10 | 10 | 2.851 | 2.772 | -1.93% |
+
+Bit-exact: `golden_hash` gives unchanged hashes on `yuri_movie.bik`
+surface 10 `0xFEF074918C6211ED` and surface 3 `0x1D9C475033A70875`,
+`ra2.bik` surface 10 `0x4CF29974D5541D21` (and surface 3
+`0xAA8BC7434BD98697`), `red_alert_movie.bik` surface 10
+`0x76B2E14677A1F9BC`, and `bik_gray_flag.bik` surface 10 `0x9092B33D204D7171`.
+`openbinkw32_tests` ran 393 tests: 391 passed, 2 pre-existing skips.
+
+### Step 1 continuation: read_dct_coeffs tree traversal restructure
+
+Pinned A/B against the prior step 1 DLL (same harness, `--nothreadedio`,
+de-blocking off, AVX2, pinned CPU, interleaved pairs, 12 pairs):
+
+| Fixture | Frames | Surface | Prior median_ms | New median_ms | dMedian |
+|---|---:|---:|---:|---:|---:|
+| `tests/fixtures/red_alert_movie.bik` | 480 | 0 | 1.712 | 1.659 | -3.23% |
+| `tests/fixtures/ra2.bik` | 939 | 0 | 0.502 | 0.484 | -3.49% |
+| `third-party/yuri_movie.bik` | 1000 | 0 | 1.980 | 1.964 | -0.73% |
+
+A first version with the branchless 4-coefficient loop but no inline
+boundary refill (calling `bink_bs_read_bits` on every accumulator crossing)
+gave only -1.14% (red_alert), -0.39% (ra2), -0.13% (yuri); adding the inline
+buffer-word refill gave the numbers above. `golden_hash` stayed unchanged on
+all six cases; full `openbinkw32_tests` ran 393 tests: 391 passed, 2
+pre-existing skips. The inlined Huffman fast path experiment in
+`read_colors`/`read_patterns` was dropped as neutral (see rejected attempts),
+but its logging-gate cleanup stays.
+
+The yuri 500-frame surface 0 profile puts `bink_decode_plane` 22.06%,
+`read_dct_coeffs` 20.95%, `memcpy` 18.62%, `read_colors` 5.66%,
+`read_motion_values` 3.21%, `read_block_types` 2.93%, `bink_huff_slow` 2.48%.
+
+### Step 1 continuation: read_motion_values/read_block_types fast path
+
+Pinned A/B against the prior step 1 DLL (same harness, `--nothreadedio`,
+de-blocking off, AVX2, pinned CPU, interleaved pairs):
+
+| Fixture | Frames | Surface | Pairs | Prior median_ms | New median_ms | dMedian |
+|---|---:|---:|---:|---:|---:|---:|
+| `third-party/yuri_movie.bik` | 1000 | 0 | 16 | 1.940 | 1.909 | -1.43% |
+| `tests/fixtures/red_alert_movie.bik` | 480 | 0 | 16 | 1.647 | 1.633 | -0.64% |
+| `tests/fixtures/ra2.bik` | 939 | 0 | 16 | 0.483 | 0.481 | -0.41% |
+| `third-party/yuri_movie.bik` | 252 | 10 | 10 | 2.847 | 2.777 | +0.04% |
+
+A first version with the local accumulator but without the inline crossing
+refill (slow path synced and called `bink_huff_value`) gave yuri 1000 surface 0
+-0.77% (12 pairs) and red_alert -0.27%, ra2 -0.21%; adding the inline 4-byte
+refill gave another -0.89% yuri and -0.70% red_alert against that version.
+These two readers together are about 6.1% of yuri profile samples
+(`read_motion_values` 3.21%, `read_block_types` 2.93%), so -1.43% decode-only
+is about a quarter of their cost. Surface 10 (decode + blit) is neutral within
+the noise. The earlier `read_colors`/`read_patterns` attempt was dropped as
+neutral; these readers have one symbol per value plus a sign bit or RLE branch,
+so the local state and refill savings show up here.
+
+Checks: `golden_hash` unchanged on all six cases; full `openbinkw32_tests` ran
+393 tests: 391 passed, 2 pre-existing skips.
+
+Remaining: the DCT traversal still pays for the presence-bit branch, the
+4-way mode dispatch and the scans over zero list slots. `read_runs` stays on
+`GET_HUFF` (local accumulator measured neutral); `read_colors`/`read_patterns`
+were also dropped as neutral. Other decode targets from step 0 are the
+skip-run `memcpy` and the IDCT kernels.
+
+### Step 1 continuation: skip-run memcpy and IDCT kernels
+
+Tried three small changes against the prior step 1 DLL, all bit-exact (`golden_hash` unchanged on all checked cases; focused tests 169 passed, 1 pre-existing skip):
+
+- `copy_skip_blocks`: scan eight bytes at a time while they are all `BINK_SKIP` (zero), with a byte tail for the exact end. The old byte-by-byte scan is retained for the tail.
+- `copy_skip_run`: when the plane stride equals the run width, copy the eight rows with one `memcpy` instead of eight calls. This only applies to full-row runs.
+- IDCT AVX2: keep `temp[64]` 32-byte aligned and use aligned loads/stores for it in `bink_idct_col_avx2` and `bink_idct_rows_avx2`.
+
+Pinned A/B against the prior step 1 DLL (`--nothreadedio`, deblocking off, AVX2, pinned CPU, interleaved pairs, 20 pairs for yuri/ra2):
+
+| Fixture | Frames | Surface | Pairs | Prior median_ms | New median_ms | dMedian |
+|---|---:|---:|---:|---:|---:|---:|
+| tests/fixtures/red_alert_movie.bik | 480 | 0 | 12 | 1.699 | 1.696 | -0.33
+
+### Step 1 continuation: skip-run memcpy and IDCT kernels
+
+Tried three small changes against the prior step 1 DLL, all bit-exact (`golden_hash` unchanged on all checked cases; focused tests 169 passed, 1 pre-existing skip):
+
+- `copy_skip_blocks`: scan eight bytes at a time while they are all `BINK_SKIP` (zero), with a byte tail for the exact end. The old byte-by-byte scan is retained for the tail.
+- `copy_skip_run`: when the plane stride equals the run width, copy the eight rows with one `memcpy` instead of eight calls. This only applies to full-row runs.
+- IDCT AVX2: keep `temp[64]` 32-byte aligned and use aligned loads/stores for it in `bink_idct_col_avx2` and `bink_idct_rows_avx2`.
+
+Pinned A/B against the prior step 1 DLL (`--nothreadedio`, deblocking off, AVX2, pinned CPU, interleaved pairs, 20 pairs for yuri/ra2):
+
+| Fixture | Frames | Surface | Pairs | Prior median_ms | New median_ms | dMedian |
+|---|---:|---:|---:|---:|---:|---:|
+| tests/fixtures/red_alert_movie.bik | 480 | 0 | 12 | 1.699 | 1.696 | -0.33% |
+| tests/fixtures/ra2.bik | 939 | 0 | 20 | 0.484 | 0.462 | -4.79% |
+| third-party/yuri_movie.bik | 1000 | 0 | 20 | 1.885 | 1.868 | -0.57% |
+
+The gain is concentrated on ra2; red_alert and yuri are within noise. `golden_hash` is unchanged on all checked cases and the focused test suite passes.
