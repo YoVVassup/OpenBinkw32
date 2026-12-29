@@ -223,7 +223,13 @@ static inline int bink_vlc_decode(BINKBITSTREAM* bs, int tree_num) {
     int maxbits = bink_tree_lens_table[tree_num][15];
 
     if (!bs->error && bs->bitCount >= maxbits) {
-        uint32_t idx = bs->bits & ((1u << maxbits) - 1);
+        uint32_t idx;
+        if (maxbits <= 0)
+            idx = 0;
+        else {
+            int mb = maxbits > 7 ? 7 : maxbits;
+            idx = bs->bits & ((1u << mb) - 1u);
+        }
         BinkVlcEntry e = bink_vlc_tables[tree_num][idx & 127];
         bs->bits >>= e.bits;
         bs->bitCount -= e.bits;

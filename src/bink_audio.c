@@ -53,11 +53,35 @@ static unsigned qpkt = 0;
 // 5-bit power + 23-bit mantissa + sign
 // ============================================================================
 
+static inline uint32_t audio_bs_read_bits(BINKBITSTREAM* bs, int count) {
+    if (count <= 0) return 0;
+    if (!bs->error && count < 32 && bs->bitCount >= count) {
+        uint32_t r = bs->bits & ((1u << count) - 1);
+        bs->bits >>= count;
+        bs->bitCount -= count;
+        bs->totalBitsRead += count;
+        return r;
+    }
+    return bink_bs_read_bits(bs, count);
+}
+
+static inline int audio_bs_read_bit(BINKBITSTREAM* bs) {
+    if (bs->error) return 0;
+    if (bs->bitCount <= 0) return bink_bs_read_bit(bs);
+    {
+        int bit = bs->bits & 1;
+        bs->bits >>= 1;
+        bs->bitCount--;
+        bs->totalBitsRead++;
+        return bit;
+    }
+}
+
 static float get_float(BINKBITSTREAM* bs) {
-    int power = bink_bs_read_bits(bs, 5);
-    uint32_t mantissa = bink_bs_read_bits(bs, 23);
+    int power = audio_bs_read_bits(bs, 5);
+    uint32_t mantissa = audio_bs_read_bits(bs, 23);
     float f = ldexpf((float)mantissa, power - 23);
-    if (bink_bs_read_bit(bs))
+    if (audio_bs_read_bit(bs))
         f = -f;
     return f;
 }
@@ -420,7 +444,7 @@ static int read_channel_coeffs(BINKAUDIO* audio, BINKBITSTREAM* bs, float* coeff
 
     // Read quantization values for each band
     for (int i = 0; i < numBands; i++) {
-        int value = bink_bs_read_bits(bs, 8);
+        int value = audio_bs_read_bits(bs, 8);
         // DCT: bink_Undecibel_table (96 entries), index clamped to 95.
         // RDFT: orig indexes the 256-entry table directly with the
         // raw byte (no clamp).
@@ -441,9 +465,9 @@ static int read_channel_coeffs(BINKAUDIO* audio, BINKBITSTREAM* bs, float* coeff
         if (audio->version == 'b') {
             j = i + 16;
         } else {
-            int v = bink_bs_read_bit(bs);
+            int v = audio_bs_read_bit(bs);
             if (v) {
-                v = bink_bs_read_bits(bs, 4);
+                v = audio_bs_read_bits(bs, 4);
                 j = i + rle_length_tab[v] * 8;
             } else {
                 j = i + 8;
@@ -452,7 +476,7 @@ static int read_channel_coeffs(BINKAUDIO* audio, BINKBITSTREAM* bs, float* coeff
 
         if (j > frameLen) j = frameLen;
 
-        int width = bink_bs_read_bits(bs, 4);
+        int width = audio_bs_read_bits(bs, 4);
         if (width == 0) {
             // Fill with zeros
             memset(coeffs + i, 0, (j - i) * sizeof(float));
@@ -464,9 +488,9 @@ static int read_channel_coeffs(BINKAUDIO* audio, BINKBITSTREAM* bs, float* coeff
                 if (k < numBands && audio->bands[k] == i)
                     q = quant[k++];
 
-                int coeff = bink_bs_read_bits(bs, width);
+                int coeff = audio_bs_read_bits(bs, width);
                 if (coeff) {
-                    int sign = bink_bs_read_bit(bs);
+                    int sign = audio_bs_read_bit(bs);
                     coeffs[i] = sign ? -(q * (float)coeff) : (q * (float)coeff);
                 } else {
                     coeffs[i] = 0.0f;

@@ -811,7 +811,13 @@ static inline int bink_huff_value(BINKBITSTREAM* bs, const BinkTree* tree) {
     int maxbits = tree->maxbits;
 
     if (!bs->error && bs->bitCount >= maxbits) {
-        int idx = bs->bits & ((1u << maxbits) - 1);
+        int idx;
+        if (maxbits <= 0)
+            idx = 0;
+        else {
+            int mb = maxbits > 7 ? 7 : maxbits;
+            idx = (int)(bs->bits & ((1u << mb) - 1u));
+        }
         int bits = tree->lut[idx].bits;
         bs->bits >>= bits;
         bs->bitCount -= bits;
@@ -862,7 +868,13 @@ static __forceinline int huff_acc_value(BinkHuffAcc* a, BINKBITSTREAM* bs, const
     int maxbits = tree->maxbits;
     if (!a->error) {
         if (a->bitCount >= maxbits) {
-            int idx = (int)(a->bits & ((1u << maxbits) - 1));
+            int idx;
+            if (maxbits <= 0)
+                idx = 0;
+            else {
+                int mb = maxbits > 7 ? 7 : maxbits;
+                idx = (int)(a->bits & ((1u << mb) - 1u));
+            }
             int nbits = tree->lut[idx].bits;
             a->bits >>= nbits;
             a->bitCount -= nbits;

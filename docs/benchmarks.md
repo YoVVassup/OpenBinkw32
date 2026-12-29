@@ -1192,3 +1192,37 @@ Pinned A/B against the prior step 1 DLL (`--nothreadedio`, deblocking off, AVX2,
 | third-party/yuri_movie.bik | 1000 | 0 | 20 | 1.885 | 1.868 | -0.57% |
 
 The gain is concentrated on ra2; red_alert and yuri are within noise. `golden_hash` is unchanged on all checked cases and the focused test suite passes.
+
+### Step 1 continuation: audio bitstream fast path
+
+Profiled with `bench_hotpaths` on `third-party/yuri_movie.bik` and
+`tests/fixtures/ra2.bik`. The largest isolated hot path was
+`bink_audio_decode`: 154.348 ms/pass (yuri, 1490 packets) and 22.093 ms/pass
+(ra2, 343 packets), versus 0.980 ms/frame and 0.878 ms/frame for deblocking.
+
+Change: `read_channel_coeffs` and `get_float` now use audio-local inlined
+fast paths for `bink_bs_read_bits` and `bink_bs_read_bit`. The fast paths
+read directly from the 32-bit accumulator when enough bits are available and
+fall back to the existing slow path on refill or error. No bit order or
+accumulator state changed.
+
+`bench_hotpaths` audio direct:
+
+| File | Before ms/pass | After ms/pass | Change |
+|---|---:|---:|---:|
+| `third-party/yuri_movie.bik` | 154.348 | 116.356 | -24.6% |
+| `tests/fixtures/ra2.bik` | 22.093 | 19.937 | -9.8% |
+
+Pinned A/B with `bench_decode --nothreadedio --tracks`, one CPU, high
+priority, 10 interleaved pairs (audio is a small share of a full frame):
+
+| Fixture | Frames | Surface | Pairs | Baseline median_ms | New median_ms | dMedian |
+|---|---:|---:|---:|---:|---:|---:|
+| `third-party/yuri_movie.bik` | 252 | 10 | 10 | 2.808 | 2.662 | -1.80% |
+| `tests/fixtures/ra2.bik` | 100 | 10 | 10 | 0.743 | 0.727 | 0.00% |
+
+Bit-exact: `AudioGolden` passed (3 tests), including
+`AudioGoldenRealContent.YuriMovieTrack0`; `openbinkw32_tests` ran 393 tests:
+391 passed, 2 pre-existing skips. `golden_hash` stayed unchanged on
+`yuri_movie.bik` surface 10 and `ra2.bik` surface 10. `clang-tidy` on
+`src/*.c` exited 0.

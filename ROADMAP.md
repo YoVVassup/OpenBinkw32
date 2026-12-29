@@ -560,3 +560,20 @@ upsampling** (п. 3.1) и **дизеринг для 16-бит** (п. 3.3).
   скан нулевых слотов в `read_dct_coeffs`. SIMD IDCT (шаг 4) остаётся
   отдельным направлением. `read_runs`, `read_colors`/`read_patterns` быстрый
   путь отклонён как нейтральный.
+
+- Профилирование `yuri_movie.bik` и `ra2.bik` через `bench_hotpaths`: самый
+  большой изолированный горячий путь — `bink_audio_decode` (154.348 ms/pass
+  для yuri, 22.093 ms/pass для ra2), против 0.980/0.878 ms/frame у
+  deblocking. Добавлены локальные inlined fast path `audio_bs_read_bits` и
+  `audio_bs_read_bit` в `get_float` и `read_channel_coeffs` с fallback на
+  медленный путь; бит-в-бит совпадает. Замер `bench_hotpaths`: yuri
+  154.348 -> 116.356 ms/pass (-24.6%), ra2 22.093 -> 19.937 ms/pass
+  (-9.8%). Проверки: `AudioGolden` 3 passed, полный набор 393 (391 passed,
+  2 skip), `golden_hash` не изменился. Pinned A/B `bench_decode --tracks`
+  (10 пар, один CPU, высокий приоритет): yuri -1.80%, ra2 0.00%.
+
+- Отклонённый подход для аудио: чтение `width + 1` бит за один вызов
+  (`coeff` + знак) в `read_channel_coeffs`. Он неверен, потому что знак
+  читается только при `coeff != 0`; при `coeff == 0` лишний бит съедался.
+  Оставлен вариант с отдельным чтением `width` бит и знака только для
+  ненулевого коэффициента.

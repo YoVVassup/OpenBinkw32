@@ -478,8 +478,14 @@ uint32_t bink_bs_read_bits(BINKBITSTREAM* bs, int count) {
         if (bs->bitCount <= 0 && !bink_bs_refill(bs))
             break;
         take = count < bs->bitCount ? count : bs->bitCount;
-        mask = take >= 32 ? 0xFFFFFFFFu : ((1u << take) - 1u);
-        result |= (bs->bits & mask) << shift;
+        if (take <= 0)
+            mask = 0;
+        else if (take >= 32)
+            mask = 0xFFFFFFFFu;
+        else
+            mask = (1u << take) - 1u;
+        if (shift >= 0 && shift < 32)
+            result |= (bs->bits & mask) << shift;
         if (take >= 32)
             bs->bits = 0;
         else
