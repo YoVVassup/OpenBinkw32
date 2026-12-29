@@ -663,3 +663,28 @@ endif()
 add_executable(cmp_alpha tools/compare/cmp_alpha.c)
 target_include_directories(cmp_alpha PRIVATE include)
 target_link_libraries(cmp_alpha PRIVATE kernel32)
+
+# Google Benchmark microbenchmarks (blit, IDCT, Huffman).
+# Off by default: the target fetches google/benchmark with FetchContent.
+option(BINK_BUILD_MICROBENCH "Build Google Benchmark microbenchmarks" OFF)
+if(BINK_BUILD_MICROBENCH)
+    include(FetchContent)
+    set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+    set(BENCHMARK_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+    set(BENCHMARK_ENABLE_GTEST_TESTS OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(
+        google_benchmark
+        GIT_REPOSITORY https://github.com/google/benchmark.git
+        GIT_TAG v1.9.1
+    )
+    FetchContent_MakeAvailable(google_benchmark)
+    add_executable(bench_micro tools/bench/bench_micro.cpp ${SOURCES})
+    target_include_directories(bench_micro PRIVATE include)
+    target_compile_definitions(bench_micro PRIVATE
+        _CRT_SECURE_NO_WARNINGS
+        BINK_STATIC_BUILD
+    )
+    target_compile_options(bench_micro PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:/W3 /WX->)
+    target_link_libraries(bench_micro PRIVATE benchmark::benchmark kernel32 user32 winmm)
+    target_link_options(bench_micro PRIVATE /SAFESEH:NO)
+endif()

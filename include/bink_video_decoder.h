@@ -81,6 +81,10 @@ typedef struct {
     struct { uint8_t val; uint8_t bits; } lut[128];
 } BinkTree;
 
+// Out-of-line hook for tools/bench/bench_micro.cpp: calls the inlined
+// bink_huff_value fast path (BinkTree.lut).
+int bink_huff_value_wrapper(BINKBITSTREAM* bs, const BinkTree* tree);
+
 // ============================================================================
 // Bundle — stores decoded symbols for one data type
 // ============================================================================

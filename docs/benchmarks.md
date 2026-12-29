@@ -835,3 +835,153 @@ Golden hashes after the change: `third-party/yuri_movie.bik` surface 10
 `0xFEF074918C6211ED`, surface 3 `0x1D9C475033A70875`; `bik_gray_flag.bik`
 surface 10 `0x71D71110EDE775FC`, surface 3 `0x11B719B04D240299`. These
 match the baseline DLL.
+
+## Step 0 profile and microbenchmarks (2026-12-29)
+
+Step 0 of the optimization and quality roadmap. Profiling method is the same as
+in the earlier sections: Windows Performance Recorder CPU sampling
+(`wpr -start CPU -filemode`) plus
+`xperf -i <trace> -symbols -a profile -detail`. VTune is not installed in this
+environment, so WPR/xperf is used as the Windows CPU sampling profiler.
+
+`tools/prof/run_profile.sh <file.bik> <frames> <surface> [runs] [prefix]` runs
+`bench_decode --nothreadedio` N times under one WPR capture, exports the trace
+with local symbols (`_NT_SYMBOL_PATH` = the DLL/PDB folder,
+`_NT_SYMCACHE_PATH` = a scratch folder) and prints the category table from
+`tools/prof/summarize_xperf.py`. Categories map the sampled functions of
+`binkw32.dll`:
+
+- **bink_huffman**: `read_tree`, `bink_huff_value`, `bink_huff_slow`
+- **bink_video_decoder**: `read_*`, `copy_block8`, `copy_skip_blocks`,
+  `scale_block`, `bink_decode_plane`, `bink_idct_*`, `unquantize_dct_coeffs`,
+  `bink_video_decoder*`, `bink_do_frame*`, and DLL `memcpy`/`memset`
+- **bink_blit**: `blit_*`, `bink_blit_*`
+- **bink_rdft**: `*rdft*`, `bitrv2`, `cft*`, `rftf*`, `rftb*`, `makewt`,
+  `makect`
+- **bink_audio**: other `bink_audio*`, `bink_publish_track_pcm`, `*pcm*`
+- **other_binkw32**: remaining unnamed/small functions in the DLL
+- **system**: OS and driver samples in the process
+
+Run matrix on the same machine as the earlier tables (Intel Core i3-10100,
+Windows 10 Enterprise 22H2, Win32 Release, AVX2 enabled, deblocking off):
+
+| File | Resolution | Frames | Surface | Runs | Samples |
+|---|---|---:|---:|---:|---:|
+| `third-party/yuri_movie.bik` | 1920x1080 | 252 | 0 (decode) | 3 | 1,865,510 |
+| `third-party/yuri_movie.bik` | 1920x1080 | 252 | 10 (+565 blit) | 2 | 2,413,132 |
+| `tests/fixtures/ra2.bik` | 540x960 | 939 | 0 (decode) | 1 | 853,144 |
+| `tests/fixtures/ra2.bik` | 540x960 | 240 | 10 (+565 blit) | 2 | 1,004,872 |
+| `tests/fixtures/red_alert_movie.bik` | 1278x720 | 480 | 0 (decode) | 1 | 1,075,093 |
+| `tests/fixtures/red_alert_movie.bik` | 1278x720 | 480 | 10 (+565 blit) | 1 | 1,534,660 |
+
+Note on resolutions: exact 640x480 and 800x600 real RA2/YR clips are not in the
+repository. The real RA2/YR fixtures available are `ra2.bik` (540x960) and
+`red_alert_movie.bik` (1278x720); the low-resolution case is represented by
+`ra2.bik`. Add 640x480/800x600 real clips to the corpus when available and
+rerun `tools/prof/run_profile.sh`. Some WPR captures were dropped by ETW (lost
+events, xperf exit 112) and were retried; the table lists only successful
+traces.
+
+Share of sampled CPU time in the `bench_decode.exe` process:
+
+| Category | yuri decode | yuri +565 | ra2 decode | ra2 +565 | red_alert decode | red_alert +565 |
+|---|---:|---:|---:|---:|---:|---:|
+| bink_huffman | 3.48% | 1.99% | 1.52% | 0.50% | 3.17% | 1.68% |
+| bink_video_decoder | 83.04% | 46.86% | 79.80% | 47.72% | 84.06% | 54.31% |
+| bink_blit | 0% | 41.08% | 0% | 36.15% | 0% | 34.96% |
+| bink_rdft | 0.05% | 0% | 0% | 0.11% | 0% | 0% |
+| bink_audio | 0.38% | 0.17% | 0.59% | 0.10% | 0.56% | 0.33% |
+| other_binkw32 | 3.44% | 2.36% | 5.30% | 3.38% | 4.84% | 3.51% |
+| system | 9.62% | 7.55% | 12.79% | 12.05% | 7.38% | 5.22% |
+
+Main functions (share of total sampled time in the process):
+
+| Function | yuri decode | yuri +565 | ra2 decode | ra2 +565 | red_alert decode | red_alert +565 |
+|---|---:|---:|---:|---:|---:|---:|
+| `memcpy` (DLL) | 30.14% | 17.38% | 16.65% | 10.36% | 8.29% | 5.21% |
+| `read_dct_coeffs` | 12.76% | 7.29% | 30.89% | 18.33% | 38.37% | 24.76% |
+| `bink_decode_plane` body | 19.32% | 10.75% | 15.05% | 9.26% | 17.45% | 10.21% |
+| `read_colors` | 6.17% | 3.90% | 1.03% | 0.70% | 1.95% | 1.36% |
+| `bink_huff_slow` | 3.32% | 1.95% | 1.05% | <0.5% | 2.70% | 1.55% |
+| `bink_idct_xf_avx2` | 1.07% | 0.46% | 2.91% | 0.80% | 1.77% | 1.43% |
+| `bink_idct_add_avx2` | 1.56% | 0.46% | 2.11% | 0.99% | 1.58% | 1.43% |
+| `bink_idct_put_avx2` | 0.38% | 0.46% | ≤0.47% | 0.40% | 0.93% | 0.79% |
+| `blit_row_565_avx2` | n/a | 36.11% | n/a | 21.60% | n/a | 25.90% |
+| `blit_row_565_tbl` | n/a | ≤0.33% | n/a | 11.56% | n/a | 4.63% |
+| `blit_yuv_to_rgb565` | n/a | 3.93% | n/a | 2.09% | n/a | 3.58% |
+
+Findings:
+
+- Without blit, the video decoder is 79.8-84.1% of sampled time on all three files.
+  Bitstream/DCT reading and the skip-run copy dominate: `read_dct_coeffs` is
+  13% on yuri, 31% on ra2 and 38% on red_alert; DLL `memcpy` is 30% on yuri,
+  17% on ra2 and 8% on red_alert. `bink_decode_plane` body (block dispatch,
+  fills, patterns) is 15-19%.
+- The smaller files have a different balance than 1080p: `read_dct_coeffs`
+  and bitstream work grow relative to the skip-run copy. That matches the
+  roadmap note that the 640x480 case has a higher per-frame overhead share.
+  Profiling both resolutions is required.
+- Huffman (`bink_huff_slow` plus inlined LUT work inside the readers) is
+  1.5-3.5% of decode-only time. The slow path is the visible part; the fast LUT
+  is inlined into `bink_decode_plane` and `read_dct_coeffs`.
+- IDCT is small: the AVX2 IDCT kernels are about 3% on yuri, 4.3% on
+  red_alert and 5.0-5.5% on ra2 decode-only.
+- Blit is 35-41% of sampled time with surface 10 on all three files;
+  `blit_row_565_avx2` carries most of it. For frames whose width is not a
+  multiple of 16 (`ra2.bik` 540, `red_alert_movie.bik` 1278), the scalar
+  `blit_row_565_tbl` still appears (11.56% on ra2 +565, 4.63% on red_alert
+  +565) for the row tail. On 1920-wide yuri the tail is not in the top 25.
+- Audio/RDFT is below 1% on every file and mode; `bink_rdft` is at most 0.11%
+  of sampled time. Audio is not a priority target.
+
+### Google Benchmark microbenchmarks
+
+`tools/bench/bench_micro.cpp` adds Google Benchmark microbenchmarks for the
+three kernels named in step 0: RGB565 blit row, 8x8 IDCT (put/add), and Huffman
+symbol decode (`bink_huff_value` on `BinkTree.lut`). The target is off by
+default because it fetches `google/benchmark` with FetchContent:
+
+```powershell
+cmake -S . -B build -A Win32 -DBINK_BUILD_MICROBENCH=ON
+cmake --build build --config Release --target bench_micro
+build\Release\bench_micro.exe --benchmark_min_time=0.3s
+```
+
+Results (one run of the same machine, `--benchmark_min_time=0.3s`; CPU time
+per call and the benchmark's items/s counter; absolute values vary a few
+percent between runs):
+
+| Benchmark | CPU time | Rate |
+|---|---:|---:|
+| `BM_Blit565_Tbl/640` (row, 640 px) | 2.44 us | 262.1 M px/s |
+| `BM_Blit565_Tbl/1920` (row, 1920 px) | 7.56 us | 254.1 M px/s |
+| `BM_Blit565_SSE2/640` | 0.907 us | 705.8 M px/s |
+| `BM_Blit565_SSE2/1920` | 2.67 us | 719.6 M px/s |
+| `BM_Blit565_AVX2/640` | 0.471 us | 1.359 G px/s |
+| `BM_Blit565_AVX2/1920` | 1.52 us | 1.266 G px/s |
+| `BM_IdctPut_Scalar` (8x8) | 0.227 us | 4.41 M blocks/s |
+| `BM_IdctAdd_Scalar` (8x8) | 0.233 us | 4.30 M blocks/s |
+| `BM_IdctPut_SSE2` | 0.087 us | 11.47 M blocks/s |
+| `BM_IdctAdd_SSE2` | 0.091 us | 11.03 M blocks/s |
+| `BM_IdctPut_AVX2` | 0.042 us | 23.89 M blocks/s |
+| `BM_IdctAdd_AVX2` | 0.044 us | 22.64 M blocks/s |
+| `BM_HuffValue/0` (`bink_huff_value`, tree 0, maxbits 4) | 18.1 us / 4096 | 225.8 M symbols/s |
+| `BM_HuffValue/13` (`bink_huff_value`, tree 13, maxbits 7) | 22.2 us / 4096 | 184.6 M symbols/s |
+
+Microbenchmark notes:
+
+- Blit AVX2 is about 5x the table row at both 640 and 1920 px (the scalar
+  table is still used for row tails). SSE2 is about 2.7-2.8x the table.
+- IDCT AVX2 is about 5.3x the scalar kernel; SSE2 is about 2.6x.
+- `BM_HuffValue` measures the real hot Huffman fast path `bink_huff_value`
+  with a `BinkTree.lut` built the same way as `read_tree` (128-entry combined
+  LUT: symbol value + bit length per 7-bit peek). It decodes 4096 symbols from
+  the 64 KB synthetic buffer through the wrapper, so the path includes the
+  real `bink_huff_slow` refill when fewer than `maxbits` bits remain. The
+  wrapper `bink_huff_value_wrapper` in `src/bink_video_decoder.c` is
+  out-of-line, so the benchmark adds one call per symbol; the production path
+  inlines `bink_huff_value` into the readers, and the profile attributes its
+  time to `bink_decode_plane` and `read_dct_coeffs`. The argument is the VLC
+  tree number: `0` (maxbits 4) and `13` (maxbits 7).
+- These are kernel-level numbers on synthetic data, not full-frame results.
+  Use them to compare kernel variants and to watch for regressions.

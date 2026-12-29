@@ -497,3 +497,18 @@ PGO), потом SIMD, потом архитектурные изменения,
 оптимизациями и не влияют на `strict`-режим. Самое заметное из них —
 **исправленная матрица BT.601 + диапазон** (п. 3.2), затем **билинейный chroma
 upsampling** (п. 3.1) и **дизеринг для 16-бит** (п. 3.3).
+
+### Статус шага 0 (2026-12-29)
+
+- Профилирование выполнено через WPR/xperf (VTune в окружении не установлен):
+  результаты и разбивка по `bink_huffman`, `bink_video_decoder`, `bink_blit`,
+  `bink_rdft` — в `docs/benchmarks.md`, раздел "Step 0 profile and
+  microbenchmarks (2026-12-29)".
+- Сняты `yuri_movie.bik` (1920x1080), `ra2.bik` (540x960) и
+  `red_alert_movie.bik` (1278x720), surface 0 и 10.
+- Реальных роликов RA2/YR 640x480 и 800x600 в репозитории нет. Нужно добавить
+  их в корпус и перезапустить `tools/prof/run_profile.sh`.
+- Добавлены Google Benchmark микро-бенчмарки для blit, IDCT и Huffman:
+  `tools/bench/bench_micro.cpp`, CMake-опция `-DBINK_BUILD_MICROBENCH=ON`.
+- Скрипты профилирования: `tools/prof/run_profile.sh` и
+  `tools/prof/summarize_xperf.py`.

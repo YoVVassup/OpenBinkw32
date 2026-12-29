@@ -792,6 +792,13 @@ static inline int bink_huff_value(BINKBITSTREAM* bs, const BinkTree* tree) {
     return bink_huff_slow(bs, tree);
 }
 
+// Out-of-line hook for tools/bench/bench_micro.cpp: exposes the inlined
+// bink_huff_value fast path (BinkTree.lut) so the microbenchmark measures the
+// real hot Huffman decode instead of a copy.
+int bink_huff_value_wrapper(BINKBITSTREAM* bs, const BinkTree* tree) {
+    return bink_huff_value(bs, tree);
+}
+
 #define GET_HUFF(bs, tree) bink_huff_value((bs), &(tree))
 
 // ============================================================================
