@@ -42,7 +42,7 @@ static void reader_pass(unsigned char* buf, unsigned size) {
     for (i = 0; i < 64 && !bs.error; i++) {
         switch (rnd() % 7) {
         case 0: bink_bs_read_bit(&bs); break;
-        case 1: bink_bs_read_bits(&bs, 1 + (int)(rnd() % 32)); break;
+        case 1: bink_bs_read_bits_fast(&bs, 1 + (int)(rnd() % 32)); break;
         case 2: bink_bs_read_signed(&bs, 1 + (int)(rnd() % 32)); break;
         case 3: bink_bs_peek_bits(&bs, 1 + (int)(rnd() % 32)); break;
         case 4: bink_bs_skip(&bs, (int)(rnd() % 40)); break;
@@ -62,6 +62,48 @@ static void reader_pass(unsigned char* buf, unsigned size) {
     /* Cover the two readers that only the callers use for logging/meters. */
     bink_bs_bits_left(&bs);
     bink_bs_bits_read(&bs);
+}
+
+/* Differential check: same bytes and state, fast inline helpers vs slow
+   functions. Audio reads mostly 5/23-bit fields, 8-bit quantizers, 4-bit
+   widths and single sign bits; the random tail covers all 1..32-bit counts,
+   accumulator boundaries and the error path. */
+static int fastpath_pass(const unsigned char* buf, unsigned size, int iter) {
+    BINKBITSTREAM f, s;
+    int step;
+
+    memset(&f, 0, sizeof(f));
+    memset(&s, 0, sizeof(s));
+    f.buffer = s.buffer = (uint8_t*)buf;
+    f.bufferRemaining = s.bufferRemaining = (int)size;
+    f.totalBits = s.totalBits = (int)size * 8;
+    f.bits = s.bits = (uint32_t)(((unsigned)rnd() << 16) | rnd());
+    f.bitCount = s.bitCount = (int)(rnd() % 33u);
+    f.error = s.error = (rnd() % 17u) == 0u;
+
+    for (step = 0; step < 96; step++) {
+        uint32_t rf, rs;
+        if (rnd() & 1u) {
+            rf = (uint32_t)bink_bs_read_bit_fast(&f);
+            rs = (uint32_t)bink_bs_read_bit(&s);
+        } else {
+            static const int audio_counts[] = { 1, 4, 5, 8, 15, 23, 32 };
+            int count = (rnd() & 1u)
+                ? audio_counts[rnd() % (sizeof(audio_counts) / sizeof(audio_counts[0]))]
+                : 1 + (int)(rnd() % 32u);
+            rf = bink_bs_read_bits_fast(&f, count);
+            rs = bink_bs_read_bits(&s, count);
+        }
+        if (rf != rs || memcmp(&f, &s, sizeof(f)) != 0) {
+            printf("fuzz-bits: fast/slow mismatch at iteration %d step %d"
+                   " ret=%08X/%08X balance=%08X/%08X bitCount=%d/%d"
+                   " error=%d/%d\n",
+                   iter, step, rf, rs, f.bits, s.bits,
+                   f.bitCount, s.bitCount, f.error, s.error);
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static void huffman_pass(unsigned char* buf, unsigned size) {
@@ -109,10 +151,12 @@ static int run_layer(int iters, unsigned seed, int huffman) {
     for (i = 0; i < iters; i++) {
         unsigned size = size_for(i);
         fill(buf, size);
-        if (huffman)
+        if (huffman) {
             huffman_pass(buf, size);
-        else
+        } else {
             reader_pass(buf, size);
+            if (fastpath_pass(buf, size, i)) return 1;
+        }
     }
     printf("%s: %d iterations done\n", name, iters);
     return 0;

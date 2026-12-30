@@ -1226,3 +1226,35 @@ Bit-exact: `AudioGolden` passed (3 tests), including
 391 passed, 2 pre-existing skips. `golden_hash` stayed unchanged on
 `yuri_movie.bik` surface 10 and `ra2.bik` surface 10. `clang-tidy` on
 `src/*.c` exited 0.
+
+### Step 1 continuation: shared bitstream fast path (2026-12-30)
+
+The audio-local `audio_bs_read_bits` and `audio_bs_read_bit` helpers moved to
+shared inline helpers `bink_bs_read_bits_fast` and `bink_bs_read_bit_fast` in
+`include/bink_bitstream.h`. All `src/` callers now use the shared helpers:
+audio, Huffman, the DCT and residue readers, and the bitstream wrapper
+functions. The slow `bink_bs_read_bits` and `bink_bs_read_bit` functions stay as
+the fallback. No bit order or accumulator state changed.
+
+Code size (Win32 Release DLL): the prior build with audio-local helpers was
+343,552 bytes; the shared-helper build is 345,600 bytes (+2,048 bytes, +0.60%).
+The HEAD build without the skip-copy change was 341,504 bytes.
+
+Pinned A/B against the prior audio-local DLL (`bench_decode --nothreadedio`,
+AVX2, one CPU at high priority, alternating pairs):
+
+| Fixture | Frames | Surface | Pairs | Prior median_ms | Shared median_ms | dMedian |
+|---|---:|---:|---:|---:|---:|---:|
+| `tests/fixtures/ra2.bik` | 120 | 10 | 12 | 0.7795 | 0.7635 | -2.05% |
+| `tests/fixtures/ra2.bik` | 120 | 0 | 12 | 0.512 | 0.503 | -1.76% |
+| `third-party/yuri_movie.bik` | 252 | 10 | 10 | 2.9665 | 2.905 | -2.07% |
+
+Audio static `bench_hotpaths`, two runs per DLL: `yuri_movie.bik` was
+113.800/112.964 ms per pass with the audio-local helpers and 115.379/113.334 ms
+with the shared helpers; `ra2.bik` was 20.740/22.289 ms and 20.180/19.770 ms.
+The audio gain is kept, with no clear regression.
+
+Correctness: `openbinkw32_tests` ran 393 tests: 391 passed, 2 pre-existing skips.
+`golden_hash` on `ra2.bik` surface 10, 60 frames gave
+`0xDEEAA4E0B786AC54` for both the prior and shared-helper DLLs.
+

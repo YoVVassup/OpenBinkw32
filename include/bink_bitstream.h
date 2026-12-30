@@ -143,6 +143,28 @@ int bink_bs_read_bit(BINKBITSTREAM* bs);
 // Read N bits (1-32)
 uint32_t bink_bs_read_bits(BINKBITSTREAM* bs, int count);
 
+static inline uint32_t bink_bs_read_bits_fast(BINKBITSTREAM* bs, int count) {
+    if (count <= 0) return 0;
+    if (!bs->error && count < 32 && bs->bitCount >= count) {
+        uint32_t r = bs->bits & ((1u << count) - 1);
+        bs->bits >>= count;
+        bs->bitCount -= count;
+        bs->totalBitsRead += count;
+        return r;
+    }
+    return bink_bs_read_bits(bs, count);
+}
+
+static inline int bink_bs_read_bit_fast(BINKBITSTREAM* bs) {
+    if (bs->error) return 0;
+    if (bs->bitCount <= 0) return bink_bs_read_bit(bs);
+    int bit = bs->bits & 1;
+    bs->bits >>= 1;
+    bs->bitCount--;
+    bs->totalBitsRead++;
+    return bit;
+}
+
 // Peek at next N bits without consuming
 uint32_t bink_bs_peek_bits(BINKBITSTREAM* bs, int count);
 

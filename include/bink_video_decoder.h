@@ -145,6 +145,7 @@ typedef struct {
     // Grayscale: file encodes only Y; orig ExpandBink Hex-Rays :9119 skips
     // U/V decode when (a13 & 0x20000) (BINKGRAYSCALE).
     int isGrayscale;
+    int keyframe;
 
     // Old frame format (BIKf/BIKg/BIKh markers -> BINKOLDFRAMEFORMAT 0x8000,
     // orig Hex-Rays :14387-14729 ORs it from the MARKER, not the header

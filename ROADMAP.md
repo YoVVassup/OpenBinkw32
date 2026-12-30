@@ -60,6 +60,10 @@ the snapshot and the open items when work lands.
 - Fuzz modes cover the container, bitstream, Huffman, audio coefficients and
   audio decoding. The container fuzzer runs mutants in child processes under
   ASan to isolate caught SEH faults.
+- The bitstream, audio coefficient and audio decode fuzz modes compare the
+  inlined fast bit readers against the slow readers on the same input. The
+  audio modes link a slow-bit-path copy from `tools/fuzz/audio_slow.c` and
+  require identical return values, bitstream state, coefficients and PCM.
 - CI has ASan, clang-cl libFuzzer and Debug fuzz-smoke jobs. The weekly
   `fuzz-campaign.yml` runs a longer ASan campaign and uploads its log as the
   `fuzz-campaign` artifact.
@@ -577,3 +581,15 @@ upsampling** (п. 3.1) и **дизеринг для 16-бит** (п. 3.3).
   читается только при `coeff != 0`; при `coeff == 0` лишний бит съедался.
   Оставлен вариант с отдельным чтением `width` бит и знака только для
   ненулевого коэффициента.
+
+- Общий inlined fast path чтения битов вынесен в
+  `include/bink_bitstream.h` (`bink_bs_read_bits_fast`,
+  `bink_bs_read_bit_fast`) и подключён во всех вызовах `src/` (аудио,
+  Хаффман, DCT/residue, обёртки bitstream); медленные функции оставлены
+  fallback. Размер Win32 Release DLL: 343552 -> 345600 байт (+0.60%).
+  Pinned A/B против сборки с аудио-локальным fast path: ra2 surface 10
+  -2.05%, ra2 surface 0 -1.76%, yuri surface 10 -2.07%. Аудио-выигрыш
+  сохранён (`bench_hotpaths` yuri 113-115 ms/pass, ra2 19.8-20.2 ms/pass).
+  Тесты: 393 (391 passed, 2 skip); `golden_hash` ra2 surface 10, 60 кадров
+  `0xDEEAA4E0B786AC54` совпадает. Подробности — в `docs/benchmarks.md`,
+  раздел "Step 1 continuation: shared bitstream fast path (2026-12-30)".

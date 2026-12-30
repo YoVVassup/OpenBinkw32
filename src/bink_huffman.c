@@ -73,7 +73,7 @@ void bink_huff_init(BINKHUFFCONTEXT* ctx) {
 // ============================================================================
 
 static BINK_NOINLINE uint32_t read_bits(BINKBITSTREAM* bs, int n) {
-    return bink_bs_read_bits(bs, n);
+    return bink_bs_read_bits_fast(bs, n);
 }
 
 // ============================================================================

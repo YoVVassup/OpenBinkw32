@@ -184,6 +184,7 @@ endif()
 set_source_files_properties(
     src/bink_rdft.c
     src/bink_audio.c
+    tools/fuzz/audio_slow.c
     PROPERTIES COMPILE_OPTIONS "$<$<C_COMPILER_ID:MSVC>:/arch:IA32>;$<$<C_COMPILER_ID:Clang>:-msse>"
 )
 # AVX2 intrinsics need the matching target feature under clang-cl; MSVC
@@ -322,7 +323,7 @@ target_link_options(audio_crosscheck PRIVATE /SAFESEH:NO)
 add_executable(fuzz tools/fuzz/fuzz.c tools/fuzz/decode_only.c
                     tools/fuzz/audio_only.c tools/fuzz/audio_decode_fuzz.c
                     tools/fuzz/container_fuzz.c tools/fuzz/bits_fuzz.c
-                    tools/fuzz/coeffs_fuzz.c
+                    tools/fuzz/coeffs_fuzz.c tools/fuzz/audio_slow.c
                     tools/audio_walk.c ${SOURCES})
 target_include_directories(fuzz PRIVATE include tools)
 target_compile_definitions(fuzz PRIVATE

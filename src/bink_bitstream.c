@@ -506,7 +506,7 @@ uint32_t bink_bs_peek_bits(BINKBITSTREAM* bs, int count) {
     int savedTotalRead = bs->totalBitsRead;
     int savedError = bs->error;
 
-    uint32_t result = bink_bs_read_bits(bs, count);
+    uint32_t result = bink_bs_read_bits_fast(bs, count);
 
     bs->bits = savedBits;
     bs->bitCount = savedCount;
@@ -519,20 +519,23 @@ uint32_t bink_bs_peek_bits(BINKBITSTREAM* bs, int count) {
 }
 
 void bink_bs_skip(BINKBITSTREAM* bs, int count) {
-    bink_bs_read_bits(bs, count);
+    bink_bs_read_bits_fast(bs, count);
 }
 
 int32_t bink_bs_read_signed(BINKBITSTREAM* bs, int count) {
-    uint32_t val = bink_bs_read_bits(bs, count);
-    // Sign extend
-    if (val & (1 << (count - 1))) {
-        val |= ~((1u << count) - 1);
+    uint32_t val;
+    if (count <= 0) return 0;
+    if (count > 32) count = 32;
+    val = bink_bs_read_bits_fast(bs, count);
+    // Sign extend; a 32-bit read already has the sign in bit 31.
+    if (count < 32 && (val & (1u << (count - 1)))) {
+        val |= ~((1u << count) - 1u);
     }
     return (int32_t)val;
 }
 
 uint8_t bink_bs_read_byte(BINKBITSTREAM* bs) {
-    return (uint8_t)bink_bs_read_bits(bs, 8);
+    return (uint8_t)bink_bs_read_bits_fast(bs, 8);
 }
 
 uint16_t bink_bs_read_u16(BINKBITSTREAM* bs) {

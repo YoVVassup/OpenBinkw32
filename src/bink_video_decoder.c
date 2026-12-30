@@ -635,7 +635,7 @@ static inline int bs_getbit(BINKBITSTREAM* bs) {
             return (int)(val & 1);
         }
     }
-    return bink_bs_read_bit(bs);
+    return bink_bs_read_bit_fast(bs);
 }
 
 static inline uint32_t bs_getbits(BINKBITSTREAM* bs, int count) {
@@ -664,7 +664,7 @@ static inline uint32_t bs_getbits(BINKBITSTREAM* bs, int count) {
             return res;
         }
     }
-    return bink_bs_read_bits(bs, count);
+    return bink_bs_read_bits_fast(bs, count);
 }
 
 // ============================================================================
@@ -1273,8 +1273,8 @@ static inline int get_huff(BINKBITSTREAM* bs, BinkBundle* b) {
 
 #define DCT_LOAD() (_dctBits = bs->bits, _dctCount = bs->bitCount,                     _dctTotal = bs->totalBitsRead, _dctErr = bs->error)
 #define DCT_SYNC() (bs->bits = _dctBits, bs->bitCount = _dctCount,                     bs->totalBitsRead = _dctTotal, bs->error = _dctErr)
-#define DCT_BIT() (_dctErr ? 0 : (_dctCount > 0 ?     (_dctOld = (int)(_dctBits & 1), _dctBits >>= 1, _dctCount--, _dctTotal++, _dctOld) :     (bs->bufferRemaining >= 4 && bs->buffer ?      (memcpy(&_dctBits, bs->buffer, 4), bs->buffer += 4, bs->bufferRemaining -= 4,       _dctOld = (int)(_dctBits & 1), _dctBits >>= 1, _dctCount = 31, _dctTotal++, _dctOld) :      (DCT_SYNC(), _dctOld = bink_bs_read_bit(bs), DCT_LOAD(), _dctOld))))
-#define DCT_BITS(n) (_dctErr || (n) <= 0 ? 0 :     (_dctCount >= (n) ?      (_dctW = _dctBits & ((1u << (n)) - 1), _dctBits >>= (n), _dctCount -= (n),       _dctTotal += (n), _dctW) :      (_dctCount == 0 && bs->bufferRemaining >= 4 && bs->buffer ?       (memcpy(&_dctBits, bs->buffer, 4), bs->buffer += 4, bs->bufferRemaining -= 4,        _dctW = _dctBits & ((1u << (n)) - 1), _dctBits >>= (n), _dctCount = 32 - (n),        _dctTotal += (n), _dctW) :       (DCT_SYNC(), _dctW = bink_bs_read_bits(bs, (n)), DCT_LOAD(), _dctW))))
+#define DCT_BIT() (_dctErr ? 0 : (_dctCount > 0 ?     (_dctOld = (int)(_dctBits & 1), _dctBits >>= 1, _dctCount--, _dctTotal++, _dctOld) :     (bs->bufferRemaining >= 4 && bs->buffer ?      (memcpy(&_dctBits, bs->buffer, 4), bs->buffer += 4, bs->bufferRemaining -= 4,       _dctOld = (int)(_dctBits & 1), _dctBits >>= 1, _dctCount = 31, _dctTotal++, _dctOld) :      (DCT_SYNC(), _dctOld = bink_bs_read_bit_fast(bs), DCT_LOAD(), _dctOld))))
+#define DCT_BITS(n) (_dctErr || (n) <= 0 ? 0 :     (_dctCount >= (n) ?      (_dctW = _dctBits & ((1u << (n)) - 1), _dctBits >>= (n), _dctCount -= (n),       _dctTotal += (n), _dctW) :      (_dctCount == 0 && bs->bufferRemaining >= 4 && bs->buffer ?       (memcpy(&_dctBits, bs->buffer, 4), bs->buffer += 4, bs->bufferRemaining -= 4,        _dctW = _dctBits & ((1u << (n)) - 1), _dctBits >>= (n), _dctCount = 32 - (n),        _dctTotal += (n), _dctW) :       (DCT_SYNC(), _dctW = bink_bs_read_bits_fast(bs, (n)), DCT_LOAD(), _dctW))))
 
 static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t block[64],
                             const uint8_t* scan, int* coef_count_,
@@ -1961,12 +1961,12 @@ static BINK_NOINLINE void bink_idct_add(uint8_t* dst, int stride, int32_t block[
                     _rTotal = bs->totalBitsRead, _rErr = bs->error)
 #define RES_BIT() (_rErr ? 0 : (_rCount > 0 ? \
     (_rOld = (int)(_rBits & 1), _rBits >>= 1, _rCount--, _rTotal++, _rOld) : \
-    (RES_SYNC(), _rOld = bink_bs_read_bit(bs), RES_LOAD(), _rOld)))
+    (RES_SYNC(), _rOld = bink_bs_read_bit_fast(bs), RES_LOAD(), _rOld)))
 #define RES_BITS(n) (_rErr || (n) <= 0 ? 0 : \
     (_rCount >= (n) ? \
      (_rW = _rBits & ((1u << (n)) - 1), _rBits >>= (n), _rCount -= (n), \
       _rTotal += (n), _rW) : \
-     (RES_SYNC(), _rW = bink_bs_read_bits(bs, (n)), RES_LOAD(), _rW)))
+     (RES_SYNC(), _rW = bink_bs_read_bits_fast(bs, (n)), RES_LOAD(), _rW)))
 
 static int read_residue(BINKBITSTREAM* bs, int16_t block[64], int masks_count) {
     uint32_t _rBits = bs->bits;
@@ -2315,6 +2315,23 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
     int bw = isChroma ? ((dec->width + 15) >> 4) : ((dec->width + 7) >> 3);
     int bh = isChroma ? ((dec->height + 15) >> 4) : ((dec->height + 7) >> 3);
 
+    int seenNonSkip = 0;
+    int canDefer = 1;
+    int pendCount = 0;
+    int maxBlocks = bw * bh;
+    uint8_t** pendDst = NULL;
+    uint8_t** pendSrc = NULL;
+    if (maxBlocks > 0) {
+        pendDst = (uint8_t**)malloc((size_t)maxBlocks * sizeof(uint8_t*));
+        pendSrc = (uint8_t**)malloc((size_t)maxBlocks * sizeof(uint8_t*));
+        if (!pendDst || !pendSrc) {
+            free((void*)pendDst); free((void*)pendSrc);
+            pendDst = NULL; pendSrc = NULL; canDefer = 0;
+        }
+    } else {
+        canDefer = 0;
+    }
+
     bink_log_init();
     dec->active_bs = bs;
     memset(block, 0, sizeof(block));
@@ -2326,7 +2343,7 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
         if ((ret = read_bundle(bs, &dec->bundle[i], i, dec)) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
             BINK_LOG( "  read_bundle FAILED: bundle=%d ret=%d pos=%d bits_left=%d\n", i, ret, bink_bs_bits_read(bs), bink_bs_bits_left(bs));
             BINK_FFLUSH();
-            return ret;
+            goto cleanup;
         }
     }
 
@@ -2346,32 +2363,32 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
         {
         int _b0 = g_binkLog ? bink_bs_bits_read(bs) : 0;
         if ((ret = read_block_types(bs, &dec->bundle[BINK_SRC_BLOCK_TYPES])) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
-            BINK_LOG( "  row %d BT FAIL pos=%d bits_left=%d\n", by, _b0, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
+            BINK_LOG( "  row %d BT FAIL pos=%d bits_left=%d\n", by, _b0, bink_bs_bits_left(bs)); BINK_FFLUSH(); goto cleanup; }
         int _b1 = g_binkLog ? bink_bs_bits_read(bs) : 0;
         if ((ret = read_block_types(bs, &dec->bundle[BINK_SRC_SUB_BLOCK_TYPES])) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
-            BINK_LOG( "  row %d SBT FAIL pos=%d bits_left=%d\n", by, _b1, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
+            BINK_LOG( "  row %d SBT FAIL pos=%d bits_left=%d\n", by, _b1, bink_bs_bits_left(bs)); BINK_FFLUSH(); goto cleanup; }
         int _b2 = g_binkLog ? bink_bs_bits_read(bs) : 0;
         if ((ret = read_colors(bs, &dec->bundle[BINK_SRC_COLORS], dec)) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
             BINK_LOG( "  row %d CLR FAIL pos=%d bits_left=%d\n", by, _b2, bink_bs_bits_left(bs)); BINK_FFLUSH();
-            return ret; }
+            goto cleanup; }
         int _b3 = g_binkLog ? bink_bs_bits_read(bs) : 0;
         if ((ret = read_patterns(bs, &dec->bundle[BINK_SRC_PATTERN])) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
-            BINK_LOG( "  row %d PAT FAIL pos=%d bits_left=%d\n", by, _b3, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
+            BINK_LOG( "  row %d PAT FAIL pos=%d bits_left=%d\n", by, _b3, bink_bs_bits_left(bs)); BINK_FFLUSH(); goto cleanup; }
         int _b4 = g_binkLog ? bink_bs_bits_read(bs) : 0;
         if ((ret = read_motion_values(bs, &dec->bundle[BINK_SRC_X_OFF])) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
-            BINK_LOG( "  row %d X_OFF FAIL pos=%d bits_left=%d\n", by, _b4, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
+            BINK_LOG( "  row %d X_OFF FAIL pos=%d bits_left=%d\n", by, _b4, bink_bs_bits_left(bs)); BINK_FFLUSH(); goto cleanup; }
         int _b5 = g_binkLog ? bink_bs_bits_read(bs) : 0;
         if ((ret = read_motion_values(bs, &dec->bundle[BINK_SRC_Y_OFF])) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
-            BINK_LOG( "  row %d Y_OFF FAIL pos=%d bits_left=%d\n", by, _b5, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
+            BINK_LOG( "  row %d Y_OFF FAIL pos=%d bits_left=%d\n", by, _b5, bink_bs_bits_left(bs)); BINK_FFLUSH(); goto cleanup; }
         int _b6 = g_binkLog ? bink_bs_bits_read(bs) : 0;
         if ((ret = read_dcs(bs, &dec->bundle[BINK_SRC_INTRA_DC], DC_START_BITS, 0)) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
-            BINK_LOG( "  row %d IDC FAIL pos=%d bits_left=%d\n", by, _b6, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
+            BINK_LOG( "  row %d IDC FAIL pos=%d bits_left=%d\n", by, _b6, bink_bs_bits_left(bs)); BINK_FFLUSH(); goto cleanup; }
         int _b7 = g_binkLog ? bink_bs_bits_read(bs) : 0;
         if ((ret = read_dcs(bs, &dec->bundle[BINK_SRC_INTER_DC], DC_START_BITS, 1)) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
-            BINK_LOG( "  row %d IEDC FAIL pos=%d bits_left=%d\n", by, _b7, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
+            BINK_LOG( "  row %d IEDC FAIL pos=%d bits_left=%d\n", by, _b7, bink_bs_bits_left(bs)); BINK_FFLUSH(); goto cleanup; }
         int _b8 = g_binkLog ? bink_bs_bits_read(bs) : 0;
         if ((ret = read_runs(bs, &dec->bundle[BINK_SRC_RUN])) < 0) {  // NOLINT(bugprone-assignment-in-if-condition)
-            BINK_LOG( "  row %d RUN FAIL pos=%d bits_left=%d\n", by, _b8, bink_bs_bits_left(bs)); BINK_FFLUSH(); return ret; }
+            BINK_LOG( "  row %d RUN FAIL pos=%d bits_left=%d\n", by, _b8, bink_bs_bits_left(bs)); BINK_FFLUSH(); goto cleanup; }
         }
         if (g_binkLog) {
             BinkBundle* tb = &dec->bundle[BINK_SRC_BLOCK_TYPES];
@@ -2388,6 +2405,14 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
             int _bx0 = bx, _t0;
             blk = get_value(dec, BINK_SRC_BLOCK_TYPES);
             _t0 = blk;
+            if (blk != BINK_SKIP) {
+                if (pendCount > 0) {
+                    for (i = 0; i < pendCount; i++)
+                        copy_block8(pendDst[i], pendSrc[i], stride);
+                    pendCount = 0;
+                }
+                seenNonSkip = 1;
+            }
 
             // 16x16 block type on odd line means part of already decoded block
             if (((by & 1) || (bx & 1)) && blk == BINK_SCALED) {
@@ -2397,29 +2422,75 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                 continue;
             }
 
-            if (!row_dst) { BINK_LOG( "  CRASH PREVENTED: null row_dst!\n"); BINK_FFLUSH(); return -1; }
+            if (!row_dst) { BINK_LOG( "  CRASH PREVENTED: null row_dst!\n"); BINK_FFLUSH(); ret = -1; goto cleanup; }
             int markBlk = blk, markBx = bx, markBy = by;
             switch (blk) {
             case BINK_SKIP:
                 if (prev) {
-                    BinkBundle* bt = &dec->bundle[BINK_SRC_BLOCK_TYPES];
-                    const uint8_t* p = bt->cur_ptr;
-                    const uint8_t* end = bt->cur_dec < bt->data_end ? bt->cur_dec : bt->data_end;
-                    int run = 0;
-                    /* Only start the check at a run start. */
-                    if ((bx == 0 || p[-2] != BINK_SKIP) && p + 8 <= end) {
-                        uint64_t pat = 0x0101010101010101ULL * (uint64_t)(unsigned)BINK_SKIP;
-                        uint64_t w0;
-                        memcpy(&w0, p, 8);
-                        if (w0 == pat)
-                            run = copy_skip_blocks(bt, row_dst, row_prev, stride, bx, bw);
-                    }
-                    if (run) {
-                        bx += run - 1;
-                        row_dst += (run - 1) * 8;
-                        row_prev += (run - 1) * 8;
+                    if (!canDefer || seenNonSkip) {
+                        BinkBundle* bt = &dec->bundle[BINK_SRC_BLOCK_TYPES];
+                        const uint8_t* p = bt->cur_ptr;
+                        const uint8_t* end = bt->cur_dec < bt->data_end ? bt->cur_dec : bt->data_end;
+                        int run = 0;
+                        /* Only start the check at a run start. */
+                        if ((bx == 0 || p[-2] != BINK_SKIP) && p + 8 <= end) {
+                            uint64_t pat = 0x0101010101010101ULL * (uint64_t)(unsigned)BINK_SKIP;
+                            uint64_t w0;
+                            memcpy(&w0, p, 8);
+                            if (w0 == pat)
+                                run = copy_skip_blocks(bt, row_dst, row_prev, stride, bx, bw);
+                        }
+                        if (run) {
+                            bx += run - 1;
+                            row_dst += (run - 1) * 8;
+                            row_prev += (run - 1) * 8;
+                        } else {
+                            copy_block8(row_dst, row_prev, stride);
+                        }
                     } else {
-                        copy_block8(row_dst, row_prev, stride);
+                        BinkBundle* bt = &dec->bundle[BINK_SRC_BLOCK_TYPES];
+                        const uint8_t* p = bt->cur_ptr;
+                        const uint8_t* end = bt->cur_dec < bt->data_end ? bt->cur_dec : bt->data_end;
+                        int run = 0;
+                        if ((bx == 0 || p[-2] != BINK_SKIP) && p + 8 <= end) {
+                            uint64_t pat = 0x0101010101010101ULL * (uint64_t)(unsigned)BINK_SKIP;
+                            uint64_t w0;
+                            memcpy(&w0, p, 8);
+                            if (w0 == pat) {
+                                const uint8_t* pp = p;
+                                const uint8_t* ee = end;
+                                int maxrun = bw - bx;
+                                int avail = (int)(ee - pp);
+                                if (maxrun > avail) maxrun = avail;
+                                run = 1;
+                                while (run + 8 <= maxrun) {
+                                    uint64_t w; memcpy(&w, pp + run - 1, 8);
+                                    if (w != 0) break;
+                                    run += 8;
+                                }
+                                while (run < maxrun && pp[run - 1] == BINK_SKIP)
+                                    run++;
+                                for (i = 0; i < run; i++) {
+                                    if (pendCount < maxBlocks) {
+                                        pendDst[pendCount] = row_dst + i * 8;
+                                        pendSrc[pendCount] = row_prev + i * 8;
+                                        pendCount++;
+                                    }
+                                }
+                                bt->cur_ptr += run - 1;
+                            }
+                        }
+                        if (run) {
+                            bx += run - 1;
+                            row_dst += (run - 1) * 8;
+                            row_prev += (run - 1) * 8;
+                        } else {
+                            if (pendCount < maxBlocks) {
+                                pendDst[pendCount] = row_dst;
+                                pendSrc[pendCount] = row_prev;
+                                pendCount++;
+                            }
+                        }
                     }
                 }
                 break;
@@ -2438,7 +2509,7 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                     do {
                         int run = get_value(dec, BINK_SRC_RUN) + 1;
                         i += run;
-                        if (i > 64) return -1;
+                        if (i > 64) { ret = -1; goto cleanup; }
                         if (bs_getbit(bs)) {
                             v = get_value(dec, BINK_SRC_COLORS);
                             for (j = 0; j < run; j++)
@@ -2457,7 +2528,7 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                     memset(dctblock, 0, sizeof(dctblock));
                     dctblock[0] = get_value(dec, BINK_SRC_INTRA_DC);
                     if ((quant_idx = read_dct_coeffs(dec, bs, dctblock, bink_scan, &coef_count, coef_idx, -1)) < 0)  // NOLINT(bugprone-assignment-in-if-condition)
-                        return quant_idx;
+                        { ret = quant_idx; goto cleanup; }
                     unquantize_dct_coeffs(dctblock, intra_quant[quant_idx], coef_count, coef_idx, bink_scan);
                     bink_idct_put(ublock, 8, dctblock);
                     break;
@@ -2555,7 +2626,7 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                 memset(dctblock, 0, sizeof(dctblock));
                 dctblock[0] = get_value(dec, BINK_SRC_INTRA_DC);
                 if ((quant_idx = read_dct_coeffs(dec, bs, dctblock, bink_scan, &coef_count, coef_idx, -1)) < 0)  // NOLINT(bugprone-assignment-in-if-condition)
-                    return quant_idx;
+                    { ret = quant_idx; goto cleanup; }
                 unquantize_dct_coeffs(dctblock, intra_quant[quant_idx], coef_count, coef_idx, bink_scan);
                 bink_idct_put(row_dst, stride, dctblock);
                 break;
@@ -2575,7 +2646,7 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                 memset(dctblock, 0, sizeof(dctblock));
                 dctblock[0] = get_value(dec, BINK_SRC_INTER_DC);
                 if ((quant_idx = read_dct_coeffs(dec, bs, dctblock, bink_scan, &coef_count, coef_idx, -1)) < 0)  // NOLINT(bugprone-assignment-in-if-condition)
-                    return quant_idx;
+                    { ret = quant_idx; goto cleanup; }
                 unquantize_dct_coeffs(dctblock, inter_quant[quant_idx], coef_count, coef_idx, bink_scan);
                 bink_idct_add(row_dst, stride, dctblock);
                 break;
@@ -2637,7 +2708,28 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
         }
     }
 
-    return 0;
+    if (pendCount > 0) {
+        if (!seenNonSkip && !dec->keyframe && prev && prev != dst) {
+            if (dst == dec->yPlane && prev == dec->refY) {
+                uint8_t* tmp = dec->yPlane; dec->yPlane = dec->refY; dec->refY = tmp;
+            } else if (dst == dec->uPlane && prev == dec->refU) {
+                uint8_t* tmp = dec->uPlane; dec->uPlane = dec->refU; dec->refU = tmp;
+            } else if (dst == dec->vPlane && prev == dec->refV) {
+                uint8_t* tmp = dec->vPlane; dec->vPlane = dec->refV; dec->refV = tmp;
+            } else if (dst == dec->aPlane && prev == dec->refA) {
+                uint8_t* tmp = dec->aPlane; dec->aPlane = dec->refA; dec->refA = tmp;
+            }
+        } else {
+            for (i = 0; i < pendCount; i++)
+                copy_block8(pendDst[i], pendSrc[i], stride);
+        }
+    }
+    ret = 0;
+cleanup:
+    free((void*)pendDst);
+    free((void*)pendSrc);
+
+    return ret;
 }
 
 // ============================================================================
@@ -2818,6 +2910,7 @@ static BINK_NOINLINE void bs_seek_abs(BINKBITSTREAM* bs, uint8_t* frameStart, in
 
 int bink_video_decoder_decode_frame(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int keyframe) {
     if (!dec || !bs) return 0;
+    dec->keyframe = keyframe;
 
     int plane_idx;
     uint8_t* frameStart = bs->buffer;
