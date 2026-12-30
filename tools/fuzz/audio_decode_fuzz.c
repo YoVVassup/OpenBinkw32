@@ -24,7 +24,6 @@ static unsigned rnd_state;
 static unsigned rnd(void) { rnd_state = rnd_state * 1103515245u + 12345u; return (rnd_state >> 16) & 0x7fffu; }
 
 static int check_state(BINKAUDIO* fast, BINKAUDIO* slow,
-                       const unsigned char* buf, int size,
                        int iter, int packet, int rf, int rs) {
     int emitChannels;
     int ch;
@@ -33,9 +32,9 @@ static int check_state(BINKAUDIO* fast, BINKAUDIO* slow,
         memcmp(fast->prevS16, slow->prevS16,
                (size_t)BINK_AUDIO_MAX_CHANNELS * (size_t)fast->overlapLen *
                sizeof(int16_t)) != 0) {
-        printf("fuzz-audio-decode: fast/slow mismatch iter=%d packet=%d size=%d"
+        printf("fuzz-audio-decode: fast/slow mismatch iter=%d packet=%d"
                " sr=%d ch=%d dct=%d ret=%d/%d accLen=%d/%d first=%d/%d\n",
-               iter, packet, size, fast->sampleRate, fast->channels, fast->useDct,
+               iter, packet, fast->sampleRate, fast->channels, fast->useDct,
                rf, rs, fast->accLen, slow->accLen, fast->first, slow->first);
         return 1;
     }
@@ -44,8 +43,8 @@ static int check_state(BINKAUDIO* fast, BINKAUDIO* slow,
                (size_t)(fast->frameLen + 2) * sizeof(float)) != 0) {
         int i;
         printf("fuzz-audio-decode: fast/slow coeff mismatch iter=%d packet=%d"
-               " size=%d sr=%d ch=%d dct=%d\n",
-               iter, packet, size, fast->sampleRate, fast->channels, fast->useDct);
+               " sr=%d ch=%d dct=%d\n",
+               iter, packet, fast->sampleRate, fast->channels, fast->useDct);
         for (i = 0; i < fast->frameLen + 2; i++) {
             unsigned uf, us;
             memcpy(&uf, &fast->coeffs[i], sizeof(uf));
@@ -62,12 +61,23 @@ static int check_state(BINKAUDIO* fast, BINKAUDIO* slow,
         ? 2 : (fast->useDct ? fast->channels : 1);
     for (ch = 0; ch < emitChannels; ch++) {
         size_t bytes = (size_t)fast->accLen * sizeof(float);
-        if (fast->acc[ch] == NULL || slow->acc[ch] == NULL) continue;
+        if (fast->acc[ch] == NULL || slow->acc[ch] == NULL) {
+            if (fast->acc[ch] != slow->acc[ch]) {
+                printf("fuzz-audio-decode: fast/slow acc/null mismatch iter=%d"
+                       " packet=%d sr=%d ch=%d dct=%d accLen=%d ch=%d"
+                       " null=%d/%d\n",
+                       iter, packet, fast->sampleRate, fast->channels, fast->useDct,
+                       fast->accLen, ch,
+                       fast->acc[ch] == NULL, slow->acc[ch] == NULL);
+                return 1;
+            }
+            continue;
+        }
         if (memcmp(fast->acc[ch], slow->acc[ch], bytes) != 0) {
             int i;
             printf("fuzz-audio-decode: fast/slow PCM mismatch iter=%d packet=%d"
-                   " size=%d sr=%d ch=%d dct=%d accLen=%d ch=%d\n",
-                   iter, packet, size, fast->sampleRate, fast->channels, fast->useDct,
+                   " sr=%d ch=%d dct=%d accLen=%d ch=%d\n",
+                   iter, packet, fast->sampleRate, fast->channels, fast->useDct,
                    fast->accLen, ch);
             for (i = 0; i < fast->accLen; i++) {
                 unsigned uf, us;
@@ -115,7 +125,7 @@ int fuzz_audio_decode(int iters, unsigned seed) {
                 for (j = 0; j < sz; j++) buf[j] = 0;
                 rf = bink_audio_decode(&fast, buf, sz);
                 rs = bink_audio_decode_slow(&slow, buf, sz);
-                if (check_state(&fast, &slow, buf, sz, i, packet++, rf, rs)) {
+                if (check_state(&fast, &slow, i, packet++, rf, rs)) {
                     bink_audio_free(&fast);
                     bink_audio_free_slow(&slow);
                     return 1;
@@ -127,7 +137,7 @@ int fuzz_audio_decode(int iters, unsigned seed) {
                 for (j = 0; j < sz; j++) buf[j] = (unsigned char)(rnd() & 0xff);
                 rf = bink_audio_decode(&fast, buf, sz);
                 rs = bink_audio_decode_slow(&slow, buf, sz);
-                if (check_state(&fast, &slow, buf, sz, i, packet++, rf, rs)) {
+                if (check_state(&fast, &slow, i, packet++, rf, rs)) {
                     bink_audio_free(&fast);
                     bink_audio_free_slow(&slow);
                     return 1;

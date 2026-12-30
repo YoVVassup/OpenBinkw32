@@ -64,6 +64,17 @@ static void reader_pass(unsigned char* buf, unsigned size) {
     bink_bs_bits_read(&bs);
 }
 
+/* Slow signed read used as the reference for bink_bs_read_signed. */
+static int32_t read_signed_slow(BINKBITSTREAM* bs, int count) {
+    uint32_t val;
+    if (count <= 0) return 0;
+    if (count > 32) count = 32;
+    val = bink_bs_read_bits(bs, count);
+    if (count < 32 && (val & (1u << (count - 1))))
+        val |= ~((1u << count) - 1u);
+    return (int32_t)val;
+}
+
 /* Differential check: same bytes and state, fast inline helpers vs slow
    functions. Audio reads mostly 5/23-bit fields, 8-bit quantizers, 4-bit
    widths and single sign bits; the random tail covers all 1..32-bit counts,
@@ -83,7 +94,8 @@ static int fastpath_pass(const unsigned char* buf, unsigned size, int iter) {
 
     for (step = 0; step < 96; step++) {
         uint32_t rf, rs;
-        if (rnd() & 1u) {
+        unsigned op = rnd() % 3u;
+        if (op == 0) {
             rf = (uint32_t)bink_bs_read_bit_fast(&f);
             rs = (uint32_t)bink_bs_read_bit(&s);
         } else {
@@ -91,8 +103,13 @@ static int fastpath_pass(const unsigned char* buf, unsigned size, int iter) {
             int count = (rnd() & 1u)
                 ? audio_counts[rnd() % (sizeof(audio_counts) / sizeof(audio_counts[0]))]
                 : 1 + (int)(rnd() % 32u);
-            rf = bink_bs_read_bits_fast(&f, count);
-            rs = bink_bs_read_bits(&s, count);
+            if (op == 1) {
+                rf = bink_bs_read_bits_fast(&f, count);
+                rs = bink_bs_read_bits(&s, count);
+            } else {
+                rf = (uint32_t)bink_bs_read_signed(&f, count);
+                rs = (uint32_t)read_signed_slow(&s, count);
+            }
         }
         if (rf != rs || memcmp(&f, &s, sizeof(f)) != 0) {
             printf("fuzz-bits: fast/slow mismatch at iteration %d step %d"

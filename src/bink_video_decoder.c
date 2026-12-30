@@ -2267,10 +2267,10 @@ static __forceinline void copy_skip_run(uint8_t* dst, const uint8_t* src, int st
         memcpy(dst + row * stride, src + row * stride, (size_t)width);
 }
 
-// copy_skip_blocks — copy a long SKIP run (>= 9 blocks; the caller checked
-// the next 8 block-type bytes). Scans the run once and uses one wide copy
-// per row. Kept out of line to keep the decode loop's register use low.
-static BINK_NOINLINE int copy_skip_blocks(BinkBundle* bt, uint8_t* dst, const uint8_t* src, int stride, int bx, int bw) {
+// scan_skip_run — scan a long SKIP run (>= 9 blocks; the caller checked the
+// next 8 block-type bytes) and advance the bundle cursor. Kept out of line to
+// keep the decode loop's register use low.
+static BINK_NOINLINE int scan_skip_run(BinkBundle* bt, int bx, int bw) {
     const uint8_t* p = bt->cur_ptr;
     const uint8_t* end = bt->cur_dec < bt->data_end ? bt->cur_dec : bt->data_end;
     int maxrun = bw - bx;
@@ -2290,8 +2290,14 @@ static BINK_NOINLINE int copy_skip_blocks(BinkBundle* bt, uint8_t* dst, const ui
     }
     while (run < maxrun && p[run - 1] == BINK_SKIP)
         run++;
-    copy_skip_run(dst, src, stride, run);
     bt->cur_ptr += run - 1;
+    return run;
+}
+
+// copy_skip_blocks — copy a long SKIP run with one wide copy per row.
+static BINK_NOINLINE int copy_skip_blocks(BinkBundle* bt, uint8_t* dst, const uint8_t* src, int stride, int bx, int bw) {
+    int run = scan_skip_run(bt, bx, bw);
+    copy_skip_run(dst, src, stride, run);
     return run;
 }
 
@@ -2457,19 +2463,7 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                             uint64_t w0;
                             memcpy(&w0, p, 8);
                             if (w0 == pat) {
-                                const uint8_t* pp = p;
-                                const uint8_t* ee = end;
-                                int maxrun = bw - bx;
-                                int avail = (int)(ee - pp);
-                                if (maxrun > avail) maxrun = avail;
-                                run = 1;
-                                while (run + 8 <= maxrun) {
-                                    uint64_t w; memcpy(&w, pp + run - 1, 8);
-                                    if (w != 0) break;
-                                    run += 8;
-                                }
-                                while (run < maxrun && pp[run - 1] == BINK_SKIP)
-                                    run++;
+                                run = scan_skip_run(bt, bx, bw);
                                 for (i = 0; i < run; i++) {
                                     if (pendCount < maxBlocks) {
                                         pendDst[pendCount] = row_dst + i * 8;
@@ -2477,7 +2471,6 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
                                         pendCount++;
                                     }
                                 }
-                                bt->cur_ptr += run - 1;
                             }
                         }
                         if (run) {

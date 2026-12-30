@@ -1252,9 +1252,13 @@ AVX2, one CPU at high priority, alternating pairs):
 Audio static `bench_hotpaths`, two runs per DLL: `yuri_movie.bik` was
 113.800/112.964 ms per pass with the audio-local helpers and 115.379/113.334 ms
 with the shared helpers; `ra2.bik` was 20.740/22.289 ms and 20.180/19.770 ms.
-The audio gain is kept, with no clear regression.
+These runs do not show a clear regression from sharing the helpers: `yuri_movie.bik`
+was slightly slower with the shared helpers, and the `ra2.bik` results were mixed.
 
 Correctness: `openbinkw32_tests` ran 393 tests: 391 passed, 2 pre-existing skips.
 `golden_hash` on `ra2.bik` surface 10, 60 frames gave
 `0xDEEAA4E0B786AC54` for both the prior and shared-helper DLLs.
 
+Final verification: `clang-tidy` on `src/*.c` exited 0. The ASan fuzz modes with
+the CI seeds also exited 0 with no sanitizer findings: `--fuzz-bits 500 0xB17F00D`,
+`--fuzz-audio-coeffs 10 0xC0EF001`, and `--fuzz-audio-decode 5 0xB1A5`.
