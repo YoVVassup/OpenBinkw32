@@ -2405,13 +2405,18 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
         }
         uint8_t* row_dst  = dst  + 8 * by * stride;
         uint8_t* row_prev = (prev ? prev : dst) + 8 * by * stride;
+        int dirtyCy = isChroma ? by : (by >> 1);
+        uint8_t* dirtyRow0 = (dirtyMap && dirtyCy < dirtyRows)
+            ? dirtyMap + dirtyCy * dirtyStride : NULL;
+        uint8_t* dirtyRow1 = (dirtyMap && isChroma && dirtyCy + 1 < dirtyRows)
+            ? dirtyMap + (dirtyCy + 1) * dirtyStride : NULL;
 
         for (bx = 0; bx < bw; bx++, row_dst += 8, row_prev += 8) {
             int _bp0 = g_binkLog ? bink_bs_bits_read(bs) : 0;
             int _bx0 = bx, _t0;
             blk = get_value(dec, BINK_SRC_BLOCK_TYPES);
             _t0 = blk;
-            if (blk != BINK_SKIP) {
+            if (!seenNonSkip && blk != BINK_SKIP) {
                 if (pendCount > 0) {
                     for (i = 0; i < pendCount; i++)
                         copy_block8(pendDst[i], pendSrc[i], stride);
@@ -2421,7 +2426,7 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
             }
 
             // 16x16 block type on odd line means part of already decoded block
-            if (((by & 1) || (bx & 1)) && blk == BINK_SCALED) {
+            if (blk == BINK_SCALED && ((by & 1) || (bx & 1))) {
                 bx++;
                 row_dst  += 8;
                 row_prev += 8;
@@ -2429,7 +2434,8 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
             }
 
             if (!row_dst) { BINK_LOG( "  CRASH PREVENTED: null row_dst!\n"); BINK_FFLUSH(); ret = -1; goto cleanup; }
-            int markBlk = blk, markBx = bx, markBy = by;
+            int markBlk = blk;
+            int markCx = isChroma ? bx : (bx >> 1);
             switch (blk) {
             case BINK_SKIP:
                 if (prev) {
@@ -2686,15 +2692,18 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
             // dual-marks (bx, bx+1) on each of the two rows -> 4 cells.
             // Unknown types (blk > 9) hit orig's `cmp ecx,9 / ja 10002F66`
             // default: no pixel write, no map store -> unmarked.
-            if (markBlk != BINK_SKIP && markBlk <= BINK_RAW && dirtyMap) {
-                int cx = isChroma ? markBx : (markBx >> 1);
-                int cy = isChroma ? markBy : (markBy >> 1);
-                int span = (isChroma && markBlk == BINK_SCALED) ? 2 : 1;
-                for (int dy = 0; dy < span; dy++) {
-                    for (int dx = 0; dx < span; dx++) {
-                        int nx = cx + dx, ny = cy + dy;
-                        if (nx < dirtyStride && ny < dirtyRows)
-                            dirtyMap[ny * dirtyStride + nx] = 1;
+            if (markBlk != BINK_SKIP && markBlk <= BINK_RAW && dirtyRow0) {
+                int span2 = isChroma && markBlk == BINK_SCALED;
+                if (markCx < dirtyStride)
+                    dirtyRow0[markCx] = 1;
+                if (span2) {
+                    if (markCx + 1 < dirtyStride)
+                        dirtyRow0[markCx + 1] = 1;
+                    if (dirtyRow1) {
+                        if (markCx < dirtyStride)
+                            dirtyRow1[markCx] = 1;
+                        if (markCx + 1 < dirtyStride)
+                            dirtyRow1[markCx + 1] = 1;
                     }
                 }
             }

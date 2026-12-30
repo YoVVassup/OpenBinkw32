@@ -1173,20 +1173,6 @@ Pinned A/B against the prior step 1 DLL (`--nothreadedio`, deblocking off, AVX2,
 
 | Fixture | Frames | Surface | Pairs | Prior median_ms | New median_ms | dMedian |
 |---|---:|---:|---:|---:|---:|---:|
-| tests/fixtures/red_alert_movie.bik | 480 | 0 | 12 | 1.699 | 1.696 | -0.33
-
-### Step 1 continuation: skip-run memcpy and IDCT kernels
-
-Tried three small changes against the prior step 1 DLL, all bit-exact (`golden_hash` unchanged on all checked cases; focused tests 169 passed, 1 pre-existing skip):
-
-- `copy_skip_blocks`: scan eight bytes at a time while they are all `BINK_SKIP` (zero), with a byte tail for the exact end. The old byte-by-byte scan is retained for the tail.
-- `copy_skip_run`: when the plane stride equals the run width, copy the eight rows with one `memcpy` instead of eight calls. This only applies to full-row runs.
-- IDCT AVX2: keep `temp[64]` 32-byte aligned and use aligned loads/stores for it in `bink_idct_col_avx2` and `bink_idct_rows_avx2`.
-
-Pinned A/B against the prior step 1 DLL (`--nothreadedio`, deblocking off, AVX2, pinned CPU, interleaved pairs, 20 pairs for yuri/ra2):
-
-| Fixture | Frames | Surface | Pairs | Prior median_ms | New median_ms | dMedian |
-|---|---:|---:|---:|---:|---:|---:|
 | tests/fixtures/red_alert_movie.bik | 480 | 0 | 12 | 1.699 | 1.696 | -0.33% |
 | tests/fixtures/ra2.bik | 939 | 0 | 20 | 0.484 | 0.462 | -4.79% |
 | third-party/yuri_movie.bik | 1000 | 0 | 20 | 1.885 | 1.868 | -0.57% |
@@ -1262,3 +1248,137 @@ Correctness: `openbinkw32_tests` ran 393 tests: 391 passed, 2 pre-existing skips
 Final verification: `clang-tidy` on `src/*.c` exited 0. The ASan fuzz modes with
 the CI seeds also exited 0 with no sanitizer findings: `--fuzz-bits 500 0xB17F00D`,
 `--fuzz-audio-coeffs 10 0xC0EF001`, and `--fuzz-audio-decode 5 0xB1A5`.
+
+## Decode-plane block-loop cleanup (2026-12-30)
+
+Profile on `third-party/yuri_movie.bik`, 252 frames, surface 0,
+`--nothreadedio`, deblocking off, AVX2, normal Release DLL (WPR/xperf CPU
+sampling): `bink_decode_plane` self time was 27.67% (the inlined
+`copy_block8`/fills/pattern code and the block loop are included), `memcpy`
+16.85%, `read_dct_coeffs` 13.52%, `read_colors` 6.90%. Temporary block
+counters (removed) showed about 2.6 million block iterations for the run:
+`SKIP` runs started 986,068 times, `MOTION` 745,175, `SCALED` 267,498,
+`FILL` 231,556, `INTER` 184,513, `INTRA` 94,295, `RAW` 70,532 and `PATTERN`
+24,715. Most of the body cost is per-block loop/branch work over short skip
+runs and non-skip blocks.
+
+Kept change (`src/bink_video_decoder.c`, two conditions in the block loop):
+
+- Change the first non-skip flush test from `if (blk != BINK_SKIP) { ... }`
+  to `if (!seenNonSkip && blk != BINK_SKIP) { ... }`. Pending deferred SKIP
+  blocks only exist while `seenNonSkip` is false, and once it is true the
+  flush cannot run again. After the first non-skip block, every block takes
+  one `seenNonSkip` test instead of testing the block type, `pendCount` and
+  storing `seenNonSkip = 1` again.
+- Test the block type before the scaled sub-block position:
+  `if (blk == BINK_SCALED && ((by & 1) || (bx & 1)))` instead of
+  `if (((by & 1) || (bx & 1)) && blk == BINK_SCALED)`. Non-SCALED blocks no
+  longer pay the row/column parity checks.
+
+Pinned paired A/B against the prior DLL (`bench_decode`, `--nothreadedio`,
+deblocking off, AVX2, one CPU, high priority, alternating base/new pairs):
+
+| Fixture | Frames | Surface | Pairs | Baseline median_ms | New median_ms | dMedian | Paired median delta | New wins |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `third-party/yuri_movie.bik` | 500 | 0 | 24 | 1.9265 | 1.8695 | -2.96% | -0.0445 ms (-2.31%) | 22/24 |
+| `tests/fixtures/red_alert_movie.bik` | 480 | 0 | 20 | 1.7005 | 1.6820 | -1.09% | -0.0210 ms (-1.23%) | 16/20 |
+| `tests/fixtures/ra2.bik` | 939 | 0 | 20 | 0.4950 | 0.4905 | -0.91% | -0.0030 ms (-0.61%) | 14/20 |
+
+A second yuri check (`looponly` vs HEAD, 20 pairs) gave 18/20 wins, confirming
+the direction. The profile after the change on the same yuri surface 0 case
+(2 runs, 1,008,223 samples) put `bink_decode_plane` at 24.51% (was 27.67%),
+`memcpy` 15.17%, `read_dct_coeffs` 14.57% and `read_colors` 8.53%; the
+run-to-run sample mix varies, so the paired A/B above is the performance
+evidence.
+
+### Dirty-row dirty-map trim
+
+A follow-up trimmed the dirty-map mark path in `bink_decode_plane`. It computes
+`dirtyCy` and row pointers `dirtyRow0`/`dirtyRow1` once per block row (`by`),
+and computes `markCx` before the block switch. A marked block then writes its
+cells directly through the row pointers. This removes per-block `markBy`/`cy`
+work, the `cy * dirtyStride` multiply, and the repeated row-bounds check. Luma
+still marks one cell, chroma `SCALED` still marks the same 2x2 cells using
+`dirtyRow1` for the second row, and `SKIP`/unknown blocks stay unmarked.
+
+Pinned paired A/B against the prior DLL (block-loop cleanup only, same harness,
+alternating pairs, decode-only surface 0):
+
+| Fixture | Frames | Pairs | Baseline median_ms | New median_ms | dMedian | Paired median delta | New wins |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `third-party/yuri_movie.bik` | 500 | 20 | 1.9090 | 1.8960 | -0.68% | -0.0195 ms (-1.02%) | 15/20 |
+| `tests/fixtures/red_alert_movie.bik` | 480 | 20 | 1.6675 | 1.6615 | -0.36% | -0.0200 ms (-1.20%) | 18/20 |
+| `tests/fixtures/ra2.bik` | 939 | 20 | 0.4935 | 0.4880 | -1.11% | -0.0055 ms (-1.11%) | 13/20 |
+| `third-party/yuri_movie.bik` (repeat) | 500 | 20 | 1.8550 | 1.8295 | -1.37% | -0.0270 ms (-1.46%) | 19/20 |
+
+Surface 10 check (decode plus 565 blit), paired A/B against the same
+pre-change DLL:
+
+| Fixture | Frames | Pairs | Baseline median_ms | New median_ms | dMedian | Paired median delta | New wins |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `third-party/yuri_movie.bik` | 500 | 24 | 4.9395 | 4.8870 | -1.06% | -0.0835 ms (-1.69%) | 14/24 |
+| `tests/fixtures/red_alert_movie.bik` | 480 | 20 | 3.0380 | 3.0215 | -0.54% | -0.0180 ms (-0.59%) | 13/20 |
+| `tests/fixtures/ra2.bik` | 939 | 20 | 0.8880 | 0.8645 | -2.65% | -0.0190 ms (-2.14%) | 15/20 |
+
+The dirty-row gain is still visible with blit included, but it is smaller than
+in decode-only mode because blit takes most of the frame time. The ra2 result
+is the clearest; yuri and red_alert win fewer pairs but still show lower paired
+median time.
+
+Correctness for the combined loop/dirty-row build: `golden_hash` matched the
+baseline DLL on all six checked cases (60 frames each, hashes listed below).
+The focused dirty-rect and decode-plane test filter
+(`*Dirty*:*DecodePlane*:*GetRects*:*Rect*`) ran 21 tests: 20 passed, 1
+pre-existing skip (`VideoDecoder.DecodePlaneRunPatternOverrunClampsToLastByte`).
+
+Rejected attempts (none kept):
+
+- Pattern/SCALED RAW rewrite: a 16-entry `pattern_nibble_mask` table with an
+  8-byte row builder for `BINK_PATTERN`/SCALED `BINK_PATTERN`, and a direct
+  64-byte copy for SCALED `BINK_RAW`. Paired A/B against the baseline on 20
+  pairs gave paired median deltas of +0.63% yuri (7/20 wins), +0.49%
+  red_alert (5/20 wins) and +0.60% ra2 (8/20 wins); dropped.
+- Straight-line dirty-map marking (replacing the 1x1/2x2 nested loops) on top
+  of the kept change: +0.32% paired median on yuri (7/20 wins); dropped.
+- Per-block logging trim, full variant: remove `_bx0`/`_t0` and log with
+  `markBx`/`markBlk`, and read `bs->totalBitsRead` directly for `_bp0`. Paired
+  A/B against the loop-cleanup DLL gave +0.42% paired median on yuri
+  (20 pairs, 9/20 wins; the raw median difference was +4.83% because the run
+  had system spikes) and +0.83% on red_alert (20 pairs, 4/20 wins); dropped.
+- Per-block logging trim, narrow variant: keep the conditional `_bp0` read
+  and only remove `_bx0`/`_t0` in favor of `markBx`/`markBlk`. Paired A/B
+  gave +0.67% paired median on yuri (20 pairs, 8/20 wins) and +0.03% on
+  red_alert (16 pairs, 7/16 wins); dropped.
+- Unsigned range test for the dirty-map type check
+  (`(unsigned)(markBlk - 1) < (unsigned)BINK_RAW`): neutral on yuri (+0.10%,
+  9/20 wins) and red_alert (-0.03%, 10/20 wins) on top of the loop cleanup.
+  Retested on top of the dirty-row change: yuri -0.94% (20 pairs, 13/20 wins)
+  and red_alert +0.06% (16 pairs, 8/16 wins), mixed/neutral; dropped.
+- Making `copy_block8` out-of-line (`BINK_NOINLINE`) on top of the pattern
+  experiment: neutral on yuri (-0.27%) and worse on red_alert (+1.16%);
+  reverted. `copy_block8` stays inline.
+
+Correctness: `golden_hash` matched the baseline DLL on all six checked cases,
+60 frames each: `yuri_movie.bik` surface 10 `0x6128ED88B7D4710E` and surface 3
+`0x5173D0B2B68381FD`, `ra2.bik` surface 10 `0xDEEAA4E0B786AC54` and surface 3
+`0x374E829E3C7CE845`, `red_alert_movie.bik` surface 10
+`0xDF05100B95BFD0C0`, and `bik_gray_flag.bik` surface 10
+`0xED01560350EDDED2`. `openbinkw32_tests` ran 393 tests: 391 passed, 2
+pre-existing skips. `clang-tidy` on `src/*.c` exited 0.
+
+### Surface 10 check (decode + 565 blit)
+
+Pinned paired A/B against the baseline DLL, same harness and settings, surface
+10 (decode plus 565 blit):
+
+| Fixture | Frames | Pairs | Baseline median_ms | New median_ms | dMedian | Paired median delta | New wins |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `third-party/yuri_movie.bik` | 500 | 24 | 4.0490 | 4.0520 | +0.07% | -0.0450 ms (-1.11%) | 21/24 |
+| `tests/fixtures/red_alert_movie.bik` | 480 | 20 | 2.7490 | 2.7075 | -1.51% | -0.0360 ms (-1.31%) | 15/20 |
+| `tests/fixtures/ra2.bik` | 939 | 20 | 0.7730 | 0.7605 | -1.62% | -0.0120 ms (-1.55%) | 18/20 |
+
+The gain is still visible on surface 10: paired median time is lower on all
+three fixtures by about 1.1-1.6%, and the new DLL wins most pairs. The yuri
+median-of-medians difference is noise (the two medians differ by 0.07%), but
+the paired result is -1.11% with 21/24 wins. Blit dominates this mode, so the
+relative gain is smaller than the decode-only gain.

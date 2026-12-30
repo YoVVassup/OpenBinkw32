@@ -3,7 +3,7 @@
 This file tracks the current state, completed work and open follow-ups. Update
 the snapshot and the open items when work lands.
 
-## Current snapshot (2026-12-28)
+## Current snapshot (2026-12-30)
 
 - Clean-room drop-in replacement for `binkw32.dll` 1.0q on Windows x86 (C11 and
   MASM), MIT license.
@@ -79,6 +79,21 @@ the snapshot and the open items when work lands.
   `binkw32` build. Results and commands are in `docs/benchmarks.md`.
 - `.github/workflows/perf.yml` runs weekly and fails if `bench_decode` drops
   below 50 fps on `third-party/yuri_movie.bik` (252 frames, surface 10).
+- `bink_decode_plane` loop and dirty-map cleanup (2026-12-30):
+  - Removed redundant per-block flush/`seenNonSkip` work and reordered the
+    SCALED test. Paired decode-only A/B gains were -2.3% yuri, -1.2%
+    red_alert and -0.6% ra2; surface 10 (decode + 565 blit) kept -1.1% to
+    -1.6% paired median.
+  - Dirty-row dirty-map marking (row pointers `dirtyRow0`/`dirtyRow1` and
+    `markCx`): paired A/B gains were -1.02% and -1.46% on two yuri runs,
+    -1.20% red_alert and -1.11% ra2. Surface 10 (decode + 565 blit) kept the
+    gain at -1.69% yuri, -0.59% red_alert and -2.14% ra2.
+  - Rejected: per-block logging trims (+0.42% full / +0.67% narrow on yuri;
+    +0.83% full on red_alert) and the unsigned range check (mixed: -0.94%
+    yuri / +0.06% red_alert after dirty-row; earlier neutral +0.10% / -0.03%).
+  - Correctness: `golden_hash` matched baseline on all six checked cases;
+    focused dirty-rect and decode-plane tests ran 21 tests (20 passed, 1
+    pre-existing skip). Details in `docs/benchmarks.md`.
 
 ### Build, release and documentation
 
