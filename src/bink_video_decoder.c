@@ -2321,22 +2321,6 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
     int bw = isChroma ? ((dec->width + 15) >> 4) : ((dec->width + 7) >> 3);
     int bh = isChroma ? ((dec->height + 15) >> 4) : ((dec->height + 7) >> 3);
 
-    int seenNonSkip = 0;
-    int canDefer = 1;
-    int pendCount = 0;
-    int maxBlocks = bw * bh;
-    uint8_t** pendDst = NULL;
-    uint8_t** pendSrc = NULL;
-    if (maxBlocks > 0) {
-        pendDst = (uint8_t**)malloc((size_t)maxBlocks * sizeof(uint8_t*));
-        pendSrc = (uint8_t**)malloc((size_t)maxBlocks * sizeof(uint8_t*));
-        if (!pendDst || !pendSrc) {
-            free((void*)pendDst); free((void*)pendSrc);
-            pendDst = NULL; pendSrc = NULL; canDefer = 0;
-        }
-    } else {
-        canDefer = 0;
-    }
 
     bink_log_init();
     dec->active_bs = bs;
@@ -2416,15 +2400,6 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
             int _bx0 = bx, _t0;
             blk = get_value(dec, BINK_SRC_BLOCK_TYPES);
             _t0 = blk;
-            if (!seenNonSkip && blk != BINK_SKIP) {
-                if (pendCount > 0) {
-                    for (i = 0; i < pendCount; i++)
-                        copy_block8(pendDst[i], pendSrc[i], stride);
-                    pendCount = 0;
-                }
-                seenNonSkip = 1;
-            }
-
             // 16x16 block type on odd line means part of already decoded block
             if (blk == BINK_SCALED && ((by & 1) || (bx & 1))) {
                 bx++;
@@ -2439,57 +2414,24 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
             switch (blk) {
             case BINK_SKIP:
                 if (prev) {
-                    if (!canDefer || seenNonSkip) {
-                        BinkBundle* bt = &dec->bundle[BINK_SRC_BLOCK_TYPES];
-                        const uint8_t* p = bt->cur_ptr;
-                        const uint8_t* end = bt->cur_dec < bt->data_end ? bt->cur_dec : bt->data_end;
-                        int run = 0;
-                        /* Only start the check at a run start. */
-                        if ((bx == 0 || p[-2] != BINK_SKIP) && p + 8 <= end) {
-                            uint64_t pat = 0x0101010101010101ULL * (uint64_t)(unsigned)BINK_SKIP;
-                            uint64_t w0;
-                            memcpy(&w0, p, 8);
-                            if (w0 == pat)
-                                run = copy_skip_blocks(bt, row_dst, row_prev, stride, bx, bw);
-                        }
-                        if (run) {
-                            bx += run - 1;
-                            row_dst += (run - 1) * 8;
-                            row_prev += (run - 1) * 8;
-                        } else {
-                            copy_block8(row_dst, row_prev, stride);
-                        }
+                    BinkBundle* bt = &dec->bundle[BINK_SRC_BLOCK_TYPES];
+                    const uint8_t* p = bt->cur_ptr;
+                    const uint8_t* end = bt->cur_dec < bt->data_end ? bt->cur_dec : bt->data_end;
+                    int run = 0;
+                    /* Only start the check at a run start. */
+                    if ((bx == 0 || p[-2] != BINK_SKIP) && p + 8 <= end) {
+                        uint64_t pat = 0x0101010101010101ULL * (uint64_t)(unsigned)BINK_SKIP;
+                        uint64_t w0;
+                        memcpy(&w0, p, 8);
+                        if (w0 == pat)
+                            run = copy_skip_blocks(bt, row_dst, row_prev, stride, bx, bw);
+                    }
+                    if (run) {
+                        bx += run - 1;
+                        row_dst += (run - 1) * 8;
+                        row_prev += (run - 1) * 8;
                     } else {
-                        BinkBundle* bt = &dec->bundle[BINK_SRC_BLOCK_TYPES];
-                        const uint8_t* p = bt->cur_ptr;
-                        const uint8_t* end = bt->cur_dec < bt->data_end ? bt->cur_dec : bt->data_end;
-                        int run = 0;
-                        if ((bx == 0 || p[-2] != BINK_SKIP) && p + 8 <= end) {
-                            uint64_t pat = 0x0101010101010101ULL * (uint64_t)(unsigned)BINK_SKIP;
-                            uint64_t w0;
-                            memcpy(&w0, p, 8);
-                            if (w0 == pat) {
-                                run = scan_skip_run(bt, bx, bw);
-                                for (i = 0; i < run; i++) {
-                                    if (pendCount < maxBlocks) {
-                                        pendDst[pendCount] = row_dst + i * 8;
-                                        pendSrc[pendCount] = row_prev + i * 8;
-                                        pendCount++;
-                                    }
-                                }
-                            }
-                        }
-                        if (run) {
-                            bx += run - 1;
-                            row_dst += (run - 1) * 8;
-                            row_prev += (run - 1) * 8;
-                        } else {
-                            if (pendCount < maxBlocks) {
-                                pendDst[pendCount] = row_dst;
-                                pendSrc[pendCount] = row_prev;
-                                pendCount++;
-                            }
-                        }
+                        copy_block8(row_dst, row_prev, stride);
                     }
                 }
                 break;
@@ -2710,26 +2652,8 @@ int bink_decode_plane(BINKVIDEODECODER* dec, uint8_t* dst, uint8_t* prev,
         }
     }
 
-    if (pendCount > 0) {
-        if (!seenNonSkip && !dec->keyframe && prev && prev != dst) {
-            if (dst == dec->yPlane && prev == dec->refY) {
-                uint8_t* tmp = dec->yPlane; dec->yPlane = dec->refY; dec->refY = tmp;
-            } else if (dst == dec->uPlane && prev == dec->refU) {
-                uint8_t* tmp = dec->uPlane; dec->uPlane = dec->refU; dec->refU = tmp;
-            } else if (dst == dec->vPlane && prev == dec->refV) {
-                uint8_t* tmp = dec->vPlane; dec->vPlane = dec->refV; dec->refV = tmp;
-            } else if (dst == dec->aPlane && prev == dec->refA) {
-                uint8_t* tmp = dec->aPlane; dec->aPlane = dec->refA; dec->refA = tmp;
-            }
-        } else {
-            for (i = 0; i < pendCount; i++)
-                copy_block8(pendDst[i], pendSrc[i], stride);
-        }
-    }
     ret = 0;
 cleanup:
-    free((void*)pendDst);
-    free((void*)pendSrc);
 
     return ret;
 }

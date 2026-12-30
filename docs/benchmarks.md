@@ -1291,6 +1291,16 @@ the direction. The profile after the change on the same yuri surface 0 case
 run-to-run sample mix varies, so the paired A/B above is the performance
 evidence.
 
+### Pending SKIP-buffer deferral (reverted)
+
+A reusable pending SKIP-block pointer buffer (allocated once at decoder init)
+was tried to defer `copy_skip_blocks`/`copy_block8` until the first non-SKIP
+block and then swap plane pointers for all-SKIP frames. Paired measurement
+(8 runs, yuri/red_alert/ra2, surfaces 0 and 10) showed no clear consistent
+gain: pending was slower on yuri surface 0 (+21%) and ra2 surface 10 (+4%).
+The change was reverted; the immediate `copy_skip_blocks`/`copy_block8` path
+remains. No pending fields, allocation or free code is kept.
+
 ### Dirty-row dirty-map trim
 
 A follow-up trimmed the dirty-map mark path in `bink_decode_plane`. It computes
