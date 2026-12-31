@@ -1289,13 +1289,13 @@ static __forceinline void dct_decode_pass_zero(BINKBITSTREAM* bs, int32_t block[
     while (list_pos < list_end) {
         int v = list[list_pos];
         int ccoef, mode;
-        if (!v || !DCT_BIT()) {
+        if (!v || !DCT_BIT()) {  // NOLINT(bugprone-assignment-in-if-condition,bugprone-inc-dec-in-conditions)
             list_pos++;
             continue;
         }
         ccoef = v >> 2;
         mode = v & 3;
-        switch (mode) {
+        switch (mode) {  // NOLINT(bugprone-switch-missing-default-case) -- unhandled modes are no-ops
         case 0:
         case 2:
             if (mode == 2) {
@@ -1342,7 +1342,7 @@ static __forceinline void dct_decode_pass_zero(BINKBITSTREAM* bs, int32_t block[
                             _dctTotal += flag ? 1 : 2;
                         }
                     } else {
-                        if (DCT_BIT()) {
+                        if (DCT_BIT()) {  // NOLINT(bugprone-assignment-in-if-condition)
                             list[--list_start] = (uint8_t)((ccoef << 2) | 3);
                             continue;
                         }
