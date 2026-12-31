@@ -1392,3 +1392,215 @@ three fixtures by about 1.1-1.6%, and the new DLL wins most pairs. The yuri
 median-of-medians difference is noise (the two medians differ by 0.07%), but
 the paired result is -1.11% with 21/24 wins. Blit dominates this mode, so the
 relative gain is smaller than the decode-only gain.
+
+## DCT bits == 0 specialization (2026-12-31)
+
+Status: kept.
+
+`read_dct_coeffs` runs one pass for each value-bit width from `DCT_BITS(4) - 1`
+down to 0. The `bits == 0` pass now runs in `dct_decode_pass_zero`: leaves read
+only the sign bit, and the four-coefficient path reads a flag plus one sign bit
+without shifts by `bits`. Other passes keep the generic loop. The branchless
+fast path and one-word buffer refill follow the generic rules; errors and
+partial buffer tails use `DCT_BIT` as before.
+
+Correctness: all six golden hashes matched the baseline, `cmp8` on
+yuri_movie.bik and ra2.bik checked 1657 combinations with 0 failures each,
+and the full test suite passed (393 ran, 391 passed, 2 pre-existing skips).
+
+Performance: paired A/B with `bench_decode --nothreadedio`, 120 frames,
+surfaces 0 and 10, alternating A/B order. Run 1 used 16 pairs, run 2 used 20:
+
+| Case | Run 1 paired median delta | Run 1 wins | Run 2 paired median delta | Run 2 wins |
+|---|---:|---:|---:|---:|
+| yuri surface 0 | -0.0245 ms (-1.91%) | 10/16 | -0.0180 ms (-1.34%) | 12/20 |
+| yuri surface 10 | +0.0425 ms (+2.30%) | 5/16 | -0.0390 ms (-1.89%) | 11/20 |
+| ra2 surface 0 | -0.0205 ms (-4.65%) | 15/16 | -0.0250 ms (-5.53%) | 18/20 |
+| ra2 surface 10 | -0.0205 ms (-2.93%) | 14/16 | -0.0210 ms (-2.98%) | 17/20 |
+| red_alert surface 0 | -0.0360 ms (-1.86%) | 10/16 | -0.0470 ms (-2.85%) | 14/20 |
+| red_alert surface 10 | -0.0950 ms (-3.53%) | 10/16 | -0.0490 ms (-2.06%) | 14/20 |
+
+yuri surface 10 was noisy at 120 frames. A separate 300-frame run (20 pairs)
+gave base median_ms 3.4590, new 3.3975, paired median -0.0475 ms (-1.37%),
+14/20 wins, wall -1.5 ms (12/20 wins). Surfaces 0 won on all three files in
+both runs, so the change was kept.
+
+## 16x16 masked 565 cell in AVX2 (2026-12-31)
+
+Status: kept.
+
+Masked 565 blits call `blit_yuv_to_rgb565` once per dirty 16x16 cell. The
+old path then called `blit_row_565_avx2` 16 times, reloading all AVX2
+constants and setting up the row each time. The new
+`blit_cell16_565_avx2` handles a full 16x16 plain-565 cell with both
+destination cell coordinates non-negative (not grayscale, rbinvert, 2.7g or
+scale mode) in one call: the AVX2 constants stay across the 16-row loop and
+each row writes one 16-pixel block. The normal 565 row path and the cell path
+share one `BLIT565_16PX` macro for the block math. All other cases use the old
+path.
+
+Correctness: all six golden hashes matched the baseline, `cmp8` on
+yuri_movie.bik and ra2.bik checked 1657 combinations with 0 failures each,
+and the full test suite passed (393 ran, 391 passed, 2 pre-existing skips).
+
+Performance: paired A/B with `bench_decode --nothreadedio`, 120 frames,
+surface 10, 20 pairs per run, alternating A/B order:
+
+| Run | Case | Base median_ms | New median_ms | Paired median delta | New wins | Wall delta |
+|---|---|---:|---:|---:|---:|---:|
+| 1 | ra2 surface 10 | 0.6785 | 0.6125 | -0.0650 ms (-9.58%) | 19/20 | -7.4 ms |
+| 1 | red_alert surface 10 | 2.3265 | 2.1330 | -0.1745 ms (-7.50%) | 19/20 | -29.4 ms |
+| 2 | ra2 surface 10 | 0.9780 | 0.8320 | -0.1045 ms (-10.69%) | 14/20 | -1.4 ms |
+| 2 | red_alert surface 10 | 2.8125 | 2.4610 | -0.2985 ms (-10.61%) | 18/20 | -34.0 ms |
+
+The win repeated on both files in both runs, so the change was kept.
+
+## 565 blit row tail in AVX2 (2026-12-31)
+
+The 2026-12-29 profile put the scalar `blit_row_565_tbl` at 11.56% on
+`ra2.bik` surface 10 and 4.63% on `red_alert_movie.bik` surface 10. Widths
+540 and 1278 are not multiples of 16, so `blit_row_565_avx2` passed the
+remaining 12 or 14 pixels per row to the scalar table. The table row is about
+5 times slower per pixel than AVX2 (microbenchmark above).
+
+Change (`src/bink_blit.c`): after the full 16-pixel blocks, the AVX2 row
+function runs one more 16-pixel block starting at `outW - 16`, rounded down to
+an even column. The block overlaps the previous block and writes the same
+values for the overlap, so no pixel outside `[0, outW)` is touched and no mask
+store is needed. The start stays even because each pixel pair shares one
+chroma sample; odd widths leave the final one pixel to the scalar table, as do
+widths below 16. Both the normal and grayscale/rbinvert AVX2 loops use the same
+last-block step.
+
+Correctness: all six golden hashes matched the baseline (`yuri_movie.bik`
+surface 10 `0x6128ED88B7D4710E`, surface 3 `0x5173D0B2B68381FD`, `ra2.bik`
+surface 10 `0xDEEAA4E0B786AC54`, surface 3 `0x374E829E3C7CE845`,
+`red_alert_movie.bik` surface 10 `0xDF05100B95BFD0C0`, `bik_gray_flag.bik`
+surface 10 `0xED01560350EDDED2`). `cmp8` on `yuri_movie.bik` and `ra2.bik`
+checked 1657 combinations with 0 failures each.
+
+Performance: paired A/B with `bench_decode --nothreadedio`, 120 frames,
+surface 10, 16 pairs per case, alternating A/B order:
+
+| Fixture | Base median_ms | New median_ms | Paired median delta | New wins | Base wall_ms | New wall_ms |
+|---|---:|---:|---:|---:|---:|---:|
+| `ra2.bik` | 0.7655 | 0.7280 | -0.0370 ms (-4.83%) | 12/16 | 108.7 | 106.3 |
+| `red_alert_movie.bik` | 2.4690 | 2.4290 | -0.0405 ms (-1.64%) | 10/16 | 311.1 | 305.5 |
+
+The change was kept. `yuri_movie.bik` (width 1920, no row tail) is not
+expected to change.
+
+## Full-width SKIP run single memcpy (2026-12-31)
+
+Status: kept.
+
+`copy_skip_run` copies `blocks` consecutive 8x8 SKIP blocks with 8 row
+`memcpy` calls of `blocks * 8` bytes. A full-width run has `blocks * 8 ==
+stride`, so its 8 rows are contiguous and one `memcpy(dst, src, 8 * stride)`
+covers the same bytes.
+
+Correctness: all six golden hashes matched the baseline, `cmp8` on
+`yuri_movie.bik` and `ra2.bik` checked 1657 combinations with 0 failures each,
+and the full test suite passed (393 ran, 391 passed, 2 pre-existing skips).
+
+Performance: paired A/B with `bench_decode --nothreadedio`, 120 frames,
+surface 10, 32 pairs, alternating A/B order:
+
+| Case | Base median_ms | New median_ms | Paired median delta | New wins | Base wall_ms | New wall_ms | Wall delta |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| ra2 surface 10 | 0.7130 | 0.6980 | -0.0160 ms (-2.24%) | 30/32 | 102.0 | 99.3 | -3.2 ms |
+| red_alert surface 10 | 2.3520 | 2.3340 | +0.0020 ms (+0.09%) | 16/32 | 298.0 | 297.2 | -0.2 ms |
+
+ra2 has a clear win on both `median_ms` and wall time. red_alert is unchanged
+(paired median +0.09%, 16/32 wins, wall -0.2 ms). The change was kept for
+this scope: win on ra2 and no regression on red_alert.
+
+An earlier attempt on the same day tested yuri, ra2 and red_alert on surfaces
+0 and 10. ra2 won both surfaces, but yuri surface 0 changed sign between two
+runs (+1.07% then -3.64%) and red_alert stayed within noise, so the change was
+reverted. The retest above on ra2 and red_alert surface 10 was then used for
+the keep decision.
+
+## Rejected experiments (2026-12-31)
+
+These experiments were bit-exact but did not give a measurable speedup. Do not
+repeat them without new evidence.
+
+### Local bundle pointers in bink_decode_plane
+
+Replaced `get_value(dec, BINK_SRC_...)` calls in `bink_decode_plane` with
+local `BinkBundle*` pointers and inline byte/signed-byte/int16 readers.
+
+Correctness: all six golden hashes matched the baseline, and `cmp8` on
+yuri_movie.bik and ra2.bik checked 1657 combinations with 0 failures each.
+
+Performance: paired A/B with `bench_decode --nothreadedio`, 120 frames,
+surfaces 0 and 10, 16 pairs per case, alternating A/B order:
+
+| Case | Base median_ms | New median_ms | Paired median delta | New wins | Wall delta |
+|---|---:|---:|---:|---:|---:|
+| yuri surface 0 | 1.3340 | 1.2960 | -0.0135 ms (-1.01%) | 9/16 | +0.0 ms |
+| yuri surface 10 | 1.8625 | 1.8860 | +0.0235 ms (+1.26%) | 6/16 | +2.8 ms |
+| ra2 surface 0 | 0.4305 | 0.4385 | +0.0045 ms (+1.05%) | 4/16 | +0.6 ms |
+| ra2 surface 10 | 0.7035 | 0.7105 | +0.0015 ms (+0.21%) | 5/16 | +0.5 ms |
+| red_alert surface 0 | 1.6175 | 1.6230 | +0.0060 ms (+0.37%) | 7/16 | +1.3 ms |
+| red_alert surface 10 | 2.3960 | 2.3635 | -0.0155 ms (-0.65%) | 9/16 | +2.2 ms |
+
+Most cases were slower and wall time did not improve in any case; the yuri
+surface 0 mean delta was positive (+0.0252 ms). No stable win; reverted.
+
+### 64-bit bitstream reader
+
+Changed `BINKBITSTREAM.bits`, `BinkHuffAcc.bits` and the DCT local accumulator
+`_dctBits` from 32 to 64 bits and refilled 8 bytes at a time in
+`bink_bs_refill`, the DCT macros and loop, and the Huffman fast/slow paths.
+
+Correctness: `openbinkw32_tests` ran 393 tests (391 passed, 2 pre-existing
+skips), `cmp8` checked 1657 combinations with 0 failures, and all six golden
+hashes matched the baseline.
+
+Performance: paired A/B with `bench_decode` on
+`third-party/yuri_movie.bik`, 252 frames, surface 0, `--nothreadedio`, 6 pairs.
+The new version was slower in every pair (baseline `median_ms` about 1.49-2.60,
+64-bit about 1.93-3.32). On Win32 x86 the 64-bit shifts and loads cost more than
+the saved refills. Reverted; the 32-bit accumulator remains.
+
+The earlier 64-bit attempt (2026-12-24, `Bitstream parsing optimization` above)
+was also slower (+8.0% wall on yuri surface 0). The two-level Huffman LUT is
+not applicable: every Bink tree has `maxbits <= 7`, so the existing single
+7-bit LUT already covers all codes.
+
+### PGO (Profile-Guided Optimization)
+
+Two profile-trained DLLs were built with `/GENPROFILE` and `/USEPROFILE`. The
+linker applied the profile to 440 of 440 functions and 100.0% of instructions
+in both cases. Both DLLs matched the baseline on all six golden hashes; `cmp8`
+checked 1657 combinations with 0 failures.
+
+- Trained on `yuri_movie.bik` surface 0 only (3 runs). Base DLL 343,552 bytes,
+  PGO DLL 328,192 bytes. Paired A/B with `bench_decode` on yuri surface 0:
+  `/USEPROFILE`, 16 pairs, `median_ms` +0.060 ms (worse), `wall_ms` +7.0 ms,
+  5/16 wins. `/USEPROFILE:AGGRESSIVE`, 8 pairs, `median_ms` +0.053 ms (worse),
+  `wall_ms` +8.2 ms, 1/8 wins. Not kept.
+- Trained on `third-party/yuri_movie.bik`, `tests/fixtures/ra2.bik` and
+  `tests/fixtures/red_alert_movie.bik`, surfaces 0, 3 and 10 (60 frames each,
+  9 runs), all 9 `.pgc` files merged with `pgomgr /merge:1`. Base DLL 345,600
+  bytes, PGO DLL 328,192 bytes. Paired A/B with `bench_decode --nothreadedio`,
+  12 pairs per case, alternating A/B order:
+
+| Case | Base median_ms | PGO median_ms | dMedian | Paired mean delta | PGO wins | Wall delta |
+|---|---:|---:|---:|---:|---:|---:|
+| yuri surface 0 | 0.565 | 0.806 | +0.122 ms | +0.156 ms | 2/12 | +5.0 ms |
+| ra2 surface 0 | 0.438 | 0.457 | +0.020 ms | +0.020 ms | 1/12 | +1.2 ms |
+| ra2 surface 10 | 0.697 | 0.687 | -0.009 ms | -0.019 ms | 10/12 | -0.2 ms |
+
+PGO was slower on yuri surface 0 and ra2 surface 0. The small `median_ms` drop
+on ra2 surface 10 had no wall-time change. No consistent gain; both PGO
+builds were discarded and `CMakeLists.txt` was not changed.
+
+The same multi-file training profile rebuilt with `/USEPROFILE:AGGRESSIVE`
+(DLL 331,776 bytes, 440/440 functions and 100.0% instructions from profile,
+same golden hashes and `cmp8` 1657/0) was also slower in 12 paired runs per
+case: yuri surface 0 `median_ms` +0.284 ms (0/12 wins, wall +6.1 ms), ra2
+surface 0 +0.025 ms (3/12 wins, wall +1.6 ms), ra2 surface 10 +0.010 ms
+(5/12 wins, wall +0.3 ms). Discarded; aggressive PGO is not used.

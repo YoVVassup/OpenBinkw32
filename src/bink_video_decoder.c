@@ -1276,6 +1276,121 @@ static inline int get_huff(BINKBITSTREAM* bs, BinkBundle* b) {
 #define DCT_BIT() (_dctErr ? 0 : (_dctCount > 0 ?     (_dctOld = (int)(_dctBits & 1), _dctBits >>= 1, _dctCount--, _dctTotal++, _dctOld) :     (bs->bufferRemaining >= 4 && bs->buffer ?      (memcpy(&_dctBits, bs->buffer, 4), bs->buffer += 4, bs->bufferRemaining -= 4,       _dctOld = (int)(_dctBits & 1), _dctBits >>= 1, _dctCount = 31, _dctTotal++, _dctOld) :      (DCT_SYNC(), _dctOld = bink_bs_read_bit_fast(bs), DCT_LOAD(), _dctOld))))
 #define DCT_BITS(n) (_dctErr || (n) <= 0 ? 0 :     (_dctCount >= (n) ?      (_dctW = _dctBits & ((1u << (n)) - 1), _dctBits >>= (n), _dctCount -= (n),       _dctTotal += (n), _dctW) :      (_dctCount == 0 && bs->bufferRemaining >= 4 && bs->buffer ?       (memcpy(&_dctBits, bs->buffer, 4), bs->buffer += 4, bs->bufferRemaining -= 4,        _dctW = _dctBits & ((1u << (n)) - 1), _dctBits >>= (n), _dctCount = 32 - (n),        _dctTotal += (n), _dctW) :       (DCT_SYNC(), _dctW = bink_bs_read_bits_fast(bs, (n)), DCT_LOAD(), _dctW))))
 
+static __forceinline void dct_decode_pass_zero(BINKBITSTREAM* bs, int32_t block[64],
+    const uint8_t* scan, uint8_t* list, int list_start, int list_end,
+    int coef_idx[65], int* coef_countp,
+    uint32_t* bits_io, int* count_io, int* total_io, int* err_io) {
+    uint32_t _dctBits = *bits_io;
+    int _dctCount = *count_io, _dctTotal = *total_io, _dctErr = *err_io;
+    int _dctOld;
+    int list_pos = list_start;
+    int coef_count = *coef_countp;
+
+    while (list_pos < list_end) {
+        int v = list[list_pos];
+        int ccoef, mode;
+        if (!v || !DCT_BIT()) {
+            list_pos++;
+            continue;
+        }
+        ccoef = v >> 2;
+        mode = v & 3;
+        switch (mode) {
+        case 0:
+        case 2:
+            if (mode == 2) {
+                list[list_pos++] = 0;
+            } else {
+                list[list_pos] = (uint8_t)(((ccoef + 4) << 2) | 1);
+            }
+            {
+                int i;
+                for (i = 0; i < 4; i++, ccoef++) {
+                    int flag, t, consume;
+                    if (!_dctErr && _dctCount >= 2) {
+                        uint32_t raw = _dctBits & 3u;
+                        flag = (int)(raw & 1u);
+                        t = (raw & 2u) ? -1 : 1;
+                        consume = flag ? 1 : 2;
+                        _dctBits >>= consume;
+                        _dctCount -= consume;
+                        _dctTotal += consume;
+                    } else if (!_dctErr && _dctCount >= 0 &&
+                               bs->bufferRemaining >= 4 && bs->buffer) {
+                        uint32_t val;
+                        memcpy(&val, bs->buffer, 4);
+                        if (_dctCount == 0) {
+                            uint32_t raw = val & 3u;
+                            flag = (int)(raw & 1u);
+                            t = (raw & 2u) ? -1 : 1;
+                            consume = flag ? 1 : 2;
+                            bs->buffer += 4;
+                            bs->bufferRemaining -= 4;
+                            _dctBits = val >> consume;
+                            _dctCount = 32 - consume;
+                            _dctTotal += consume;
+                        } else {
+                            uint32_t raw = (_dctBits & 1u) | ((val & 1u) << 1);
+                            flag = (int)(raw & 1u);
+                            t = (raw & 2u) ? -1 : 1;
+                            _dctBits = flag ? (_dctBits >> 1) : (val >> 1);
+                            _dctCount = flag ? 0 : 31;
+                            if (!flag) {
+                                bs->buffer += 4;
+                                bs->bufferRemaining -= 4;
+                            }
+                            _dctTotal += flag ? 1 : 2;
+                        }
+                    } else {
+                        if (DCT_BIT()) {
+                            list[--list_start] = (uint8_t)((ccoef << 2) | 3);
+                            continue;
+                        }
+                        t = 1 - (DCT_BIT() << 1);
+                        block[scan[ccoef]] = t;
+                        coef_idx[coef_count++] = ccoef;
+                        continue;
+                    }
+                    list[list_start - 1] = (uint8_t)((ccoef << 2) | 3);
+                    list_start -= flag;
+                    {
+                        int32_t* bp = &block[scan[ccoef]];
+                        int32_t old = *bp;
+                        *bp = flag ? old : t;
+                    }
+                    coef_idx[coef_count] = ccoef;
+                    coef_count += flag ^ 1;
+                }
+            }
+            break;
+        case 1:
+            list[list_pos] = (uint8_t)((ccoef << 2) | 2);
+            {
+                int i;
+                for (i = 0; i < 3; i++) {
+                    ccoef += 4;
+                    list[list_end++] = (uint8_t)((ccoef << 2) | 2);
+                }
+            }
+            break;
+        case 3:
+            {
+                int t = 1 - (DCT_BIT() << 1);
+                block[scan[ccoef]] = t;
+                coef_idx[coef_count++] = ccoef;
+                list[list_pos++] = 0;
+            }
+            break;
+        }
+    }
+
+    *coef_countp = coef_count;
+    *bits_io = _dctBits;
+    *count_io = _dctCount;
+    *total_io = _dctTotal;
+    *err_io = _dctErr;
+}
+
 static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t block[64],
                             const uint8_t* scan, int* coef_count_,
                             int coef_idx[65], int q) {
@@ -1326,7 +1441,8 @@ static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t blo
         (tval) = (_mag ^ _sgn) - _sgn; \
     } while (0)
 
-    for (bits = DCT_BITS(4) - 1; bits >= 0; bits--) {
+    bits = DCT_BITS(4) - 1;
+    for (; bits > 0; bits--) {
         const int valMask = (1 << bits) - 1;
         const int oneBit = 1 << bits;
         const uint32_t coefMask = (1u << (bits + 2)) - 1u;
@@ -1458,6 +1574,11 @@ static int read_dct_coeffs(BINKVIDEODECODER* dec, BINKBITSTREAM* bs, int32_t blo
                 break;
             }
         }
+    }
+    if (bits == 0) {
+        dct_decode_pass_zero(bs, block, scan, list, list_start, list_end,
+                             coef_idx, &coef_count,
+                             &_dctBits, &_dctCount, &_dctTotal, &_dctErr);
     }
 
     #undef DCT_COEF_DECODE
@@ -2261,8 +2382,13 @@ static __forceinline void copy_block8(uint8_t* dst, const uint8_t* src, int stri
 // copy_skip_run — copy `blocks` consecutive 8x8 SKIP blocks (blocks*8 px wide).
 // SKIP is about 90% of copy_block8 calls and runs along a block row. One wide
 // memcpy per row is faster than one 8-byte copy per block; bytes are identical.
+// A full-width run has contiguous rows, so one memcpy covers all 8 rows.
 static __forceinline void copy_skip_run(uint8_t* dst, const uint8_t* src, int stride, int blocks) {
     int row, width = blocks * 8;
+    if (width == stride) {
+        memcpy(dst, src, (size_t)stride * 8);
+        return;
+    }
     for (row = 0; row < 8; row++)
         memcpy(dst + row * stride, src + row * stride, (size_t)width);
 }

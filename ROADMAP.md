@@ -94,6 +94,56 @@ the snapshot and the open items when work lands.
   - Correctness: `golden_hash` matched baseline on all six checked cases;
     focused dirty-rect and decode-plane tests ran 21 tests (20 passed, 1
     pre-existing skip). Details in `docs/benchmarks.md`.
+- 565 blit row tail in AVX2 (2026-12-31): `blit_row_565_avx2` now handles a
+  row tail with one overlapping 16-pixel AVX2 block at `outW - 16` instead of
+  the scalar table (widths >= 16). Paired A/B on surface 10 (120 frames, 16
+  pairs): `ra2.bik` median_ms -4.83% (12/16 wins), `red_alert_movie.bik`
+  -1.64% (10/16 wins). All six golden hashes and `cmp8` (1657/0 on yuri and
+  ra2) matched. Details in `docs/benchmarks.md`.
+- Full-width SKIP run single memcpy (2026-12-31): `copy_skip_run` uses one
+  `memcpy(dst, src, 8 * stride)` when `blocks * 8 == stride`. Retested on
+  ra2 and red_alert surface 10, 32 pairs (120 frames): ra2 `median_ms` -2.24%
+  (30/32 wins, wall -3.2 ms), red_alert paired median +0.09% (16/32 wins,
+  wall -0.2 ms, unchanged). Golden hashes and `cmp8` (1657/0 on yuri and ra2)
+  matched; full tests 393 ran (391 passed, 2 pre-existing skips). Kept on the
+  ra2 win with no red_alert regression. Details in `docs/benchmarks.md`.
+- DCT `bits == 0` specialization (2026-12-31): `read_dct_coeffs` now runs the
+  `bits == 0` pass in a specialized inline helper with one-bit leaf/sign
+  reads instead of variable shifts. Golden hashes, `cmp8` (1657/0 on yuri and
+  ra2) and full tests (393 ran, 391 passed, 2 pre-existing skips) matched.
+  Two paired A/B runs (surfaces 0/10, 120 frames) won on surfaces 0 for
+  yuri (-1.91% / -1.34%), ra2 (-4.65% / -5.53%) and red_alert (-1.86% /
+  -2.85%). yuri surface 10 confirmed at 300 frames: -1.37% paired median
+  (14/20 wins). Details in `docs/benchmarks.md`.
+- 16x16 dirty cell AVX2 path for 565 blit (2026-12-31):
+  `blit_yuv_to_rgb565` calls `blit_cell16_565_avx2` for full 16x16 plain-565
+  cells, keeping AVX2 constants across all 16 rows instead of per-row setup.
+  Golden hashes, `cmp8` (1657/0 on yuri and ra2) and full tests (393 ran, 391
+  passed, 2 pre-existing skips) matched. Paired A/B on surface 10, two
+  20-pair runs: ra2 -9.58% / -10.69% (19/20, 14/20 wins), red_alert -7.50% /
+  -10.61% (19/20, 18/20 wins). Kept. Details in `docs/benchmarks.md`.
+- Rejected experiments (2026-12-31), all bit-exact, none kept; details in
+  `docs/benchmarks.md` (`Rejected experiments (2026-12-31)`):
+  - 64-bit bitstream reader (`BINKBITSTREAM.bits`, `BinkHuffAcc.bits`,
+    `_dctBits`, 8-byte refills): slower in every paired A/B run on yuri 252
+    surface 0 (6 pairs); the 2026-12-24 whole-stream attempt was also +8.0%
+    wall. The 32-bit accumulator stays. A two-level Huffman LUT is not needed
+    because every tree has `maxbits <= 7`.
+  - Local bundle pointers in `bink_decode_plane` (inline u8/s8/s16 reads
+    instead of `get_value(dec, ...)`): golden hashes and `cmp8` matched.
+    Paired A/B (16 pairs, surfaces 0/10): yuri surface 10 +1.26% (6/16 wins),
+    ra2 +1.05% / +0.21% (4/16, 5/16), red_alert +0.37% / -0.65% with wall
+    +1.3 / +2.2 ms. No stable win; reverted.
+  - PGO (`/GENPROFILE` + `/USEPROFILE`): 440/440 functions optimized, golden
+    hashes and `cmp8` (1657 combos) matched. Trained on yuri surface 0 only:
+    +0.060 ms `median_ms` (16 pairs), `AGGRESSIVE` +0.053 ms (8 pairs). Trained
+    on yuri, ra2 and red_alert surfaces 0/3/10: yuri surface 0 +0.122 ms
+    (2/12 wins), ra2 surface 0 +0.020 ms (1/12 wins), ra2 surface 10 -0.009 ms
+    (no wall change). The same multi-file profile with
+    `/USEPROFILE:AGGRESSIVE`: yuri surface 0 +0.284 ms (0/12 wins), ra2
+    surface 0 +0.025 ms (3/12 wins), ra2 surface 10 +0.010 ms (5/12 wins).
+    No consistent gain; PGO (including aggressive) is not used and
+    `CMakeLists.txt` is unchanged.
 
 ### Build, release and documentation
 
@@ -221,6 +271,9 @@ the snapshot and the open items when work lands.
 
 #### 2.1. Двухуровневый LUT Хаффмана + 64-битный bitstream reader
 
+**Проверено 2026-12-31, отклонено, не повторять без новых данных**
+(подробности в `docs/benchmarks.md`, `Rejected experiments (2026-12-31)`).
+
 - Primary-таблица на 8–9 бит (`peek_bits(8)` → один доступ в плоскую таблицу
   256/512 записей `{symbol, code_len}`).
 - Для кодов длиннее 8 бит — переход во вторичную подтаблицу.
@@ -230,7 +283,16 @@ the snapshot and the open items when work lands.
 Ожидаемый эффект: **20–40% ускорения чистого декодирования**. Алгоритм декодирования
 не меняется, меняется только способ чтения битов. Обязательная проверка через `cmp8`.
 
+Результат: двухуровневый LUT не нужен — у всех деревьев Bink `maxbits <= 7`,
+текущий LUT на 7 бит уже окончательный. 64-битный читатель (2026-12-24 и
+2026-12-31) бит-точен, но медленнее: +8.0% wall на yuri surface 0 в первом
+варианте и медленнее в каждой паре во втором (6 пар, yuri 252 surface 0).
+32-битный аккумулятор оставлен.
+
 #### 2.2. PGO (Profile-Guided Optimization)
+
+**Проверено 2026-12-31, отклонено, не повторять без новых данных**
+(подробности в `docs/benchmarks.md`, `Rejected experiments (2026-12-31)`).
 
 - `/GL` + `/LTCG:PGINSTRUMENT` → прогон тестов и реальных видео →
   `/LTCG:PGOPTIMIZE`.
@@ -241,6 +303,16 @@ the snapshot and the open items when work lands.
 Ожидаемый эффект: **5–15%**. PGO-бинарник надо обязательно проверять через `cmp8` —
 агрессивная перестановка ветвей или векторизация цикла компилятором иногда меняет
 порядок FP-округлений.
+
+Результат: `/GENPROFILE` + `/USEPROFILE` применил профиль к 440/440 функциям
+(100% инструкций), `golden_hash` и `cmp8` (1657 комбинаций) совпали. Обучение
+только на yuri surface 0: +0.060 ms `median_ms` (16 пар), `AGGRESSIVE` +0.053 ms
+(8 пар). Обучение на yuri, ra2 и red_alert (surface 0/3/10): yuri surface 0
++0.122 ms (2/12 побед), ra2 surface 0 +0.020 ms (1/12), ra2 surface 10 -0.009 ms
+(без изменения wall). Тот же профиль с `/USEPROFILE:AGGRESSIVE`: yuri surface 0
++0.284 ms (0/12 побед), ra2 surface 0 +0.025 ms (3/12), ra2 surface 10 +0.010 ms
+(5/12). Устойчивого выигрыша нет; PGO (включая aggressive) не используется,
+`CMakeLists.txt` не менялся.
 
 #### 2.3. SIMD для IDCT 8×8 и режимов блоков (FILL / PATTERN / RUN / MOTION)
 
